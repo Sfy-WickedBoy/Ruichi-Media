@@ -27,7 +27,7 @@ export const omniVideoAPI = {
   get(id) { return request.get(`/omni-video-jobs/${id}`) },
   importRealPersonAsset(id, body = {}) { return request.post(`/omni-video-jobs/${id}/real-person-asset`, body) },
   importCopyrightAssets(id) { return request.post(`/omni-video-jobs/${id}/copyright-assets/import`) },
-  assets(params) { return request.get('/assets', { params: params || {} }) },
+  assets(params, options) { return request.get('/assets', { ...options, params: params || {} }) },
   getAsset(id) { return request.get(`/assets/${id}`) },
   /** 创建素材记录（如把场景/角色/道具图导入素材池统一管理） */
   createAsset(body) { return request.post('/assets', body || {}) },
@@ -44,7 +44,7 @@ export const omniVideoAPI = {
   certifyAsset(id) { return request.post(`/assets/${id}/sd2-certify`) },
   certifyAssetsBatch(ids) { return request.post('/assets/sd2-certify/batch', { ids }) },
   refreshAssetCertification(id) { return request.post(`/assets/${id}/sd2-certify/refresh`) },
-  listSequences() { return request.get('/omni-video-sequences') },
+  listSequences(options) { return request.get('/omni-video-sequences', options) },
   listDeletedSequences() { return request.get('/omni-video-sequences/deleted') },
   createSequence(body = {}) { return request.post('/omni-video-sequences', body) },
   defaultSequence() {

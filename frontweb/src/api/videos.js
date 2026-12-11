@@ -5,11 +5,11 @@ export const videosAPI = {
   get(id) {
     return request.get(`/videos/${id}`)
   },
-  list(params) {
-    return request.get('/videos', { params: params || {} })
+  list(params, options) {
+    return request.get('/videos', { ...options, params: params || {} })
   },
-  defaultHomepageVideos() {
-    return request.get('/homepage/default-videos')
+  defaultHomepageVideos(options) {
+    return request.get('/homepage/default-videos', options)
   },
   /** 创建单条分镜视频生成任务，body: { drama_id, storyboard_id, prompt, image_url?, model?, ... } */
   create(body) {

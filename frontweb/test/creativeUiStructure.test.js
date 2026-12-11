@@ -341,8 +341,8 @@ test('主工作台使用真实媒体主舞台和可搜索创作档案而不是�
   }
   assert.match(source, /const allRecords = computed/)
   assert.match(source, /const filteredRecords = computed/)
-  assert.match(source, /omniVideoAPI\.assets\(\{ page: 1, page_size: 40 \}\)/)
-  assert.match(source, /videosAPI\.list\(\{ page: 1, page_size: 12, status: 'completed' \}\)/)
+  assert.match(source, /omniVideoAPI\.assets\(\{ page: 1, page_size: 40 \}, options\)/)
+  assert.match(source, /videosAPI\.list\(\{ page: 1, page_size: 12, status: 'completed' \}, options\)/)
   assert.match(source, /<template v-if="heroVideos\.length"><video v-for="video in heroVideos"/)
   assert.match(source, /\.media-stage::before \{ content: none; \}/)
   assert.match(source, /@click="openRecord\(record\)"/)
@@ -812,13 +812,13 @@ test('主页使用本地完成视频组成可控轮播舞台', async () => {
   assert.match(source, /class="hero-video-controls"/)
   assert.match(source, /\.hero-video-layer\.is-ready\.is-incoming\{z-index:3;opacity:1\}/)
   assert.match(source, /\.media-stage>\.media-canvas\{position:absolute;z-index:0;inset:0;isolation:isolate\}/)
-  assert.match(source, /onBeforeUnmount\(\(\) => \{ stopHeroRotation\(\); window\.clearTimeout\(heroVideoRevealTimer\); window\.clearTimeout\(heroVideoTransitionTimer\); pauseInactiveHeroVideos\(''\) \}\)/)
+  assert.match(source, /onBeforeUnmount\(\(\) => \{\s*cancelWorkspaceLoad\?\.\(\)\s*stopHeroRotation\(\)\s*window\.clearTimeout\(heroVideoRevealTimer\)\s*window\.clearTimeout\(heroVideoTransitionTimer\)\s*pauseInactiveHeroVideos\(''\)\s*\}\)/)
 })
 
 test('无作品账号使用固定的全局默认媒体资源', async () => {
   const source = await readSource('../src/views/FilmList.vue')
   assert.match(source, /const defaultHeroVideos = ref\(\[\]\)/)
-  assert.match(source, /videosAPI\.defaultHomepageVideos\(\)/)
+  assert.match(source, /videosAPI\.defaultHomepageVideos\(options\)/)
   assert.match(source, /recentVideos\.length \? recentVideos : defaults/)
   assert.match(source, /\.slice\(0, 3\)/)
   assert.doesNotMatch(source, /MediaRecorder|captureStream\(/)

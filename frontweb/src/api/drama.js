@@ -5,8 +5,8 @@ export const dramaAPI = {
   importResource(id, data) {
     return request.post(`/dramas/${id}/resources/import`, data)
   },
-  list(params) {
-    return request.get('/dramas', { params: params || {} })
+  list(params, options) {
+    return request.get('/dramas', { ...options, params: params || {} })
   },
   create(data) {
     return request.post('/dramas', data)

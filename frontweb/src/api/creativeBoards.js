@@ -2,7 +2,7 @@ import request from '@/utils/request'
 import { createClientRequestId } from '@/utils/requestId'
 
 export const creativeBoardAPI = {
-  list() { return request.get('/creative-boards') },
+  list(options) { return request.get('/creative-boards', options) },
   create(name) { return request.post('/creative-boards', { name }) },
   get(id) { return request.get(`/creative-boards/${id}`) },
   update(id, body) { return request.put(`/creative-boards/${id}`, body) },
