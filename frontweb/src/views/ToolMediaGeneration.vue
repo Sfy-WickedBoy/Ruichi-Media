@@ -15,72 +15,75 @@
 
     <div class="tool-content">
       <section class="workflow-banner" aria-labelledby="tool-title">
-        <div><span>AI 单项工具</span><h1 id="tool-title">{{ media === 'image' ? '生成单张图片' : '直接生成单个视频' }}</h1></div>
+        <div><h1 id="tool-title">{{ media === 'image' ? '生成单张图片' : '直接生成单个视频' }}</h1></div>
         <div v-if="media === 'video'" class="workflow-history-actions">
           <ul aria-label="工作流特点"><li>无需项目</li></ul>
           <button type="button" class="history-jump" aria-controls="tool-generation-history" :aria-expanded="historyExpanded" @click="showGenerationHistory">生成记录</button>
         </div>
       </section>
 
-      <section id="media-tool-input" class="control-panel" aria-label="创作输入与生成设置">
-        <section v-if="media === 'image'" class="input-section project-section">
-          <div class="section-heading"><div><h2>选择项目</h2></div></div>
-          <label class="field-label">计费归属项目
-            <el-select v-model="dramaId" filterable placeholder="选择项目后读取项目素材" aria-label="计费归属项目">
-              <el-option v-for="project in projects" :key="project.id" :label="project.title" :value="project.id" />
-            </el-select>
-          </label>
-          <p class="project-note" :class="{ ready: dramaId }"><span aria-hidden="true">{{ dramaId ? '✓' : '!' }}</span>{{ dramaId ? '新素材会进入该项目素材库。' : '先选择项目，才能提交生成任务。' }}</p>
-        </section>
-
-        <div class="setup-grid">
-        <section class="input-section mode-section">
-          <div class="section-heading"><div><h2>生成方式</h2></div></div>
-          <div class="mode-grid" role="radiogroup" aria-label="创作模式">
-            <button v-for="item in modes" :key="item.value" type="button" role="radio" :aria-checked="String(mode === item.value)" :class="{ active: mode === item.value }" :disabled="!modeAvailable(item.value)" @click="selectMode(item.value)">
-              <b>{{ item.label }}</b><small>{{ modeAvailable(item.value) ? item.hint : '当前模型不支持' }}</small>
-            </button>
-          </div>
-        </section>
-
-        <section v-if="media === 'video' || !['text', 'batch'].includes(mode)" class="input-section asset-section">
-          <div class="section-heading"><div><h2>素材库</h2></div></div>
-          <template v-if="mode === 'first_last'">
-            <div class="frame-selectors">
-              <ToolAssetSelector v-model="firstFrameAssetId" :drama-id="media === 'image' ? Number(dramaId) || null : null" :types="['image']" :prompt-draggable="media === 'video'" label="首帧（必选）" @selected="applyFirstFrame" @assets-loaded="mergeLibraryAssets" />
-              <ToolAssetSelector v-model="lastFrameAssetId" :drama-id="media === 'image' ? Number(dramaId) || null : null" :types="['image']" :prompt-draggable="media === 'video'" label="尾帧（可选）" @selected="applyLastFrame" @assets-loaded="mergeLibraryAssets" />
-            </div>
-          </template>
-          <ToolAssetSelector v-else-if="mode === 'image'" v-model="selectedAssetId" :drama-id="media === 'image' ? Number(dramaId) || null : null" :types="['image']" :prompt-draggable="media === 'video'" label="起始参考图" @selected="applySelectedAsset" @assets-loaded="mergeLibraryAssets" />
-          <ToolAssetSelector v-else v-model="selectedAssetIds" multiple :max-selections="assetLimit" :drama-id="media === 'image' ? Number(dramaId) || null : null" :types="media === 'image' ? ['image'] : ['image', 'video', 'audio']" :prompt-draggable="media === 'video'" :label="mode === 'text' ? '可选素材（选用后自动切换多参考）' : '参考素材'" @selection-change="applyMultiAssets" @assets-loaded="mergeLibraryAssets" />
-          <div v-if="media === 'video'" class="material-routing" aria-live="polite">
-            <p class="material-routing-result">已选 {{ materialRouting.selected.total }} 项：图片 {{ materialRouting.selected.image }}、视频 {{ materialRouting.selected.video }}、音频 {{ materialRouting.selected.audio }}<span v-if="!materialRouting.withinLimits">（超出模型上限，请减少素材）</span></p>
-            <p v-if="currentCapability && !currentCapability.supports?.video_reference" class="material-routing-warning">视频参考仅取画面帧，动作与节奏不会保留。</p>
-          </div>
-          <details class="external-reference">
-            <summary>使用公开素材链接</summary>
-            <label class="field-label">公开链接
-              <el-input v-model="reference" type="url" inputmode="url" name="public_reference_url" autocomplete="off" :placeholder="mode === 'first_last' ? '首帧 URL, 尾帧 URL' : '多个链接用英文逗号分隔…'" />
+      <div class="compose-grid">
+        <section id="media-tool-input" class="control-panel" tabindex="-1" aria-label="创作输入与生成设置">
+          <section v-if="media === 'image'" class="input-section project-section">
+            <div class="section-heading"><div><h2>选择项目</h2></div></div>
+            <label class="field-label">计费归属项目
+              <el-select v-model="dramaId" filterable placeholder="选择项目后读取项目素材" aria-label="计费归属项目">
+                <el-option v-for="project in projects" :key="project.id" :label="project.title" :value="project.id" />
+              </el-select>
             </label>
-          </details>
-        </section>
-        </div>
+            <p class="project-note" :class="{ ready: dramaId }"><span aria-hidden="true">{{ dramaId ? '✓' : '!' }}</span>{{ dramaId ? '新素材会进入该项目素材库。' : '先选择项目，才能提交生成任务。' }}</p>
+          </section>
 
-        <section class="input-section prompt-section">
-          <div class="section-heading"><div><h2>{{ media === 'image' ? '图片提示词' : '视频提示词' }}</h2></div></div>
-          <OmniAssetPromptEditor v-if="media === 'video'" ref="promptEditorRef" v-model="prompt" :assets="libraryAssets" :chosen-ids="chosenAssetIds" :reference-document="promptDocument" placeholder="描述视频内容；输入 @ 引用素材，或把上方素材卡拖入此处" @pick="onPromptAssetPick" @references="setPromptReferences" />
-          <el-input v-else v-model="prompt" type="textarea" :autosize="{ minRows: 12, maxRows: 24 }" name="generation_prompt" autocomplete="off" placeholder="描述主体、构图和画面风格…" />
-        </section>
-      </section>
+          <section class="input-section mode-section">
+            <div class="section-heading"><div><h2>生成方式</h2></div></div>
+            <div class="mode-grid" role="radiogroup" aria-label="创作模式">
+              <button v-for="item in modes" :key="item.value" type="button" role="radio" :aria-checked="String(mode === item.value)" :class="{ active: mode === item.value }" :disabled="!modeAvailable(item.value)" @click="selectMode(item.value)">
+                <b>{{ item.label }}</b><small>{{ modeAvailable(item.value) ? item.hint : '当前模型不支持' }}</small>
+              </button>
+            </div>
+          </section>
 
-      <section class="output-grid" aria-label="生成规格与结果预览">
-        <section class="spec-panel">
+          <ToolMediaPrompt
+            class="input-section"
+            v-model="prompt"
+            :media="media"
+            :assets="libraryAssets"
+            :chosen-ids="chosenAssetIds"
+            :reference-document="promptDocument"
+            @pick="onPromptAssetPick"
+            @references="setPromptReferences"
+          />
+
+          <section v-if="media === 'video' || !['text', 'batch'].includes(mode)" class="input-section asset-section">
+            <div class="section-heading"><div><h2>素材库</h2></div></div>
+            <template v-if="mode === 'first_last'">
+              <div class="frame-selectors">
+                <ToolAssetSelector v-model="firstFrameAssetId" :drama-id="media === 'image' ? Number(dramaId) || null : null" :types="['image']" :prompt-draggable="media === 'video'" label="首帧（必选）" @selected="applyFirstFrame" @assets-loaded="mergeLibraryAssets" />
+                <ToolAssetSelector v-model="lastFrameAssetId" :drama-id="media === 'image' ? Number(dramaId) || null : null" :types="['image']" :prompt-draggable="media === 'video'" label="尾帧（可选）" @selected="applyLastFrame" @assets-loaded="mergeLibraryAssets" />
+              </div>
+            </template>
+            <ToolAssetSelector v-else-if="mode === 'image'" v-model="selectedAssetId" :drama-id="media === 'image' ? Number(dramaId) || null : null" :types="['image']" :prompt-draggable="media === 'video'" label="起始参考图" @selected="applySelectedAsset" @assets-loaded="mergeLibraryAssets" />
+            <ToolAssetSelector v-else v-model="selectedAssetIds" multiple :max-selections="assetLimit" :drama-id="media === 'image' ? Number(dramaId) || null : null" :types="media === 'image' ? ['image'] : ['image', 'video', 'audio']" :prompt-draggable="media === 'video'" :label="mode === 'text' ? '可选素材（选用后自动切换多参考）' : '参考素材'" @selection-change="applyMultiAssets" @assets-loaded="mergeLibraryAssets" />
+            <div v-if="media === 'video'" class="material-routing" aria-live="polite">
+              <p class="material-routing-result">已选 {{ materialRouting.selected.total }} 项：图片 {{ materialRouting.selected.image }}、视频 {{ materialRouting.selected.video }}、音频 {{ materialRouting.selected.audio }}<span v-if="!materialRouting.withinLimits">（超出模型上限，请减少素材）</span></p>
+              <p v-if="currentCapability && !currentCapability.supports?.video_reference" class="material-routing-warning">视频参考仅取画面帧，动作与节奏不会保留。</p>
+            </div>
+            <details class="external-reference">
+              <summary>使用公开素材链接</summary>
+              <label class="field-label">公开链接
+                <el-input v-model="reference" type="url" inputmode="url" name="public_reference_url" autocomplete="off" :placeholder="mode === 'first_last' ? '首帧 URL, 尾帧 URL' : '多个链接用英文逗号分隔…'" />
+              </label>
+            </details>
+          </section>
+        </section>
+
+        <section class="spec-panel" aria-labelledby="tool-media-settings-title">
           <div class="input-section settings-section">
-          <div class="section-heading"><div><h2>生成规格</h2><p>模型会限制可用时长、分辨率和素材类型。</p></div></div>
-          <label v-if="media === 'image'" class="field-label">模型
-            <el-select v-model="model" clearable placeholder="使用当前默认模型"><el-option v-for="item in imageModelOptions" :key="item" :label="item" :value="item" /></el-select>
-          </label>
-          <GenerationSettings v-else v-model="videoSettings" :max-duration="15" include-generation-quote :has-video-input="quoteHasVideoInput" :has-audio-input="quoteHasAudioInput" />
+            <div class="section-heading"><h2 id="tool-media-settings-title">生成规格</h2></div>
+            <label v-if="media === 'image'" class="field-label">模型
+              <el-select v-model="model" clearable placeholder="使用当前默认模型"><el-option v-for="item in imageModelOptions" :key="item" :label="item" :value="item" /></el-select>
+            </label>
+            <GenerationSettings v-else v-model="videoSettings" :max-duration="15" include-generation-quote :has-video-input="quoteHasVideoInput" :has-audio-input="quoteHasAudioInput" />
           </div>
 
           <footer class="submit-bar">
@@ -88,48 +91,40 @@
             <el-button type="primary" size="large" :loading="running" :disabled="!canSubmit" @click="submit">{{ running ? '正在提交…' : `生成${media === 'image' ? '图片' : '视频'}` }}</el-button>
           </footer>
         </section>
+      </div>
 
-        <section class="preview-stage">
-          <div class="stage-heading">
-            <div><p>结果预览</p><h2>{{ featured ? `生成记录 #${displayId(featured)}` : '等待首次生成' }}</h2></div>
-            <span class="status-pill" :class="featured?.status || 'draft'" role="status" aria-live="polite">{{ featured ? statusText(featured.status) : '尚未生成' }}</span>
-          </div>
-          <VideoHistoryPrompt v-if="media === 'video' && featured?.video_generation_id"
-            :key="featured.video_generation_id" :generation-id="featured.video_generation_id" class="preview-history-prompt" />
-          <div v-if="featured" class="featured">
-            <img v-if="media === 'image' && featured.image_url" :src="featured.image_url" :alt="featured.prompt || '生成图片'" width="1280" height="720" />
-            <video v-else-if="media === 'video' && mediaUrl(featured)" :src="mediaUrl(featured)" controls playsinline />
-            <div v-else class="empty-result"><GenerationFailureDetails v-if="featured.status === 'failed'" :job="featured" /><template v-else><span class="processing-mark" aria-hidden="true">{{ activeStatuses.has(featured.status) ? '◌' : '▶' }}</span><b>{{ statusText(featured.status) }}</b><small>{{ featured.task_message || '任务已保存，结果会自动更新。' }}</small></template></div>
-            <footer><span>{{ statusText(featured.status) }}</span><b>{{ featured.prompt || '未填写提示词' }}</b><small>{{ formatDate(featured.updated_at || featured.created_at) }}</small></footer>
-          </div>
-          <div v-else class="empty-result"><span class="empty-play" aria-hidden="true">▶</span><b>成片会显示在这里</b><small>完成上方提示词、素材和模型设置后即可生成。</small></div>
-          <div v-if="featured?.status === 'completed'" class="result-actions">
-            <el-button type="primary" @click="downloadResult">下载{{ media === 'image' ? '图片' : '视频' }}</el-button>
-            <el-button :loading="importing" @click="importAsset">保存到素材库</el-button>
-            <el-button v-if="media === 'video'" :loading="importing" @click="continueOmni">带入多镜头创作</el-button>
-          </div>
-        </section>
-      </section>
-
-      <aside id="tool-generation-history" class="generation-history" aria-label="生成历史">
-        <button ref="historyToggle" type="button" class="history-toggle" :aria-expanded="String(historyExpanded)" @click="historyExpanded = !historyExpanded"><span>最近生成 <small>{{ items.length }}</small></span><b>{{ historyExpanded ? '收起' : '展开' }}</b></button>
-        <div v-if="historyExpanded && items.length" class="history-list">
-          <article v-for="item in items" :key="historyKey(item)" class="history-entry">
-            <button type="button" class="history-card" :class="{ active: historyKey(featured) === historyKey(item) }" @click="featured = item">
-              <span class="history-preview"><img v-if="media === 'image' && item.image_url" :src="item.image_url" alt="" width="144" height="90" loading="lazy" /><video v-else-if="media === 'video' && (item.local_path || item.video_url)" :src="mediaUrl(item)" muted preload="metadata" /><span v-else aria-hidden="true">●</span></span>
-              <span class="history-copy"><b>{{ statusText(item.status) }} · #{{ displayId(item) }}</b><small>{{ item.prompt || '未命名生成' }}</small><em>{{ formatDate(item.updated_at || item.created_at) }}</em></span>
-            </button>
-            <VideoHistoryPrompt v-if="media === 'video' && item.video_generation_id" :generation-id="item.video_generation_id" />
-          </article>
+      <ToolMediaPreview
+        ref="previewPanel"
+        class="tool-panel"
+        :media="media"
+        :job="featured"
+        :selection-key="historyKey(featured)"
+        :busy="running"
+      >
+        <div v-if="featured?.status === 'completed'" class="result-actions">
+          <el-button type="primary" @click="downloadResult">下载{{ media === 'image' ? '图片' : '视频' }}</el-button>
+          <el-button :loading="importing" @click="importAsset">保存到素材库</el-button>
+          <el-button v-if="media === 'video'" :loading="importing" @click="continueOmni">带入多镜头创作</el-button>
         </div>
-        <p v-else-if="historyExpanded" class="history-empty">还没有生成记录。首次提交后，任务会保存在这里。</p>
-      </aside>
+      </ToolMediaPreview>
+
+      <ToolMediaHistory
+        id="tool-generation-history"
+        ref="historyPanel"
+        v-model:expanded="historyExpanded"
+        class="tool-panel"
+        :media="media"
+        :items="items"
+        :selected-key="historyKey(featured)"
+        :loading="historyLoading"
+        @select="selectHistoryItem"
+      />
     </div>
   </main>
 </template>
 
 <script setup>
-import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import request from '@/utils/request'
@@ -138,21 +133,20 @@ import { dramaAPI } from '@/api/drama'
 import { omniVideoAPI } from '@/api/omniVideo'
 import { videosAPI } from '@/api/videos'
 import ToolAssetSelector from '@/components/ToolAssetSelector.vue'
-import OmniAssetPromptEditor from '@/components/OmniAssetPromptEditor.vue'
 import GenerationSettings from '@/components/GenerationSettings.vue'
 import AccountBalanceBadge from '@/components/AccountBalanceBadge.vue'
-import GenerationFailureDetails from '@/components/GenerationFailureDetails.vue'
-import VideoHistoryPrompt from '@/components/VideoHistoryPrompt.vue'
-import { formatChinaDateTime } from '@/utils/time'
+import ToolMediaPrompt from '@/components/toolMedia/ToolMediaPrompt.vue'
+import ToolMediaPreview from '@/components/toolMedia/ToolMediaPreview.vue'
+import ToolMediaHistory from '@/components/toolMedia/ToolMediaHistory.vue'
 import { useModelOptions } from '@/composables/useModelOptions'
 import { isSeedanceOmniReferenceModel, materialRoutingPreview } from '@/utils/mediaRoutingPreview'
-import { chooseToolMediaFeatured } from '@/utils/toolMediaHistory'
+import { chooseToolMediaFeatured, toolMediaDisplayId, toolMediaHistoryKey } from '@/utils/toolMediaHistory'
 import { localVideoUrl } from '@/utils/shotPreview'
 import { getDefaultCapabilityModel } from '@/utils/modelSelection'
 
 const props = defineProps({ media: { type: String, required: true } })
 const router = useRouter()
-const prompt = ref(''), promptDocument = ref({ text: '', refs: [], unresolved: [] }), promptEditorRef = ref(null), libraryAssets = ref([]), model = ref(''), reference = ref(''), selectedAssetId = ref(null), selectedAsset = ref(null), selectedAssetIds = ref([]), selectedAssets = ref([]), firstFrameAssetId = ref(null), lastFrameAssetId = ref(null), firstFrameAsset = ref(null), lastFrameAsset = ref(null)
+const prompt = ref(''), promptDocument = ref({ text: '', refs: [], unresolved: [] }), libraryAssets = ref([]), model = ref(''), reference = ref(''), selectedAssetId = ref(null), selectedAsset = ref(null), selectedAssetIds = ref([]), selectedAssets = ref([]), firstFrameAssetId = ref(null), lastFrameAssetId = ref(null), firstFrameAsset = ref(null), lastFrameAsset = ref(null)
 const videoSettings = ref({ video_model: '', duration: 15, resolution: '720p', aspect_ratio: '16:9', upscale_resolution: null, target_fps: null })
 const running = ref(false), importing = ref(false), historyLoading = ref(false), historyExpanded = ref(false), items = ref([]), mode = ref('text'), featured = ref(null), currentSubmissionKey = ref(''), projects = ref([]), capabilities = ref([]), dramaId = ref(null)
 const imageModelOptions = useModelOptions('image')
@@ -196,7 +190,6 @@ const submitHint = computed(() => {
   const fallback = materialRouting.value.preprocessedVideos ? `；${materialRouting.value.preprocessedVideos} 个视频仅提取关键帧` : ''
   return `已就绪 · 预计向模型发送 ${materialRouting.value.sent.total} 项${fallback}`
 })
-const statusText = (status) => ({ pending: '排队中', processing: '生成中', sd2_waiting: '素材准备中', upscale_pending: '等待画质增强', upscaling: '画质增强中', interpolation_pending: '等待补帧', interpolating: '画面补帧中', persisting: '保存成片', billing_reconciliation: '等待结算', completed: '已完成', failed: '生成失败', retryable: '可重试' }[status] || status || '草稿')
 // 超分/插帧期间 final local_path 还没写，但基础原片已归档（source/upscale_local_path），
 // 用同一个回退逻辑让用户先看原片，不必等后处理完成。
 const mediaUrl = (item) => localVideoUrl(item)
@@ -205,16 +198,17 @@ const applySelectedAsset = (asset) => { selectedAsset.value = asset || null }
 const applyMultiAssets = (assets) => { selectedAssets.value = assets || []; if (props.media === 'video' && selectedAssets.value.length && mode.value === 'text') mode.value = 'multi' }
 const applyFirstFrame = (asset) => { firstFrameAsset.value = asset || null }
 const applyLastFrame = (asset) => { lastFrameAsset.value = asset || null }
-const formatDate = (value) => formatChinaDateTime(value)
-const historyKey = (item) => item ? `${item.history_kind || props.media}:${item.id}` : ''
-const displayId = (item) => item?.video_generation_id || item?.id || ''
-const historyToggle = ref(null)
+const historyKey = (item) => toolMediaHistoryKey(item, props.media)
+const historyPanel = ref(null)
+const previewPanel = ref(null)
 
-async function showGenerationHistory() {
-  historyExpanded.value = true
-  await nextTick()
-  historyToggle.value?.focus({ preventScroll: true })
-  historyToggle.value?.scrollIntoView({ block: 'start' })
+function showGenerationHistory() {
+  return historyPanel.value?.open()
+}
+
+function selectHistoryItem(item) {
+  featured.value = item
+  previewPanel.value?.reveal()
 }
 
 function mergeLibraryAssets(assets) {
@@ -332,7 +326,7 @@ function downloadResult() {
   if (!url) return ElMessage.warning('当前结果没有可下载文件')
   const link = document.createElement('a')
   link.href = url
-  link.download = `richidrama-${props.media}-${displayId(featured.value) || 'result'}.${props.media === 'image' ? 'png' : 'mp4'}`
+  link.download = `richidrama-${props.media}-${toolMediaDisplayId(featured.value) || 'result'}.${props.media === 'image' ? 'png' : 'mp4'}`
   document.body.appendChild(link)
   link.click()
   link.remove()
@@ -355,255 +349,139 @@ onBeforeUnmount(clearPoll)
 </script>
 
 <style scoped>
-.media-tool{min-height:100vh;padding:24px 30px 36px;background:var(--bg-page);background-image:radial-gradient(48% 38% at 10% -8%,color-mix(in srgb,var(--accent) 18%,transparent),transparent 72%),radial-gradient(34% 32% at 96% 8%,color-mix(in srgb,var(--accent-teal) 9%,transparent),transparent 70%);color:var(--text-primary)}.skip-link{position:fixed;top:8px;left:8px;z-index:100;transform:translateY(-150%);padding:8px 12px;border-radius:8px;background:var(--action-bg);color:var(--accent-contrast)}.skip-link:focus{transform:translateY(0)}.media-header,.media-layout{width:100%;max-width:1500px;margin-inline:auto}.media-header{display:flex;align-items:center;justify-content:space-between;gap:24px;padding:0 2px 20px;border-bottom:1px solid var(--border-subtle)}.title-wrap{display:flex;align-items:center;gap:14px;min-width:0}.title-wrap>span{display:grid;place-items:center;flex:0 0 auto;width:44px;height:44px;border-radius:13px;background:linear-gradient(145deg,var(--accent),#6f61df);box-shadow:0 10px 24px color-mix(in srgb,var(--accent) 26%,transparent);color:#fff}.title-wrap p,.stage-heading p{margin:0 0 4px;color:var(--accent);font-size:10px;font-weight:700;letter-spacing:.12em}.title-wrap h1,.stage-heading h2{margin:0;line-height:1.15;text-wrap:balance}.title-wrap h1{font-size:25px}.title-wrap small{display:block;margin-top:5px;color:var(--text-muted)}.header-actions{display:flex;align-items:center;gap:14px}.header-actions>a{color:var(--text-regular);text-decoration:none}.header-actions>a:hover{color:var(--text-primary)}.header-actions>a:focus-visible{outline:2px solid var(--accent);outline-offset:4px;border-radius:4px}.media-layout{display:grid;grid-template-columns:minmax(380px,430px) minmax(0,1fr);gap:18px;align-items:start;margin-top:18px}.control-panel,.preview-stage,.generation-history{min-width:0;border:1px solid var(--border-subtle);border-radius:16px;background:color-mix(in srgb,var(--bg-surface) 95%,transparent);box-shadow:var(--shadow-sm)}.control-panel{display:grid;gap:0;overflow:hidden}.input-section{display:grid;gap:13px;padding:18px;border-bottom:1px solid var(--border-subtle)}.section-heading{display:flex;align-items:flex-start;gap:10px}.section-heading>span{display:grid;place-items:center;flex:0 0 auto;width:26px;height:26px;border-radius:7px;background:color-mix(in srgb,var(--accent) 16%,var(--bg-elevated));color:var(--accent);font-size:10px;font-weight:700}.section-heading h2,.history-heading h2{margin:0;font-size:14px}.section-heading p,.history-heading p{margin:3px 0 0;color:var(--text-muted);font-size:11px;line-height:1.45}.field-label{display:grid;gap:7px;color:var(--text-regular);font-size:12px;font-weight:600}.project-note{display:flex;align-items:center;gap:7px;margin:0;padding:8px 10px;border-radius:8px;background:color-mix(in srgb,var(--status-warning,#d89b36) 10%,var(--bg-raised));color:var(--text-regular);font-size:11px}.project-note.ready{background:color-mix(in srgb,var(--status-success,#43a66f) 10%,var(--bg-raised))}.mode-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}.mode-grid button{display:grid;gap:3px;min-height:58px;padding:10px;border:1px solid var(--border-subtle);border-radius:10px;background:var(--bg-raised);color:var(--text-regular);text-align:left;cursor:pointer;transition:border-color .16s ease,background-color .16s ease,transform .16s ease}.mode-grid button:hover{border-color:color-mix(in srgb,var(--accent) 55%,var(--border-color));transform:translateY(-1px)}.mode-grid button:focus-visible{outline:2px solid var(--accent);outline-offset:2px}.mode-grid button.active{border-color:var(--accent);background:color-mix(in srgb,var(--accent) 11%,var(--bg-raised));box-shadow:inset 3px 0 0 var(--accent)}.mode-grid b{font-size:12px}.mode-grid small{color:var(--text-muted);font-size:10px;line-height:1.35}.control-panel :deep(.el-input__wrapper),.control-panel :deep(.el-select__wrapper),.control-panel :deep(.el-textarea__inner){background:color-mix(in srgb,var(--bg-page) 32%,transparent);box-shadow:0 0 0 1px var(--border-subtle) inset!important}.control-panel :deep(.el-input__wrapper:hover),.control-panel :deep(.el-select__wrapper:hover),.control-panel :deep(.el-textarea__inner:hover){box-shadow:0 0 0 1px color-mix(in srgb,var(--accent) 60%,var(--border-color)) inset!important}.frame-selectors{display:grid;gap:16px}.external-reference{border-top:1px solid var(--border-subtle);padding-top:10px}.external-reference summary{width:max-content;color:var(--text-muted);font-size:11px;cursor:pointer}.external-reference[open] summary{margin-bottom:10px;color:var(--text-regular)}.submit-bar{position:sticky;bottom:0;z-index:2;display:grid;gap:10px;padding:15px 18px;background:color-mix(in srgb,var(--bg-surface) 96%,transparent);backdrop-filter:blur(12px)}.submit-bar p{display:flex;align-items:center;gap:6px;margin:0;color:var(--text-muted);font-size:11px}.submit-bar p.ready{color:var(--status-success,#43a66f)}.submit-bar :deep(.el-button){width:100%;min-height:44px}.preview-workspace{display:grid;gap:14px;min-width:0}.preview-stage{display:flex;min-height:600px;padding:20px;flex-direction:column}.stage-heading,.history-heading{display:flex;align-items:center;justify-content:space-between;gap:14px}.stage-heading h2{font-size:21px}.status-pill{flex:0 0 auto;padding:5px 9px;border-radius:999px;background:var(--bg-elevated);color:var(--text-muted);font-size:11px}.status-pill.completed{background:color-mix(in srgb,var(--status-success,#43a66f) 14%,var(--bg-elevated));color:var(--status-success,#43a66f)}.status-pill.failed,.status-pill.retryable{background:color-mix(in srgb,var(--status-danger,#e45a67) 14%,var(--bg-elevated));color:var(--status-danger,#e45a67)}.status-pill.processing,.status-pill.sd2_waiting,.status-pill.upscaling,.status-pill.interpolating,.status-pill.persisting{background:color-mix(in srgb,var(--accent) 14%,var(--bg-elevated));color:var(--accent)}.featured,.empty-result{position:relative;display:flex;align-items:center;justify-content:center;flex:1;min-height:460px;margin-top:15px;overflow:hidden;border:1px solid var(--border-subtle);border-radius:13px;background:#080d14}.featured>img,.featured>video{width:100%;height:100%;object-fit:contain}.featured>footer{position:absolute;right:0;bottom:0;left:0;display:grid;gap:4px;padding:13px 15px;background:linear-gradient(transparent,rgba(5,9,15,.96));color:#fff}.featured>footer span{width:max-content;padding:3px 7px;border-radius:5px;background:rgba(255,255,255,.14);font-size:10px}.featured>footer b{max-width:72ch;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:12px}.featured>footer small{color:rgba(255,255,255,.66);font-size:10px}.empty-result{flex-direction:column;gap:9px;background:color-mix(in srgb,var(--bg-page) 55%,transparent);color:var(--text-muted);text-align:center}.empty-play,.processing-mark{color:var(--accent);font-size:44px}.empty-result b{color:var(--text-regular)}.empty-result small{max-width:48ch;line-height:1.5}.result-actions{display:flex;justify-content:flex-end;gap:8px;margin-top:12px}.generation-history{padding:16px}.history-list{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:9px;margin-top:12px}.history-card{display:grid;grid-template-columns:76px minmax(0,1fr);gap:9px;min-width:0;padding:6px;border:1px solid var(--border-subtle);border-radius:10px;background:var(--bg-raised);color:var(--text-regular);text-align:left;cursor:pointer;transition:border-color .16s ease,background-color .16s ease}.history-card:hover,.history-card.active{border-color:color-mix(in srgb,var(--accent) 58%,var(--border-color));background:color-mix(in srgb,var(--accent) 7%,var(--bg-raised))}.history-card:focus-visible{outline:2px solid var(--accent);outline-offset:2px}.history-preview{display:grid;place-items:center;overflow:hidden;border-radius:7px;background:var(--bg-hover);aspect-ratio:4/3;color:var(--accent)}.history-preview img,.history-preview video{width:100%;height:100%;object-fit:cover}.history-copy{display:grid;align-content:center;min-width:0}.history-copy b,.history-copy small,.history-copy em{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.history-copy b{font-size:11px}.history-copy small,.history-copy em{margin-top:3px;color:var(--text-muted);font-size:10px;font-style:normal}.history-empty{margin:12px 0 0;padding:22px;border:1px dashed var(--border-color);border-radius:10px;color:var(--text-muted);font-size:11px;text-align:center}@media(max-width:1180px){.media-layout{grid-template-columns:minmax(350px,400px) minmax(0,1fr)}.history-list{grid-template-columns:repeat(2,minmax(0,1fr))}}@media(max-width:900px){.media-tool{padding:18px}.media-layout{grid-template-columns:1fr}.preview-workspace{grid-row:1}.control-panel{grid-row:2}.preview-stage{min-height:520px}.history-list{grid-template-columns:repeat(2,minmax(0,1fr))}}@media(max-width:620px){.media-tool{padding:14px}.media-header{align-items:flex-start;flex-direction:column}.header-actions{width:100%;justify-content:space-between}.mode-grid,.history-list{grid-template-columns:1fr}.preview-stage{min-height:430px;padding:14px}.featured,.empty-result{min-height:330px}.title-wrap h1{font-size:22px}}
-.mode-grid button:disabled{cursor:not-allowed;opacity:.48;transform:none}.mode-grid button:disabled:hover{border-color:var(--border-subtle);transform:none}
-@media(prefers-reduced-motion:reduce){.mode-grid button,.history-card{transition:none}.mode-grid button:hover{transform:none}}
-</style>
-
-<style scoped>
 .media-tool {
-  min-height: 100vh;
-  padding: 0 0 40px;
-  overflow-x: clip;
+  --panel-padding: clamp(16px, 2vw, 24px);
+  --panel-gap: clamp(14px, 1.6vw, 22px);
+  --tool-media-text-size: 1rem;
+  --tool-media-detail-size: .875rem;
+  --tool-media-heading-size: 1.125rem;
+  min-height: 100dvh;
+  padding-bottom: 40px;
   background: var(--bg-page);
   color: var(--text-primary);
 }
-.tool-topbar {
-  width: 100%;
-  border-bottom: 1px solid var(--border-subtle);
-  background: color-mix(in srgb, var(--bg-surface) 88%, transparent);
-  box-shadow: var(--shadow-sm);
-  backdrop-filter: blur(14px);
-}
+.skip-link { position: fixed; top: 8px; left: 8px; z-index: 100; transform: translateY(-150%); padding: 8px 12px; border-radius: 8px; background: var(--action-bg); color: var(--accent-contrast); }
+.skip-link:focus { transform: translateY(0); }
+.tool-topbar { border-bottom: 1px solid var(--border-subtle); background: var(--bg-surface); }
 .tool-topbar-inner {
   display: flex;
   align-items: center;
-  width: 100%;
+  flex-wrap: wrap;
   min-width: 0;
-  padding: 12px 26px;
+  min-height: 60px;
+  width: min(100% - 40px, 1336px);
+  margin: auto;
   gap: 12px;
+  padding-block: 8px;
 }
-.brand {
-  display: flex;
-  flex: 0 0 auto;
-  align-items: center;
-  gap: 8px;
-  color: var(--text-primary);
-  text-decoration: none;
-}
-.brand-mark {
-  display: grid;
-  place-items: center;
-  width: 38px;
-  height: 38px;
-  overflow: hidden;
-  border-radius: 10px;
-}
-.brand-mark img { width: 100%; height: 100%; object-fit: contain; }
-.brand-copy { display: grid; min-width: 0; }
-.brand-copy b { font-size: .88rem; line-height: 1.15; white-space: nowrap; }
-.brand-copy small { color: var(--text-muted); font-size: .62rem; }
+.brand { display: flex; align-items: center; gap: 8px; color: var(--text-primary); text-decoration: none; }
+.brand-mark { width: 34px; height: 34px; }
+.brand-mark img { display: block; width: 100%; height: 100%; object-fit: contain; }
+.brand-copy { display: grid; line-height: 1.35; }
+.brand-copy b { font-size: var(--tool-media-text-size); }
+.brand-copy small, .page-title { color: var(--text-regular); font-size: var(--tool-media-detail-size); }
 .breadcrumb-sep { color: var(--text-muted); }
-.page-title {
+.topbar-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 12px; margin-inline-start: auto; }
+.topbar-actions > a { color: var(--text-regular); font-size: var(--tool-media-detail-size); text-decoration: none; }
+.topbar-actions > a:hover { color: var(--accent); }
+.topbar-actions :deep(.account-balance span),
+.topbar-actions :deep(.account-balance small) { color: var(--text-regular); font-size: var(--tool-media-detail-size); }
+
+.tool-content { display: grid; gap: var(--panel-gap); width: min(100% - 40px, 1336px); margin: 22px auto 0; }
+.workflow-banner { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 12px; min-width: 0; }
+.workflow-banner h1 { margin: 0; font-size: clamp(1.375rem, 2.15vw, 1.875rem); line-height: 1.25; }
+.workflow-history-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 12px; }
+.workflow-banner ul { margin: 0; padding: 0; list-style: none; color: var(--text-regular); font-size: var(--tool-media-detail-size); }
+.history-jump { padding: 8px 12px; border: 1px solid var(--border-subtle); border-radius: 8px; background: var(--bg-surface); color: var(--text-regular); font: inherit; font-weight: 600; cursor: pointer; }
+.history-jump:hover { background: var(--bg-hover); }
+
+.compose-grid { display: grid; grid-template-columns: minmax(0, 1.7fr) minmax(330px, 1fr); align-items: start; gap: var(--panel-gap); }
+.control-panel, .spec-panel, .tool-panel { min-width: 0; border: 1px solid var(--border-subtle); border-radius: 14px; background: var(--bg-surface); box-shadow: var(--shadow-sm); }
+.control-panel { display: grid; }
+.input-section { display: grid; align-content: start; gap: 12px; min-width: 0; padding: var(--panel-padding); }
+.control-panel > .input-section + .input-section, .submit-bar { border-top: 1px solid var(--border-subtle); }
+.section-heading h2 { margin: 0; font-size: var(--tool-media-heading-size); line-height: 1.4; }
+.field-label { display: grid; gap: 8px; min-width: 0; color: var(--text-primary); font-size: var(--tool-media-detail-size); font-weight: 600; }
+.project-note, .material-routing p { margin: 0; color: var(--text-regular); font-size: var(--tool-media-detail-size); line-height: 1.55; }
+.project-note { display: flex; align-items: baseline; gap: 8px; }
+.project-note.ready { color: var(--text-regular); }
+
+.mode-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+.mode-grid button {
+  display: grid;
+  align-content: center;
+  gap: 4px;
   min-width: 0;
-  overflow: hidden;
-  padding: 7px 10px;
+  min-height: 60px;
+  padding: 10px 12px;
   border: 1px solid var(--border-subtle);
   border-radius: 9px;
-  background: color-mix(in srgb, var(--bg-raised) 80%, transparent);
-  color: var(--text-regular);
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.topbar-actions { display: flex; align-items: center; gap: 14px; margin-left: auto; }
-.topbar-actions > a { color: var(--text-regular); text-decoration: none; white-space: nowrap; }
-.topbar-actions > a:hover { color: var(--text-primary); }
-.tool-content {
-  display: grid;
-  width: min(100% - 48px, 1320px);
-  margin: 22px auto 0;
-  gap: 16px;
-}
-.workflow-banner {
-  display: flex;
-  align-items: flex-end;
-  justify-content: space-between;
-  gap: 24px;
-  min-width: 0;
-  padding: 24px 26px;
-  overflow: hidden;
-  border: 1px solid var(--border-subtle);
-  border-radius: 16px;
-  background: linear-gradient(120deg, color-mix(in srgb, var(--accent) 14%, var(--bg-surface)), color-mix(in srgb, var(--bg-surface) 95%, transparent));
-  box-shadow: var(--shadow-sm);
-}
-.workflow-banner > div { min-width: 0; }
-.workflow-banner span { color: var(--accent); font-size: 11px; font-weight: 700; letter-spacing: .1em; }
-.workflow-banner h1 { margin: 6px 0 5px; font-size: clamp(22px, 2.2vw, 31px); line-height: 1.15; }
-.workflow-banner p { max-width: 72ch; margin: 0; color: var(--text-muted); line-height: 1.55; }
-.workflow-banner ul { display: flex; flex: 0 0 auto; flex-wrap: wrap; justify-content: flex-end; gap: 8px; margin: 0; padding: 0; list-style: none; }
-.workflow-banner li { padding: 6px 9px; border-radius: 999px; background: var(--bg-raised); color: var(--text-regular); font-size: 11px; white-space: nowrap; }
-.workflow-history-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
-.stage-heading { flex-wrap: wrap; gap: 10px; }
-.history-jump {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  min-height: 36px;
-  padding: 6px 10px;
-  border: 1px solid var(--border-color);
-  border-radius: 8px;
   background: var(--bg-raised);
   color: var(--text-primary);
   font: inherit;
-  font-size: 12px;
-  font-weight: 650;
-  white-space: nowrap;
-  text-decoration: none;
-  cursor: pointer;
-}
-.history-jump:hover { background: var(--bg-hover); }
-.history-jump:focus-visible, .history-toggle:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
-.control-panel,
-.spec-panel,
-.preview-stage,
-.generation-history {
-  width: 100%;
-  min-width: 0;
-  overflow: visible;
-  border: 1px solid var(--border-subtle);
-  border-radius: 16px;
-  background: color-mix(in srgb, var(--bg-surface) 96%, transparent);
-  box-shadow: var(--shadow-sm);
-}
-.control-panel { display: grid; }
-.output-grid {
-  display: grid;
-  grid-template-columns: minmax(320px, .58fr) minmax(0, 1.42fr);
-  gap: 16px;
-  align-items: stretch;
-  min-width: 0;
-}
-.spec-panel { display: flex; min-width: 0; flex-direction: column; }
-.spec-panel .settings-section { flex: 1; border-bottom: 1px solid var(--border-subtle); }
-.spec-panel :deep(.generation-settings) { grid-template-columns: minmax(0, 1fr); }
-.spec-panel :deep(.ui-choice-field) { position: relative; }
-.spec-panel :deep(.ui-choice-field__panel) {
-  position: absolute;
-  top: calc(100% + 6px);
-  right: 0;
-  left: 0;
-  z-index: 20;
-  box-shadow: var(--shadow-lg);
-}
-.setup-grid {
-  display: grid;
-  grid-template-columns: minmax(360px, .8fr) minmax(0, 1.2fr);
-  border-bottom: 1px solid var(--border-subtle);
-}
-.setup-grid > .input-section { align-content: start; border-bottom: 0; }
-.setup-grid > .input-section + .input-section { border-left: 1px solid var(--border-subtle); }
-.setup-grid .mode-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-.setup-grid .asset-section :deep(.asset-grid) { grid-template-columns: repeat(3, minmax(0, 1fr)); }
-.input-section { display: grid; gap: 14px; padding: 22px 24px; border-bottom: 1px solid var(--border-subtle); }
-.section-heading { display: block; }
-.section-heading h2 { margin: 0; font-size: 16px; }
-.section-heading p { margin: 4px 0 0; color: var(--text-muted); font-size: 12px; line-height: 1.5; }
-.mode-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); }
-.prompt-section :deep(.editor) { height: 460px; min-height: 460px; }
-.prompt-section :deep(.prompt-rich-editor) { min-height: 0; padding: 16px 18px; font-size: 14px; line-height: 1.75; }
-.prompt-section :deep(.el-textarea__inner) { min-height: 320px !important; padding: 16px 18px; line-height: 1.7; }
-.asset-section :deep(.asset-grid) { grid-template-columns: repeat(5, minmax(0, 1fr)); max-height: 330px; }
-.material-routing { display: grid; gap: 10px; padding: 13px; border: 1px solid var(--border-subtle); border-radius: 12px; background: color-mix(in srgb, var(--bg-page) 38%, transparent); }
-.material-routing-heading { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; }
-.material-routing-heading b { font-size: 12px; }
-.material-routing-heading small { overflow: hidden; color: var(--text-muted); font-size: 10px; text-overflow: ellipsis; white-space: nowrap; }
-.material-limit-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; }
-.material-limit-grid span { padding: 6px 7px; border-radius: 7px; background: var(--bg-raised); color: var(--text-muted); font-size: 10px; text-align: center; }
-.material-limit-grid span.exceeded { background: color-mix(in srgb, var(--status-danger, #e45a67) 14%, var(--bg-raised)); color: var(--status-danger, #e45a67); }
-.material-routing-warning, .material-routing-result, .material-routing-empty { margin: 0; font-size: 10px; line-height: 1.55; }
-.material-routing-warning { padding: 8px 9px; border-left: 3px solid var(--status-warning, #d89b36); background: color-mix(in srgb, var(--status-warning, #d89b36) 9%, transparent); color: var(--text-regular); }
-.material-routing-list { display: grid; gap: 5px; max-height: 132px; margin: 0; padding: 0; overflow-y: auto; list-style: none; }
-.material-routing-list li { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; padding: 6px 8px; border-radius: 7px; background: var(--bg-raised); }
-.material-routing-list b { min-width: 0; overflow: hidden; font-size: 10px; text-overflow: ellipsis; white-space: nowrap; }
-.material-routing-list small { flex: 0 0 auto; color: var(--text-muted); font-size: 9px; }
-.material-routing-result { color: var(--accent-teal); }
-.material-routing-empty { color: var(--text-muted); }
-.frame-selectors { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-.submit-bar {
-  position: static;
-  display: flex;
-  align-items: center;
-  justify-content: flex-end;
-  padding: 18px 24px;
-  background: transparent;
-  backdrop-filter: none;
-}
-.submit-bar p { margin-right: auto; }
-.submit-bar :deep(.el-button) { width: auto; min-width: 190px; }
-.preview-workspace { display: grid; gap: 12px; }
-.preview-stage { min-height: 0; padding: 22px 24px; }
-.preview-history-prompt { margin-top: 6px; }
-.featured,
-.empty-result { min-height: 420px; }
-.featured {
-  display: grid;
-  grid-template-rows: minmax(0, 1fr) auto;
-  align-items: stretch;
-  justify-content: stretch;
-}
-.featured > img,
-.featured > video { min-width: 0; min-height: 0; }
-.featured > footer {
-  position: static;
-  width: 100%;
-  border-top: 1px solid rgba(255, 255, 255, .1);
-  background: #05090f;
-}
-.generation-history { padding: 0; overflow: hidden; }
-.history-toggle {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  width: 100%;
-  padding: 15px 18px;
-  border: 0;
-  background: transparent;
-  color: var(--text-primary);
-  cursor: pointer;
   text-align: left;
+  cursor: pointer;
+  transition: background-color var(--ui-motion-fast, 140ms) ease, border-color var(--ui-motion-fast, 140ms) ease;
 }
-.history-toggle:hover { background: var(--bg-hover); }
-.history-toggle span { font-size: 13px; font-weight: 650; }
-.history-toggle small { color: var(--text-muted); font-weight: 500; }
-.history-toggle b { color: var(--accent); font-size: 12px; }
-.history-list { grid-template-columns: repeat(4, minmax(0, 1fr)); margin: 0; padding: 0 16px 16px; }
-.history-entry { display: grid; align-content: start; gap: 6px; min-width: 0; }
-.history-empty { margin: 0 16px 16px; }
-@media (max-width: 900px) {
-  .tool-topbar-inner { padding: 10px 16px; }
-  .brand-copy { display: none; }
-  .tool-content { width: min(100% - 28px, 1320px); margin-top: 14px; }
-  .workflow-banner { align-items: flex-start; flex-direction: column; padding: 20px; }
-  .workflow-banner ul { justify-content: flex-start; }
-  .mode-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .setup-grid { grid-template-columns: 1fr; }
-  .output-grid { grid-template-columns: 1fr; }
-  .setup-grid > .input-section + .input-section { border-top: 1px solid var(--border-subtle); border-left: 0; }
-  .asset-section :deep(.asset-grid) { grid-template-columns: repeat(3, minmax(0, 1fr)); }
-  .frame-selectors { grid-template-columns: 1fr; }
-  .featured, .empty-result { min-height: 340px; }
-  .is-video .history-list { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.mode-grid button:hover:not(:disabled) { border-color: var(--accent); }
+.mode-grid button.active { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 10%, var(--bg-raised)); }
+.mode-grid button:disabled { color: var(--text-muted); cursor: not-allowed; }
+.mode-grid b { font-size: var(--tool-media-text-size); line-height: 1.35; }
+.mode-grid small { color: var(--text-regular); font-size: var(--tool-media-detail-size); line-height: 1.5; }
+.mode-grid button:disabled small { color: var(--text-muted); }
+.history-jump:focus-visible, .mode-grid button:focus-visible, .external-reference summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+.frame-selectors { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: start; gap: 16px; }
+.asset-section :deep(.asset-grid) { grid-template-columns: repeat(auto-fill, minmax(min(100%, 140px), 1fr)); max-height: 270px; overscroll-behavior-y: auto; }
+.asset-section :deep(.selector-heading b),
+.asset-section :deep(.asset-copy b) { font-size: var(--tool-media-text-size); }
+.asset-section :deep(.selector-heading small),
+.asset-section :deep(.asset-copy small),
+.asset-section :deep(.empty),
+.asset-section :deep(.upload-dropzone small),
+.asset-section :deep(.selected-summary) { color: var(--text-regular); font-size: var(--tool-media-detail-size); }
+.asset-section :deep(.source-tabs .el-radio-button__inner) { font-size: var(--tool-media-detail-size); white-space: normal; line-height: 1.4; }
+.asset-section :deep(.asset-copy small) { overflow: visible; white-space: normal; }
+.asset-section :deep(.asset-copy b) { white-space: normal; overflow-wrap: anywhere; }
+.material-routing { display: grid; gap: 6px; }
+.material-routing .material-routing-warning { padding: 8px 10px; border-inline-start: 2px solid var(--status-warning); border-radius: 4px; background: var(--bg-raised); color: var(--text-regular); }
+.external-reference { font-size: var(--tool-media-detail-size); }
+.external-reference summary { width: fit-content; max-width: 100%; padding-block: 4px; color: var(--text-regular); cursor: pointer; }
+.external-reference[open] .field-label { margin-top: 8px; }
+
+.spec-panel :deep(.generation-settings) { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.spec-panel :deep(.ui-choice-field:first-child), .spec-panel :deep(.postprocess-quote) { grid-column: 1 / -1; }
+.spec-panel :deep(.ui-choice-field) { position: relative; }
+.spec-panel :deep(.ui-choice-field__value) { white-space: normal; overflow-wrap: anywhere; }
+.spec-panel :deep(.ui-choice-field__label) { color: var(--text-primary); }
+.spec-panel :deep(.ui-choice-field__error),
+.spec-panel :deep(.ui-choice-field__option-copy small),
+.spec-panel :deep(.postprocess-quote) { font-size: var(--tool-media-detail-size); }
+.spec-panel :deep(.postprocess-quote small) { color: var(--text-regular); }
+.spec-panel :deep(.postprocess-quote b) { font-size: var(--tool-media-text-size); }
+.spec-panel :deep(.ui-choice-field__panel) { position: absolute; inset: calc(100% + 6px) 0 auto; z-index: 20; box-shadow: var(--shadow-lg); }
+.submit-bar { display: grid; gap: 10px; padding: 16px var(--panel-padding); }
+.submit-bar p { margin: 0; color: var(--text-regular); font-size: var(--tool-media-detail-size); line-height: 1.55; }
+.submit-bar p.ready { color: var(--status-success); }
+.submit-bar :deep(.el-button) { width: 100%; min-height: 44px; font-size: var(--tool-media-text-size); }
+
+.preview-stage { padding: var(--panel-padding); }
+.result-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.result-actions :deep(.el-button) { margin: 0; }
+.tool-panel :deep(.video-history-prompt summary),
+.tool-panel :deep(.prompt-content p),
+.tool-panel :deep(.prompt-content pre),
+.tool-panel :deep(.prompt-actions .el-button) { font-size: var(--tool-media-detail-size); }
+
+@media (max-width: 860px) {
+  .compose-grid { grid-template-columns: minmax(0, 1fr); }
 }
 @media (max-width: 620px) {
-  .page-title { display: none; }
-  .topbar-actions { gap: 8px; }
-  .input-section { padding: 18px 16px; }
-  .asset-section :deep(.asset-grid), .history-list { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .is-video .history-list { grid-template-columns: 1fr; }
-  .material-limit-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .material-routing-list li { align-items: flex-start; flex-direction: column; }
-  .submit-bar { align-items: stretch; flex-direction: column; padding: 16px; }
-  .submit-bar :deep(.el-button) { width: 100%; }
+  .tool-content, .tool-topbar-inner { width: calc(100% - 28px); }
+  .brand-copy, .breadcrumb-sep, .page-title { display: none; }
+  .frame-selectors { grid-template-columns: minmax(0, 1fr); }
+}
+@media (max-width: 390px) {
+  .spec-panel :deep(.generation-settings) { grid-template-columns: minmax(0, 1fr); }
 }
 </style>

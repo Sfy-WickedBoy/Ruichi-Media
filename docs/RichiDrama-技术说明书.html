@@ -1,0 +1,893 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>RichiDrama 技术说明书</title>
+<style>
+  :root{
+    --ink:#15191f;
+    --ink-2:#3a434e;
+    --muted:#68727e;
+    --line:#dfe3e8;
+    --line-soft:#edf0f3;
+    --paper:#fdfcfa;
+    --blue:#1f5aa8;
+    --blue-soft:#eaf1fa;
+    --amber:#a2641a;
+    --amber-soft:#fbf0df;
+    --green:#2c7357;
+    --green-soft:#e9f3ee;
+    --red:#a63a32;
+    --red-soft:#fbeceb;
+    --violet:#5b4b9c;
+    --code-bg:#f5f6f8;
+    --hl:#fff4d6;
+    --mono:"SFMono-Regular",Consolas,"Liberation Mono",Menlo,monospace;
+    --sans:-apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei","Hiragino Sans GB",sans-serif;
+  }
+  *{box-sizing:border-box;margin:0;padding:0}
+  html,body{height:100%;overflow:hidden}
+  body{background:#191d23;font-family:var(--sans);color:var(--ink);-webkit-font-smoothing:antialiased}
+
+  .stage{
+    position:fixed;left:50%;top:50%;width:1280px;height:720px;
+    margin-left:-640px;margin-top:-360px;
+    transform:scale(var(--s,1));transform-origin:center center;
+  }
+  .slide{
+    position:absolute;inset:0;background:var(--paper);
+    padding:50px 68px 66px;
+    opacity:0;visibility:hidden;transform:translateY(10px);
+    transition:opacity .26s ease,transform .26s ease,visibility .26s;
+    display:flex;flex-direction:column;overflow:hidden;
+  }
+  .slide.active{opacity:1;visibility:visible;transform:none}
+  .slide::after{
+    content:"";position:absolute;left:0;right:0;bottom:0;height:3px;
+    background:var(--blue);opacity:.45;
+  }
+
+  .eyebrow{font-size:13px;letter-spacing:.16em;text-transform:uppercase;color:var(--muted);font-weight:500;margin-bottom:12px}
+  h1{font-size:58px;font-weight:500;line-height:1.18;letter-spacing:-.015em}
+  h2{font-size:38px;font-weight:500;line-height:1.25;letter-spacing:-.01em;margin-bottom:8px}
+  h3{font-size:18px;font-weight:500;margin-bottom:6px}
+  .lead{font-size:18px;color:var(--ink-2);line-height:1.6;max-width:1080px}
+  .muted{color:var(--muted)}
+  .small{font-size:15px;line-height:1.6}
+  .tiny{font-size:14px;line-height:1.6}
+  .body{flex:1;min-height:0;display:flex;flex-direction:column;gap:18px;margin-top:22px;justify-content:center}
+  .row{display:flex;gap:18px}
+  .grow{flex:1;min-width:0}
+  .inl{font-family:var(--mono);font-size:17px;background:#f2f4f6;padding:2px 7px;border-radius:4px}
+
+  .cover{justify-content:space-between}
+  .cover .mark{width:50px;height:50px;border:1.5px solid var(--ink);border-radius:11px;display:flex;align-items:center;justify-content:center;font-family:var(--mono);font-size:20px;font-weight:600}
+  .cover-grid{position:absolute;inset:0;pointer-events:none;
+    background-image:linear-gradient(var(--line-soft) 1px,transparent 1px),linear-gradient(90deg,var(--line-soft) 1px,transparent 1px);
+    background-size:64px 64px;
+    mask-image:radial-gradient(ellipse at 30% 20%,#000 0%,transparent 72%);
+    -webkit-mask-image:radial-gradient(ellipse at 30% 20%,#000 0%,transparent 72%);}
+  .cover-body{position:relative;z-index:1}
+  .cover h1{margin:20px 0 16px}
+  .cover .sub{font-size:20px;color:var(--ink-2);line-height:1.65;max-width:760px}
+  .cover-foot{position:relative;z-index:1;display:flex;align-items:flex-end;justify-content:space-between;border-top:1px solid var(--line);padding-top:16px}
+
+  .stats{display:grid;grid-template-columns:repeat(5,1fr);gap:12px}
+  .stat{border:1px solid var(--line);border-radius:10px;padding:16px 16px 14px;background:#fff}
+  .stat b{display:block;font-size:34px;font-weight:500;letter-spacing:-.025em;line-height:1.1}
+  .stat span{display:block;font-size:14px;color:var(--muted);margin-top:8px;line-height:1.45}
+
+  .toc{display:grid;grid-template-columns:1fr 1fr;gap:4px 40px;align-content:start}
+  .toc-item{display:flex;align-items:baseline;gap:14px;padding:8px 12px;border-radius:8px;cursor:pointer;
+    border:1px solid transparent;transition:background .15s,border-color .15s;text-align:left;background:none;font:inherit;color:inherit;width:100%}
+  .toc-item:hover{background:#fff;border-color:var(--line)}
+  .toc-item i{font-family:var(--mono);font-size:12px;color:var(--muted);font-style:normal;min-width:24px}
+  .toc-item .t{font-size:16.5px;font-weight:500}
+
+  .panorama{display:flex;flex-direction:column;gap:0;flex:1;justify-content:center}
+  .lane{display:flex;align-items:stretch;gap:14px}
+  .node{flex:1;border-radius:10px;padding:14px 16px;border:1px solid var(--line);background:#fff;position:relative}
+  .node .k{font-size:12px;letter-spacing:.08em;text-transform:uppercase;color:var(--muted);margin-bottom:6px}
+  .node .n{font-size:17px;font-weight:500;line-height:1.4}
+  .node .x{font-size:14px;color:var(--muted);margin-top:5px;line-height:1.5}
+  .node.blue{background:var(--blue-soft);border-color:#c9d9ec}
+  .node.amber{background:var(--amber-soft);border-color:#ecd9bd}
+  .node.green{background:var(--green-soft);border-color:#cbe0d5}
+  .node.gray{background:#f4f5f7}
+  .body > .node{flex:none}
+  .arrow-down{text-align:center;font-size:15px;color:var(--muted);line-height:1;padding:8px 0}
+
+  .layers{display:flex;flex-direction:column;gap:8px;flex:none}
+  .layer{display:flex;align-items:center;gap:18px;border:1px solid var(--line);border-radius:9px;padding:11px 16px;background:#fff}
+  .layer .idx{font-family:var(--mono);font-size:12px;color:var(--muted);width:26px;flex:none}
+  .layer .name{font-size:17px;font-weight:500;width:238px;flex:none;line-height:1.35}
+  .layer .name em{font-family:var(--mono);font-style:normal;font-size:12.5px;color:var(--muted);display:block;margin-top:3px}
+  .layer .desc{font-size:15px;color:var(--ink-2);line-height:1.5;flex:1}
+  .layer .tag{font-family:var(--mono);font-size:12px;padding:3px 8px;border-radius:5px;background:#f2f4f6;color:var(--ink-2);flex:none}
+  .layer.hi{background:var(--blue-soft);border-color:#c9d9ec}
+
+  .chain{display:flex;flex-direction:column;gap:0;justify-content:center}
+  .step{display:flex;gap:15px;position:relative;padding-bottom:13px}
+  .step:last-child{padding-bottom:0}
+  .step::before{content:"";position:absolute;left:13px;top:28px;bottom:0;width:1px;background:var(--line)}
+  .step:last-child::before{display:none}
+  .step .dot{width:27px;height:27px;flex:none;border-radius:50%;border:1px solid var(--line);background:#fff;
+    display:flex;align-items:center;justify-content:center;font-family:var(--mono);font-size:12px;color:var(--ink-2);position:relative;z-index:1}
+  .step .dot.fill{background:var(--blue);border-color:var(--blue);color:#fff}
+  .step .txt{flex:1;min-width:0}
+  .step .txt b{font-size:16.5px;font-weight:500;display:block;margin-bottom:2px}
+  .step .txt span{font-size:14.5px;color:var(--muted);line-height:1.5;display:block}
+  .sidecard{border:1px solid var(--line);border-left:3px solid var(--amber);border-radius:8px;padding:16px 18px;background:var(--amber-soft)}
+  .sidecard h3{color:var(--amber);font-size:17px}
+  .sidecard p{font-size:14.5px;line-height:1.6;color:var(--ink-2)}
+  .sidecard p + p{margin-top:8px}
+
+  table{width:100%;border-collapse:collapse;font-size:15.5px}
+  th{text-align:left;font-weight:500;font-size:12px;letter-spacing:.08em;text-transform:uppercase;color:var(--muted);
+    padding:0 14px 9px 0;border-bottom:1px solid var(--line)}
+  td{padding:10px 14px 10px 0;border-bottom:1px solid var(--line-soft);vertical-align:top;line-height:1.5}
+  td code,th code{font-family:var(--mono);font-size:14px;color:var(--ink-2)}
+  tr:last-child td{border-bottom:0}
+  .num{font-family:var(--mono);font-size:14px;color:var(--muted);text-align:right;width:64px}
+
+  .cells{display:grid;grid-template-columns:repeat(4,1fr);gap:11px;align-content:center}
+  .cell{border:1px solid var(--line);border-radius:9px;padding:13px 14px;background:#fff;display:flex;flex-direction:column;gap:6px}
+  .cell .h{font-size:15px;font-weight:500;display:flex;align-items:center;gap:8px}
+  .cell .h::before{content:"";width:7px;height:7px;border-radius:2px;background:var(--blue);flex:none}
+  .cell .l{font-family:var(--mono);font-size:12.5px;color:var(--muted);line-height:1.65;word-break:normal;overflow-wrap:break-word}
+  .cell.c2 .h::before{background:var(--green)}
+  .cell.c3 .h::before{background:var(--amber)}
+  .cell.c4 .h::before{background:var(--violet)}
+  .cell.c5 .h::before{background:var(--red)}
+
+  .books{display:flex;gap:0;flex:none;align-items:stretch}
+  .book{flex:1;padding:18px 20px;border:1px solid var(--line);border-radius:10px;background:#fff}
+  .book .tag{font-size:12px;letter-spacing:.1em;text-transform:uppercase;color:var(--muted)}
+  .book h3{font-size:23px;margin:6px 0 4px}
+  .book .why{font-size:14px;color:var(--muted);margin-bottom:12px;line-height:1.5}
+  .book ul{list-style:none;display:flex;flex-direction:column;gap:7px}
+  .book li{font-size:14.5px;color:var(--ink-2);display:flex;gap:8px;line-height:1.45}
+  .book li code{font-family:var(--mono);font-size:13px;color:var(--ink)}
+  .book li::before{content:"—";color:var(--muted);flex:none}
+  .book.b1{border-top:2px solid var(--blue)}
+  .book.b2{border-top:2px solid var(--amber)}
+  .join{width:70px;flex:none;display:flex;align-items:center;justify-content:center;position:relative}
+  .join::before{content:"";position:absolute;top:50%;left:0;right:0;height:1px;background:var(--line)}
+  .join span{position:relative;background:var(--paper);padding:4px 6px;font-size:12px;color:var(--muted);text-align:center;line-height:1.4}
+
+  .pipe{display:flex;align-items:stretch;gap:0;height:240px;flex:none}
+  .pstep{flex:1;display:flex;flex-direction:column;padding:15px 13px;border:1px solid var(--line);background:#fff;position:relative;min-width:0}
+  .pstep:first-child{border-radius:9px 0 0 9px}
+  .pstep:last-child{border-radius:0 9px 9px 0}
+  .pstep + .pstep{border-left:0}
+  .pstep .no{font-family:var(--mono);font-size:12px;color:#fff;background:var(--blue);width:21px;height:21px;border-radius:5px;
+    display:flex;align-items:center;justify-content:center;margin-bottom:8px}
+  .pstep .ttl{font-size:16px;font-weight:500;line-height:1.3;margin-bottom:6px}
+  .pstep .dd{font-size:13.5px;color:var(--muted);line-height:1.5;flex:1}
+  .pstep .tb{font-family:var(--mono);font-size:11.5px;color:var(--ink-2);margin-top:8px;padding-top:7px;border-top:1px dashed var(--line);line-height:1.45}
+  .pipenote{display:flex;align-items:center;gap:12px;border:1px solid var(--line);border-radius:8px;background:#f5f6f8;padding:10px 16px}
+  .pipenote b{font-size:14px;color:var(--ink);flex:none}
+  .pipenote span{font-size:14px;color:var(--muted)}
+  .billband{display:flex;align-items:center;gap:14px;border:1px solid #ecd9bd;background:var(--amber-soft);border-radius:8px;padding:11px 18px}
+  .billband .lb{font-size:14px;font-weight:500;color:var(--amber);flex:none}
+  .billband .flow{font-family:var(--mono);font-size:13.5px;color:var(--ink-2)}
+
+  .states{display:flex;align-items:center;gap:0}
+  .st{border:1px solid var(--line);border-radius:7px;padding:9px 16px;font-family:var(--mono);font-size:14px;background:#fff}
+  .st.on{background:var(--blue);border-color:var(--blue);color:#fff}
+  .st.bad{background:var(--red-soft);border-color:#e8cdca;color:var(--red)}
+  .st.ok{background:var(--green-soft);border-color:#cbe0d5;color:var(--green)}
+  .sarrow{padding:0 9px;color:var(--muted);font-size:14px;font-family:var(--mono)}
+  .recover{display:grid;grid-template-columns:repeat(2,1fr);gap:9px 26px}
+  .recover div{font-size:14.5px;color:var(--ink-2);display:flex;gap:9px;line-height:1.5}
+  .recover div code{font-family:var(--mono);font-size:13px;color:var(--ink);flex:none}
+  .recover div::before{content:"·";color:var(--green);font-size:18px;line-height:1.25;flex:none;font-weight:700}
+
+  .codebox{border:1px solid var(--line);border-radius:10px;overflow:hidden;background:var(--code-bg);flex:none}
+  .codehead{display:flex;align-items:center;justify-content:space-between;padding:9px 18px;background:#eaedf1;border-bottom:1px solid var(--line)}
+  .codehead .path{font-family:var(--mono);font-size:14px;color:var(--ink-2)}
+  .codehead .lines{font-family:var(--mono);font-size:13px;color:var(--muted)}
+  pre.code{font-family:var(--mono);font-size:15px;line-height:1.72;padding:9px 0;color:var(--ink);counter-reset:ln 0;overflow:hidden}
+  pre.code .l{display:block;padding-right:18px;white-space:pre}
+  pre.code .l::before{counter-increment:ln;content:counter(ln);display:inline-block;width:46px;text-align:right;
+    margin-right:16px;color:#a9b1bb;font-size:13px;user-select:none}
+  pre.code .l.hl{background:var(--hl);box-shadow:inset 3px 0 0 var(--amber)}
+  pre.code .c{color:#7d8792}
+  pre.code .k{color:var(--blue);font-weight:500}
+  pre.code .s{color:var(--green)}
+  pre.code .f{color:var(--violet)}
+  .codemark{display:flex;gap:10px;align-items:flex-start;font-size:14.5px;color:var(--ink-2);line-height:1.55}
+  .codemark i{font-family:var(--mono);font-style:normal;font-size:12px;background:var(--amber-soft);color:var(--amber);
+    padding:2px 7px;border-radius:4px;flex:none;margin-top:3px;white-space:nowrap}
+
+  .checks{display:grid;grid-template-columns:1fr 1fr;gap:2px 30px;align-content:center}
+  .check{display:flex;gap:12px;padding:10px 0;border-bottom:1px solid var(--line-soft)}
+  .check .bx{width:17px;height:17px;border:1.2px solid var(--blue);border-radius:4px;flex:none;margin-top:4px;position:relative}
+  .check .bx::after{content:"";position:absolute;left:4px;top:1px;width:5px;height:9px;border:solid var(--blue);border-width:0 1.6px 1.6px 0;transform:rotate(42deg)}
+  .check b{font-size:16px;font-weight:500;display:block;margin-bottom:2px}
+  .check span{font-size:14px;color:var(--muted);line-height:1.45}
+
+  .issues{display:flex;flex-direction:column;gap:0;justify-content:center}
+  .issue{display:flex;gap:14px;padding:9px 0;border-bottom:1px solid var(--line-soft)}
+  .issue:last-child{border-bottom:0}
+  .issue .sev{font-family:var(--mono);font-size:12px;padding:1px 8px;border-radius:4px;line-height:1.5;flex:none;margin-top:3px;white-space:nowrap}
+  .sev.hi{background:var(--red-soft);color:var(--red)}
+  .sev.mid{background:var(--amber-soft);color:var(--amber)}
+  .sev.lo{background:#f1f3f5;color:var(--muted)}
+  .issue .c{flex:1;min-width:0}
+  .issue .c b{font-size:16px;font-weight:500;display:block;margin-bottom:2px}
+  .issue .c span{font-size:14px;color:var(--muted);line-height:1.5}
+  .issue .c span code{font-family:var(--mono);font-size:12.5px;color:var(--ink-2);background:#f2f4f6;padding:1px 4px;border-radius:3px}
+
+  .end{display:flex;flex-direction:column;justify-content:center;flex:1}
+  .endgrid{display:grid;grid-template-columns:repeat(2,1fr);gap:16px 44px;margin-top:6px}
+  .endgrid .k{font-size:12px;letter-spacing:.1em;text-transform:uppercase;color:var(--muted);margin-bottom:5px}
+  .endgrid .v{font-family:var(--mono);font-size:15px;color:var(--ink);line-height:1.55}
+  .endgrid .v small{font-family:var(--sans);color:var(--muted);font-size:14px;display:block;margin-top:2px}
+
+  .hud{position:fixed;left:0;right:0;bottom:0;height:44px;z-index:40;display:flex;align-items:center;gap:14px;
+    padding:0 22px;color:#9aa3ae;font-size:13px;pointer-events:none}
+  .hud .ttl{flex:1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .hud .pg{font-family:var(--mono);letter-spacing:.04em}
+  .hud button{pointer-events:auto;background:rgba(255,255,255,.07);border:0;color:#c8ced6;width:30px;height:30px;
+    border-radius:7px;cursor:pointer;font-size:14px;display:flex;align-items:center;justify-content:center;transition:background .15s}
+  .hud button:hover{background:rgba(255,255,255,.16)}
+  .progress{position:fixed;left:0;top:0;height:2px;background:#5b8fd6;z-index:50;transition:width .26s ease}
+  .drawer{position:fixed;left:0;top:0;bottom:0;width:350px;z-index:60;background:#12161b;color:#dfe4ea;
+    padding:26px 8px 20px 22px;transform:translateX(-100%);transition:transform .3s cubic-bezier(.2,.8,.2,1);overflow-y:auto}
+  .drawer.open{transform:none}
+  .drawer h4{font-size:12px;letter-spacing:.16em;text-transform:uppercase;color:#78828e;font-weight:500;margin-bottom:12px}
+  .drawer ol{list-style:none}
+  .drawer li{font-size:14.5px;padding:7px 10px;border-radius:6px;cursor:pointer;color:#b6bdc6;line-height:1.4;display:flex;gap:10px}
+  .drawer li:hover{background:rgba(255,255,255,.07);color:#fff}
+  .drawer li.cur{background:rgba(91,143,214,.18);color:#fff}
+  .drawer li i{font-family:var(--mono);font-style:normal;font-size:12px;color:#69737f;min-width:20px}
+  .scrim{position:fixed;inset:0;background:rgba(0,0,0,.35);z-index:55;opacity:0;pointer-events:none;transition:opacity .25s}
+  .scrim.on{opacity:1;pointer-events:auto}
+  .hint{position:fixed;right:22px;top:18px;z-index:40;color:#6d7783;font-size:12px;pointer-events:none}
+  .hint kbd{font-family:var(--mono);font-size:11px;padding:1px 5px;border-radius:4px;background:rgba(255,255,255,.09);color:#aab3bd}
+
+  .seqwrap{flex:none;display:flex;justify-content:center}
+  svg.seq{width:100%;height:auto}
+</style>
+</head>
+<body>
+<div class="progress" id="bar"></div>
+<div class="hint">← → 翻页 · <kbd>O</kbd> 目录 · <kbd>F</kbd> 全屏</div>
+
+<aside class="drawer" id="drawer"><h4>目录</h4><ol id="tocList"></ol></aside>
+<div class="scrim" id="scrim"></div>
+
+<div class="stage" id="stage">
+
+  <section class="slide cover active" data-title="封面">
+    <div class="cover-grid"></div>
+    <div class="cover-body"><div class="mark">RD</div></div>
+    <div class="cover-body">
+      <div class="eyebrow">内部技术文档 · v1.2.8</div>
+      <h1>RichiDrama<br>技术说明书</h1>
+      <p class="sub">瑞池传媒 AI 短剧生产平台。它怎么搭起来、一次生成请求流过哪些环节、改代码前必须知道什么。</p>
+    </div>
+    <div class="cover-foot">
+      <div class="small muted">面向：新加入的前后端 / 运维 / 接手代码的人</div>
+      <div class="small muted" style="font-family:var(--mono)">2026-12</div>
+    </div>
+  </section>
+
+  <section class="slide" data-title="一页速览">
+    <div class="eyebrow">01 · 速览</div>
+    <h2>自托管的短剧生产工具，不是 SaaS 站点</h2>
+    <p class="lead">前后端同仓库、纯 JavaScript、没有 monorepo 工具链、没有 TypeScript。部署方自己管账号、模型 Key、价格表和媒体文件。</p>
+    <div class="body">
+      <div class="stats">
+        <div class="stat"><b>12.7 万</b><span>JS / Vue 代码行</span></div>
+        <div class="stat"><b>365</b><span>HTTP 接口</span></div>
+        <div class="stat"><b>107</b><span>数据表</span></div>
+        <div class="stat"><b>222</b><span>测试文件</span></div>
+        <div class="stat"><b>2</b><span>运行进程</span></div>
+      </div>
+      <div class="row">
+        <div class="grow node blue">
+          <div class="k">技术栈</div>
+          <div class="n">Express 5 · better-sqlite3 · Vue 3 · Vite · Element Plus</div>
+        </div>
+        <div class="grow node amber">
+          <div class="k">最大复杂度</div>
+          <div class="n">计费闭环与崩溃恢复，不是页面数量</div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section class="slide" data-title="目录">
+    <div class="eyebrow">02 · 目录</div>
+    <h2>这份说明书怎么读</h2>
+    <p class="lead" style="margin-bottom:4px">前半部分「它长什么样」，后半部分「你要动它时该怎么做」。点条目可跳转。</p>
+    <div class="body">
+      <div class="toc" id="tocInline"></div>
+    </div>
+  </section>
+
+  <section class="slide" data-title="系统全景">
+    <div class="eyebrow">03 · 结构</div>
+    <h2>两个进程、一份数据库、一堆外部供应商</h2>
+    <div class="body" style="margin-top:12px">
+      <div class="panorama">
+        <div class="lane">
+          <div class="node"><div class="k">浏览器</div><div class="n">Vue 3 单页应用</div><div class="x">26 个页面，全部懒加载</div></div>
+          <div class="node blue"><div class="k">开发 3013 / 生产 5679</div><div class="n">Vite 开发服务器 · Nginx</div><div class="x">/api 与 /static 代理到后端</div></div>
+          <div class="node blue"><div class="k">Express 5</div><div class="n">后端 5679</div><div class="x">同时托管前端 dist 与媒体</div></div>
+        </div>
+        <div class="arrow-down">↓</div>
+        <div class="lane">
+          <div class="node green"><div class="k">持久层</div><div class="n">SQLite 单文件</div><div class="x">data/drama_generator.db</div></div>
+          <div class="node green"><div class="k">媒体层</div><div class="n">本地目录或对象存储</div><div class="x">/static 鉴权后输出</div></div>
+          <div class="node gray"><div class="k">异步</div><div class="n">进程内任务</div><div class="x">无消息队列</div></div>
+        </div>
+        <div class="arrow-down">↓</div>
+        <div class="lane">
+          <div class="node amber"><div class="k">供应商适配层</div><div class="n">火山方舟 · 可灵 · 即梦 · Agnes · 中转站</div><div class="x">文本 / 图片 / 视频 / 语音，统一由后端原生 HTTP 适配器调用</div></div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section class="slide" data-title="代码分层">
+    <div class="eyebrow">04 · 结构</div>
+    <h2>薄入口，厚服务层</h2>
+    <p class="lead">读接口去 <span class="inl">routes/index.js</span>，读业务去 <span class="inl">services/</span>。两件事分开找。</p>
+    <div class="body">
+      <div class="layers">
+        <div class="layer">
+          <div class="idx">01</div>
+          <div class="name">前端 frontweb<em>188 文件 · 4.3 万行</em></div>
+          <div class="desc">26 页面懒加载，29 个 api 模块，复杂交互在 composables</div>
+          <div class="tag">Vue 3</div>
+        </div>
+        <div class="layer hi">
+          <div class="idx">02</div>
+          <div class="name">HTTP 入口<em>server.js · app.js</em></div>
+          <div class="desc">启动即迁移、建管理员、跑计费补偿；请求过四道守卫</div>
+          <div class="tag">Express</div>
+        </div>
+        <div class="layer">
+          <div class="idx">03</div>
+          <div class="name">路由层 routes<em>39 文件 · 365 端点</em></div>
+          <div class="desc">路径全部集中在 index.js；子文件只导出处理函数</div>
+          <div class="tag">39</div>
+        </div>
+        <div class="layer hi">
+          <div class="idx">04</div>
+          <div class="name">服务层 services<em>135 文件 · 5.6 万行</em></div>
+          <div class="desc">全部业务：生成、计费、媒体、协作、成本核算</div>
+          <div class="tag">135</div>
+        </div>
+        <div class="layer">
+          <div class="idx">05</div>
+          <div class="name">存储与适配<em>db · migrations · 客户端</em></div>
+          <div class="desc">SQLite 同步 API；媒体先落本地，签名 URL 不作完成结果</div>
+          <div class="tag">SQLite</div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section class="slide" data-title="时序图：一次生成">
+    <div class="eyebrow">05 · 工作流</div>
+    <h2>时序图：一次图片生成</h2>
+    <div class="body" style="margin-top:6px;gap:12px">
+      <div class="seqwrap">
+        <svg class="seq" viewBox="0 0 1128 422" xmlns="http://www.w3.org/2000/svg" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI','PingFang SC','Microsoft YaHei',sans-serif">
+          <defs>
+            <marker id="ar" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+              <path d="M1 1L9 5L1 9" fill="none" stroke="context-stroke" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+            </marker>
+          </defs>
+          <g>
+            <rect x="30" y="2" width="130" height="42" rx="8" fill="#fff" stroke="var(--line)"/>
+            <text x="95" y="28" font-size="16" fill="var(--ink)" text-anchor="middle">浏览器</text>
+            <rect x="265" y="2" width="130" height="42" rx="8" fill="var(--blue-soft)" stroke="#c9d9ec"/>
+            <text x="330" y="28" font-size="16" fill="var(--ink)" text-anchor="middle">路由层</text>
+            <rect x="500" y="2" width="130" height="42" rx="8" fill="var(--blue-soft)" stroke="#c9d9ec"/>
+            <text x="565" y="28" font-size="16" fill="var(--ink)" text-anchor="middle">服务层</text>
+            <rect x="735" y="2" width="130" height="42" rx="8" fill="var(--amber-soft)" stroke="#ecd9bd"/>
+            <text x="800" y="28" font-size="16" fill="var(--ink)" text-anchor="middle">计费账本</text>
+            <rect x="970" y="2" width="128" height="42" rx="8" fill="#f4f5f7" stroke="var(--line)"/>
+            <text x="1034" y="28" font-size="16" fill="var(--ink)" text-anchor="middle">供应商</text>
+          </g>
+          <g stroke="var(--line)" stroke-width="1" stroke-dasharray="4 5">
+            <line x1="95" y1="44" x2="95" y2="418"/>
+            <line x1="330" y1="44" x2="330" y2="418"/>
+            <line x1="565" y1="44" x2="565" y2="418"/>
+            <line x1="800" y1="44" x2="800" y2="418"/>
+            <line x1="1034" y1="44" x2="1034" y2="418"/>
+          </g>
+          <g font-size="14.5" fill="var(--ink-2)">
+            <line x1="95" y1="76" x2="320" y2="76" stroke="var(--blue)" stroke-width="1.8" marker-end="url(#ar)"/>
+            <text x="207" y="68" text-anchor="middle">POST /images</text>
+            <line x1="330" y1="112" x2="555" y2="112" stroke="var(--blue)" stroke-width="1.8" marker-end="url(#ar)"/>
+            <text x="442" y="104" text-anchor="middle">create() 写 pending</text>
+            <line x1="565" y1="148" x2="790" y2="148" stroke="var(--blue)" stroke-width="1.8" marker-end="url(#ar)"/>
+            <text x="677" y="140" text-anchor="middle">quote() 报价</text>
+            <line x1="800" y1="184" x2="575" y2="184" stroke="var(--blue)" stroke-width="1.8" marker-end="url(#ar)"/>
+            <text x="687" y="176" text-anchor="middle">冻结额度</text>
+            <line x1="330" y1="220" x2="105" y2="220" stroke="var(--blue)" stroke-width="1.8" marker-end="url(#ar)"/>
+            <text x="217" y="212" text-anchor="middle">202 + task_id</text>
+          </g>
+          <rect x="30" y="240" width="1068" height="26" rx="6" fill="#eceff2"/>
+          <text x="564" y="258" font-size="14" fill="var(--muted)" text-anchor="middle">HTTP 已返回 · 以下在后台继续，前端凭 task_id 轮询</text>
+          <g font-size="14.5" fill="var(--ink-2)">
+            <line x1="565" y1="292" x2="1024" y2="292" stroke="var(--amber)" stroke-width="1.8" marker-end="url(#ar)"/>
+            <text x="794" y="284" text-anchor="middle">提交生成请求</text>
+            <line x1="1034" y1="326" x2="575" y2="326" stroke="var(--amber)" stroke-width="1.8" stroke-dasharray="6 5" marker-end="url(#ar)"/>
+            <text x="804" y="318" text-anchor="middle">结果 + 真实 usage</text>
+            <line x1="565" y1="360" x2="790" y2="360" stroke="var(--amber)" stroke-width="1.8" marker-end="url(#ar)"/>
+            <text x="677" y="352" text-anchor="middle">settle() 结算</text>
+            <line x1="800" y1="394" x2="575" y2="394" stroke="var(--amber)" stroke-width="1.8" marker-end="url(#ar)"/>
+            <text x="687" y="386" text-anchor="middle">扣款 / 转对账</text>
+          </g>
+        </svg>
+      </div>
+      <div class="row" style="gap:14px">
+        <div class="grow node blue" style="padding:9px 14px"><div class="x" style="margin:0;font-size:14px"><b style="color:var(--ink)">上半段</b> 全是内存操作，几十毫秒完成，用户立刻拿到 task_id</div></div>
+        <div class="grow node amber" style="padding:9px 14px"><div class="x" style="margin:0;font-size:14px"><b style="color:var(--ink)">下半段</b> 才真正花钱，失败在这里释放或转待对账</div></div>
+      </div>
+    </div>
+  </section>
+
+  <section class="slide" data-title="代码 · 中间件链">
+    <div class="eyebrow">06 · 代码</div>
+    <h2>中间件链：身份与计费上下文</h2>
+    <div class="body">
+      <div class="codebox">
+        <div class="codehead"><span class="path">backend-node/src/routes/index.js</span><span class="lines">第 46–62 行 · 节选</span></div>
+        <pre class="code"><span class="l">r.use(<span class="f">requireAuth</span>(db));</span><span class="l hl"><span class="c">// 把登录用户与租户放进 AsyncLocalStorage，</span></span><span class="l hl"><span class="c">// 让任意深度的服务调用都能参与计费</span></span><span class="l">r.use((req, res, next) =&gt; {</span><span class="l">  <span class="k">const</span> tenant = <span class="f">tenantForUser</span>(db, req.auth?.id);</span><span class="l">  <span class="k">return</span> billingRequestContext.<span class="f">run</span>(</span><span class="l">    { actor: req.auth, tenant_id: tenant?.id || <span class="k">null</span>, db, log, cfg },</span><span class="l">    next</span><span class="l">  );</span><span class="l">});</span><span class="l">r.use(<span class="f">ownershipGuard</span>(db));</span><span class="l">r.use(<span class="f">projectOperations</span>(db));</span></pre>
+      </div>
+      <div class="row" style="gap:16px">
+        <div class="grow codemark"><i>为什么</i><span>后面任何一层服务想记账，不用把用户一路当参数传下去，从上下文里取即可。这是全站计费不漏记的前提。</span></div>
+        <div class="grow codemark"><i>注意</i><span>登录、注册、找回密码、支付回调必须挂在 <span class="inl" style="font-size:14px">requireAuth</span> 之前，否则永远进不来。</span></div>
+      </div>
+    </div>
+  </section>
+
+  <section class="slide" data-title="目录职责对照">
+    <div class="eyebrow">07 · 结构</div>
+    <h2>改东西之前，先确认落在哪个目录</h2>
+    <div class="body">
+      <table>
+        <thead><tr><th style="width:330px">路径</th><th class="num">规模</th><th>负责什么 · 什么时候该动它</th></tr></thead>
+        <tbody>
+          <tr><td><code>src/routes/index.js</code></td><td class="num">675 行</td><td>365 个端点的路径与中间件编排，新增接口先在这挂一行</td></tr>
+          <tr><td><code>src/routes/*.js</code></td><td class="num">39</td><td>各域处理函数工厂，只做参数校验与权限</td></tr>
+          <tr><td><code>src/services/</code></td><td class="num">135</td><td>全部业务逻辑，改行为基本都在这里</td></tr>
+          <tr><td><code>migrations/</code></td><td class="num">108</td><td>表结构演进，启动时按文件名排序执行</td></tr>
+          <tr><td><code>src/middleware/</code></td><td class="num">4</td><td>鉴权与归属，改这里影响所有接口</td></tr>
+          <tr><td><code>frontweb/src/views/</code></td><td class="num">26</td><td>页面级组件，一个路由一个文件</td></tr>
+          <tr><td><code>frontweb/src/api/</code></td><td class="num">29</td><td>接口薄封装，新增接口同步加方法</td></tr>
+          <tr><td><code>deploy/</code></td><td class="num">11</td><td>备份恢复、预览、发布与回滚，上线前必看</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </section>
+
+  <section class="slide" data-title="前端结构">
+    <div class="eyebrow">08 · 结构</div>
+    <h2>前端：页面 / 接口封装 / 组合式逻辑</h2>
+    <div class="body">
+      <div class="panorama" style="flex:none">
+        <div class="lane">
+          <div class="node"><div class="k">路由</div><div class="n">router/index.js</div><div class="x">26 个页面全部懒加载</div></div>
+          <div class="node"><div class="k">页面</div><div class="n">views/ · 26 个</div><div class="x">工作台、画布、工具箱、后台</div></div>
+          <div class="node"><div class="k">复用组件</div><div class="n">components/ · 62 个</div><div class="x">画布节点、素材选择器</div></div>
+        </div>
+        <div class="arrow-down">↓</div>
+        <div class="lane">
+          <div class="node blue"><div class="k">接口</div><div class="n">api/ · 29 个模块</div><div class="x">唯一允许发 HTTP 的地方</div></div>
+          <div class="node blue"><div class="k">状态</div><div class="n">stores/ · 2 个 Pinia</div><div class="x">film 与生成任务</div></div>
+          <div class="node amber"><div class="k">横切</div><div class="n">composables/ · 16 个</div><div class="x">画布 CRUD、整集生成</div></div>
+        </div>
+      </div>
+      <div class="node gray" style="margin-top:4px">
+        <div class="k">三个路由守卫，改登录逻辑时必看</div>
+        <div class="n" style="font-size:15px;line-height:1.6">未登录跳 /login · 强制改密跳 /change-password · 非管理员访问 admin 页回首页</div>
+      </div>
+    </div>
+  </section>
+
+  <section class="slide" data-title="数据模型">
+    <div class="eyebrow">09 · 数据</div>
+    <h2>107 张表，按职责分七组</h2>
+    <p class="lead" style="font-size:16px">看表名就能判断归属：前缀是域，后缀多为 _jobs / _logs / _snapshots。</p>
+    <div class="body" style="margin-top:12px">
+      <div class="cells">
+        <div class="cell"><div class="h">核心生产</div><div class="l">dramas · episodes · storyboards · characters · scenes · props</div></div>
+        <div class="cell c2"><div class="h">素材库</div><div class="l">character_libraries · assets · project_asset_copies · external_asset_groups</div></div>
+        <div class="cell c3"><div class="h">生成任务</div><div class="l">image_generations · video_generations · omni_video_jobs · *_upscale_jobs</div></div>
+        <div class="cell c4"><div class="h">客户计费</div><div class="l">billing_transactions · billing_usage_logs · billing_price_books · payment_orders</div></div>
+        <div class="cell c5"><div class="h">供应商成本</div><div class="l">cost_calls · cost_prices · cost_reports · supplier_cost_snapshots</div></div>
+        <div class="cell c4"><div class="h">租户与权限</div><div class="l">tenants · tenant_memberships · users · model_permissions</div></div>
+        <div class="cell c2"><div class="h">协作</div><div class="l">project_collaboration · project_members · project_text_documents</div></div>
+        <div class="cell c3"><div class="h">运营看板</div><div class="l">customer_organizations · operations_project_ownership</div></div>
+      </div>
+    </div>
+  </section>
+
+  <section class="slide" data-title="双账本">
+    <div class="eyebrow">10 · 数据</div>
+    <h2>真正撑起复杂度的，是两本并行的账</h2>
+    <p class="lead">一边算该收客户多少，一边算花给供应商多少。缺一边就没法算毛利。</p>
+    <div class="body">
+      <div class="books">
+        <div class="book b1">
+          <div class="tag">对客户 · 收钱</div>
+          <h3>billing_*</h3>
+          <div class="why">每次生成先冻结额度，成功才结算，失败释放</div>
+          <ul>
+            <li><code>billing_price_books / items</code> 对外报价表</li>
+            <li><code>billing_transactions</code> 账本流水，只追加</li>
+            <li><code>billing_usage_logs</code> 每次调用的真实用量</li>
+            <li><code>billing_reconciliation_cases</code> 待对账</li>
+          </ul>
+        </div>
+        <div class="join"><span>毛利<br>= 收 − 付</span></div>
+        <div class="book b2">
+          <div class="tag">对供应商 · 花钱</div>
+          <h3>cost_*</h3>
+          <div class="why">按官方价目核算支出，支持复盘与批量重算</div>
+          <ul>
+            <li><code>cost_prices / price_scopes</code> 价目与适用范围</li>
+            <li><code>cost_calls</code> 逐次调用的成本明细</li>
+            <li><code>cost_reprice_batches</code> 价目变更后重算</li>
+            <li><code>supplier_cost_snapshots</code> 当时的价目快照</li>
+          </ul>
+        </div>
+      </div>
+      <div class="billband">
+        <div class="lb">单次调用闭环</div>
+        <div class="flow">价目校验 → 预授权冻结 → 调供应商 → 写真实 usage → 结算 / 待对账 / 释放</div>
+      </div>
+    </div>
+  </section>
+
+  <section class="slide" data-title="代码 · 预授权">
+    <div class="eyebrow">11 · 代码</div>
+    <h2>预授权：先冻结，不是先扣款</h2>
+    <div class="body" style="gap:12px">
+      <div class="codebox">
+        <div class="codehead"><span class="path">backend-node/src/services/billingService.js</span><span class="lines">第 281–307 行 · 节选</span></div>
+        <pre class="code"><span class="l"><span class="k">function</span> <span class="f">createAuthorization</span>(db, user, input) {</span><span class="l hl">  <span class="c">// 同一个 key 不会重复冻结</span></span><span class="l hl">  <span class="k">const</span> existing = db.prepare(<span class="s">'… idempotency_key = ? …'</span>).get(user.id, input.idempotency_key);</span><span class="l">  <span class="k">if</span> (existing) <span class="k">return</span> { reused: <span class="k">true</span> };</span><span class="l">  <span class="k">const</span> priced = <span class="f">quote</span>(db, user, input);   <span class="c">// 按价目算钱</span></span><span class="l hl">  <span class="k">const</span> execute = db.transaction(() =&gt; {</span><span class="l">    <span class="k">const</span> acct = <span class="f">payerAccount</span>(db, user.id);</span><span class="l">    <span class="k">const</span> available = <span class="f">safeMicroAdd</span>(acct.balance_micro, -acct.frozen_micro);</span><span class="l hl">    <span class="k">if</span> (available &lt; priced.amount_micro) <span class="k">throw new</span> <span class="f">Error</span>(<span class="s">'余额不足'</span>);</span><span class="l hl">    <span class="f">updatePayerAccount</span>(db, acct, {   <span class="c">// 只冻结</span></span><span class="l hl">      frozen_micro: <span class="f">safeMicroAdd</span>(acct.frozen_micro, priced.amount_micro),</span><span class="l hl">    });</span><span class="l">  });</span><span class="l">  <span class="f">execute</span>();</span><span class="l">}</span></pre>
+      </div>
+      <div class="row" style="gap:16px">
+        <div class="grow codemark"><i>要点</i><span>幂等键、余额检查、冻结、写账本全在<b>一个事务</b>里，中途失败不会留下半条记录。</span></div>
+        <div class="grow codemark"><i>结算</i><span><span class="inl" style="font-size:14px">settleAuthorization</span> 里预授权只是估算、不是上限：实际用量超出且余额不够时，宁可转待对账也不静默少扣。</span></div>
+      </div>
+    </div>
+  </section>
+
+  <section class="slide" data-title="生产流水线">
+    <div class="eyebrow">12 · 工作流</div>
+    <h2>一部短剧是怎么被生产出来的</h2>
+    <p class="lead" style="margin-bottom:8px">五段流水线，每段都是独立异步任务，可以单步重跑。</p>
+    <div class="body" style="margin-top:0;gap:10px">
+      <div class="pipe">
+        <div class="pstep"><div class="no">1</div><div class="ttl">项目与剧本</div><div class="dd">建项目、选画幅，手写剧本或导入小说 / ZIP 工程。</div><div class="tb">dramas · episodes</div></div>
+        <div class="pstep"><div class="no">2</div><div class="ttl">分镜拆解</div><div class="dd">读剧本拆出每镜的台词、动作、景别、时长与提示词。</div><div class="tb">storyboards · async_tasks</div></div>
+        <div class="pstep"><div class="no">3</div><div class="ttl">素材统一</div><div class="dd">抽角色场景道具并出图，做 SD2 认证保证形象一致。</div><div class="tb">characters · scenes · props</div></div>
+        <div class="pstep"><div class="no">4</div><div class="ttl">图与视频</div><div class="dd">以素材为参考生图，再用首尾帧生成镜头视频。</div><div class="tb">image_ / video_generations</div></div>
+        <div class="pstep"><div class="no">5</div><div class="ttl">后期成片</div><div class="dd">配音、字幕、插帧、超分，逐集合成整集成片。</div><div class="tb">video_merges · *_upscale_jobs</div></div>
+      </div>
+      <div class="pipenote">
+        <b>失败边界</b>
+        <span>任一步失败只重跑该步 —— 已完成的图、视频、素材不会被替换或重算</span>
+      </div>
+      <div class="billband">
+        <div class="lb">计费贯穿</div>
+        <div class="flow">第 2 至第 5 段每次调供应商都走同一套预授权与结算，没有"免费步骤"</div>
+      </div>
+    </div>
+  </section>
+
+  <section class="slide" data-title="代码 · 异步落库">
+    <div class="eyebrow">13 · 代码</div>
+    <h2>异步：先落库，再交还线程</h2>
+    <div class="body" style="gap:12px">
+      <div class="codebox">
+        <div class="codehead"><span class="path">backend-node/src/services/imageService.js</span><span class="lines">第 567–652 行 · 节选</span></div>
+        <pre class="code"><span class="l">  <span class="k">const</span> info = db.prepare(</span><span class="l">    <span class="s">`INSERT INTO image_generations (…, status, task_id, …)</span></span><span class="l"><span class="s">     VALUES (…, 'pending', ?, …)`</span></span><span class="l">  ).run(…);</span><span class="l hl">  <span class="f">setImmediate</span>(() =&gt; {              <span class="c">// 立刻交还 HTTP 线程</span></span><span class="l hl">    <span class="f">processImageGeneration</span>(db, log, imageGenId);</span><span class="l hl">  });</span><span class="l">  <span class="k">return</span> { id: imageGenId, status: <span class="s">'pending'</span> };</span><span class="l">}</span><span class="l"> </span><span class="l"><span class="k">async function</span> <span class="f">processImageGeneration</span>(db, log, id) {</span><span class="l">  <span class="k">const</span> row = db.prepare(<span class="s">'SELECT * FROM image_generations WHERE id = ?'</span>)</span><span class="l">    .get(id);</span><span class="l hl">  <span class="k">if</span> (row.status !== <span class="s">'pending'</span>) <span class="k">return</span>;   <span class="c">// 幂等：已处理就跳过</span></span><span class="l">  db.prepare(<span class="s">'UPDATE … SET status = ? WHERE id = ?'</span>)</span><span class="l">    .run(<span class="s">'processing'</span>, id);</span></pre>
+      </div>
+      <div class="row" style="gap:16px">
+        <div class="grow codemark"><i>为什么</i><span>供应商可能要几分钟，放进请求里等只会拖死连接和线程。</span></div>
+        <div class="grow codemark"><i>幂等</i><span>重启后重放任务时，<span class="inl" style="font-size:14px">status</span> 判断让已完成的任务不会重复提交、重复扣费。</span></div>
+      </div>
+    </div>
+  </section>
+
+  <section class="slide" data-title="异步与恢复">
+    <div class="eyebrow">14 · 工作流</div>
+    <h2>没有消息队列，靠数据库状态推进</h2>
+    <p class="lead">任务表本身就是队列。难点不是"怎么跑起来"，是"进程中途死掉怎么办"。</p>
+    <div class="body">
+      <div style="border:1px solid var(--line);border-radius:10px;padding:18px 22px;background:#fff">
+        <div class="states">
+          <div class="st">pending</div><div class="sarrow">→</div>
+          <div class="st on">processing</div><div class="sarrow">→</div>
+          <div class="st ok">completed</div>
+          <div class="sarrow" style="margin-left:18px">↘</div>
+          <div class="st bad">failed</div><div class="sarrow">→</div><div class="st">retry</div>
+        </div>
+        <p class="tiny muted" style="margin-top:12px">HTTP 只写 <b style="color:var(--ink)">processing</b> 就返回；终态由后台写入。前端凭 task_id 反复读，直到拿到 completed 与本地媒体路径。</p>
+      </div>
+      <div>
+        <h3 style="margin-bottom:10px">启动时跑的补偿（app.js 里那串 recover*）</h3>
+        <div class="recover">
+          <div><code>图片结算</code> 中断的预授权重新对账或释放</div>
+          <div><code>视频结算</code> 已完成未结算的补结算</div>
+          <div><code>文本结算</code> 中断的文本调用恢复</div>
+          <div><code>阶段授权</code> 卡在插帧超分按情况处理</div>
+          <div><code>租户快照</code> 历史流水缺分组的幂等回填</div>
+          <div><code>过期对账</code> 每分钟扫一次，超时关闭</div>
+        </div>
+      </div>
+      <div class="sidecard" style="border-left-color:var(--green);background:var(--green-soft)">
+        <h3 style="color:var(--green)">设计意图</h3>
+        <p>补偿全部做成<b>幂等</b>：重复执行不会重复提交供应商、不会重复扣费、不会把已有本地文件换成供应商签名 URL。改这块时这是第一优先级。</p>
+      </div>
+    </div>
+  </section>
+
+  <section class="slide" data-title="本地启动">
+    <div class="eyebrow">15 · 上手</div>
+    <h2>两个终端，一条环境变量</h2>
+    <div class="body">
+      <div class="row" style="gap:24px">
+        <div class="grow">
+          <h3 style="margin-bottom:8px">后端（5679）</h3>
+          <pre style="font-family:var(--mono);font-size:15px;line-height:1.8;background:#f5f6f8;border:1px solid var(--line);border-radius:9px;padding:14px 16px;color:var(--ink)"><span style="color:#7d8792"># 必须用 dev 档，否则视频生成会卡死</span>
+cd backend-node
+npm install
+<span style="color:var(--blue);font-weight:500">MINIDRAMA_PROFILE=dev</span> node --watch src/server.js</pre>
+          <p class="tiny muted" style="margin-top:9px">Windows 也可用 run_dev.bat，已带这个变量。数据库与目录自动创建。</p>
+        </div>
+        <div class="grow">
+          <h3 style="margin-bottom:8px">前端（3013）</h3>
+          <pre style="font-family:var(--mono);font-size:15px;line-height:1.8;background:#f5f6f8;border:1px solid var(--line);border-radius:9px;padding:14px 16px;color:var(--ink)">cd frontweb
+npm install
+npm run dev
+
+<span style="color:#7d8792"># http://127.0.0.1:3013/</span>
+<span style="color:#7d8792"># 登录时使用本机配置的验收账号</span></pre>
+          <p class="tiny muted" style="margin-top:9px">默认账号仅限本机验证，禁止写进代码或提交。</p>
+        </div>
+      </div>
+      <div class="node amber" style="margin-top:4px">
+        <div class="k">为什么非要 dev 档</div>
+        <div class="n" style="font-size:15px;line-height:1.6;font-weight:400">默认配置会把本地参考图上传到中转图床换公网 URL。图床慢时每张图最多等 180 秒 × 2 次重试，三张图就能把异步任务阻塞好几分钟，表现为队列一直 processing。dev 档关掉这一步，本地图直接转 base64。</div>
+      </div>
+    </div>
+  </section>
+
+  <section class="slide" data-title="配置与覆盖">
+    <div class="eyebrow">16 · 上手</div>
+    <h2>配置怎样生效</h2>
+    <div class="body">
+      <div class="row" style="gap:28px;align-items:flex-start">
+        <div style="flex:1.05">
+          <div class="chain" style="flex:none">
+            <div class="step"><div class="dot">1</div><div class="txt"><b>configs/config.yaml</b><span>基础配置，已入库。改这里等于改所有环境默认值。</span></div></div>
+            <div class="step"><div class="dot fill">2</div><div class="txt"><b>CFG_段__键 环境变量</b><span>层级用双下划线，类型自动推断，启动打印覆盖清单。</span></div></div>
+            <div class="step"><div class="dot">3</div><div class="txt"><b>数据库 runtime_settings</b><span>AI Key、模型、价目等运行时配置，由前端页面管理。</span></div></div>
+          </div>
+        </div>
+        <div style="flex:1">
+          <table>
+            <thead><tr><th>常用变量</th><th>作用</th></tr></thead>
+            <tbody>
+              <tr><td><code>CFG_IMAGE_PROXY__<br>USE_FOR_VIDEO=false</code></td><td>关图床，本地图走 base64</td></tr>
+              <tr><td><code>SD2_DISABLE_<br>ASSET_INJECT=1</code></td><td>跳过 SD2 素材注入</td></tr>
+              <tr><td><code>LOG_LEVEL</code></td><td><code>debug</code> 看详细调用链</td></tr>
+              <tr><td><code>PORT</code></td><td>覆盖服务端口</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+      <div class="sidecard">
+        <h3>纪律</h3>
+        <p>本地调试只加环境变量，<b>不要为图方便改 config.yaml</b>。它在版本控制里，一处改动会顺带污染线上默认行为。另外它当前带着 <span class="inl" style="font-size:14px">insecure_tls: true</span>，会全局关闭 TLS 校验。</p>
+      </div>
+    </div>
+  </section>
+
+  <section class="slide" data-title="测试与门禁">
+    <div class="eyebrow">17 · 交付</div>
+    <h2>本地怎么验，CI 卡什么</h2>
+    <div class="body">
+      <div class="row" style="gap:26px;align-items:flex-start">
+        <div style="flex:1">
+          <h3 style="margin-bottom:8px">三条命令</h3>
+          <pre style="font-family:var(--mono);font-size:14.5px;line-height:1.8;background:#f5f6f8;border:1px solid var(--line);border-radius:9px;padding:14px 16px;color:var(--ink)"><span style="color:#7d8792"># 1. 后端测试（156 个文件）</span>
+node --test test/*.test.js
+
+<span style="color:#7d8792"># 2. 空库连跑两遍，验证幂等</span>
+node tools/verify-migrations.js x.db
+
+<span style="color:#7d8792"># 3. 改前端后必做</span>
+cd ../frontweb
+node --test test/*.test.js
+npm run build</pre>
+        </div>
+        <div style="flex:1">
+          <h3 style="margin-bottom:10px">CI 的两个阶段</h3>
+          <div class="node blue" style="margin-bottom:8px">
+            <div class="k">Validation · 每个 PR 与推 main</div>
+            <div class="n" style="font-size:15px;line-height:1.6;font-weight:400">shellcheck 部署脚本 → 156 个后端测试 → 空库迁移跑两遍 → 前端测试 + build</div>
+          </div>
+          <div class="arrow-down" style="padding:0 0 6px">↓ 仅成功后触发</div>
+          <div class="node green">
+            <div class="k">Production Deploy · 三个条件</div>
+            <div class="n" style="font-size:15px;line-height:1.6;font-weight:400">main 且 Validation 通过 · ENABLE_SERVER_DEPLOY=true · SSH 执行 release-deploy</div>
+          </div>
+        </div>
+      </div>
+      <p class="tiny muted">判定"上线成功"的唯一标准：提交已推到目标分支且对应部署检查显示成功。服务器容器健康不算。</p>
+    </div>
+  </section>
+
+  <section class="slide" data-title="改代码前的清单">
+    <div class="eyebrow">18 · 交付</div>
+    <h2>动代码前的八条硬规则</h2>
+    <p class="lead" style="font-size:16px">来自 AGENTS.md，不是建议。</p>
+    <div class="body" style="margin-top:10px">
+      <div class="checks">
+        <div class="check"><div class="bx"></div><div><b>先检索全部消费者</b><span>rg 搜同名字段与状态，改一处看全域</span></div></div>
+        <div class="check"><div class="bx"></div><div><b>三档视口实测</b><span>1280 / 1440 / 1920，都要能滚到底</span></div></div>
+        <div class="check"><div class="bx"></div><div><b>AI 调用只走项目 API</b><span>不许脚本直连供应商，不许绕过计费封装</span></div></div>
+        <div class="check"><div class="bx"></div><div><b>迁移前向兼容</b><span>可重复执行，不删不重写历史数据</span></div></div>
+        <div class="check"><div class="bx"></div><div><b>历史记录零破坏</b><span>新行为只作用于新建数据，老记录保持原状</span></div></div>
+        <div class="check"><div class="bx"></div><div><b>异步先落库</b><span>接口里不轮询供应商，先写 processing</span></div></div>
+        <div class="check"><div class="bx"></div><div><b>时间双轨</b><span>存储 UTC，展示按 Asia/Shanghai</span></div></div>
+        <div class="check"><div class="bx"></div><div><b>媒体可本地恢复</b><span>完成态不依赖签名 URL，重启能读回</span></div></div>
+      </div>
+    </div>
+  </section>
+
+  <section class="slide" data-title="已知问题">
+    <div class="eyebrow">19 · 现状</div>
+    <h2>六个已确认的待修项</h2>
+    <div class="body">
+      <div class="issues">
+        <div class="issue"><div class="sev hi">高</div><div class="c"><b>config.yaml 的 insecure_tls 开启且已入库</b><span>启动即设 NODE_TLS_REJECT_UNAUTHORIZED=0，全局跳过证书校验，建议改回 false。</span></div></div>
+        <div class="issue"><div class="sev hi">高</div><div class="c"><b>迁移文件排序有断裂</b><span>20260908_* 排在第 19 号之后、第 20 号之前；下次加 53_*.sql 会插到日期系列前面。</span></div></div>
+        <div class="issue"><div class="sev mid">中</div><div class="c"><b>四个测试输出文件被提交</b><span>backend-node 下 diag / suite / suite2.out 与根目录 suite2.out，约 1.8 MB。</span></div></div>
+        <div class="issue"><div class="sev mid">中</div><div class="c"><b>Node 版本要求冲突</b><span>README 写 ≥ 18，engines 是 ≥ 22，前端 ≥ 22.12。照 README 装会跑不起来。</span></div></div>
+        <div class="issue"><div class="sev mid">中</div><div class="c"><b>backend-node/README.md 已过时</b><span>仍写三个迁移与 pino 日志，实际是 108 个迁移与自研 logger。</span></div></div>
+        <div class="issue"><div class="sev lo">低</div><div class="c"><b>services/ 135 个文件平铺</b><span>靠 cost* / omni* 前缀维持可读性，继续增长该拆目录。</span></div></div>
+      </div>
+    </div>
+  </section>
+
+  <section class="slide" data-title="速查">
+    <div class="eyebrow">20 · 附录</div>
+    <h2>速查</h2>
+    <div class="end">
+      <div class="endgrid">
+        <div><div class="k">后端入口</div><div class="v">src/server.js<small>启动、信号、协作 WebSocket</small></div></div>
+        <div><div class="k">应用装配</div><div class="v">src/app.js<small>中间件、静态托管、计费补偿</small></div></div>
+        <div><div class="k">全部路由</div><div class="v">src/routes/index.js<small>365 个端点集中声明处</small></div></div>
+        <div><div class="k">配置</div><div class="v">configs/config.yaml<small>已入库，改动影响所有环境</small></div></div>
+        <div><div class="k">发布与回滚</div><div class="v">deploy/release-deploy<small>含备份、双迁移、预检</small></div></div>
+        <div><div class="k">工程纪律</div><div class="v">AGENTS.md<small>改代码前必读，优先于口头约定</small></div></div>
+      </div>
+      <div style="margin-top:22px;padding-top:16px;border-top:1px solid var(--line)" class="small muted">
+        基于 v1.2.8（main 分支 f2d979e）实际代码整理，数字为统计值，随提交变动。
+      </div>
+    </div>
+  </section>
+
+</div>
+
+<div class="hud">
+  <div class="ttl" id="hudTitle"></div>
+  <button id="btnPrev" title="上一页">‹</button>
+  <div class="pg" id="hudPage">1 / 21</div>
+  <button id="btnNext" title="下一页">›</button>
+  <button id="btnToc" title="目录">☰</button>
+</div>
+
+<script>
+(function(){
+  var stage = document.getElementById('stage');
+  var slides = Array.prototype.slice.call(document.querySelectorAll('.slide'));
+  var bar = document.getElementById('bar');
+  var hudTitle = document.getElementById('hudTitle');
+  var hudPage = document.getElementById('hudPage');
+  var drawer = document.getElementById('drawer');
+  var scrim = document.getElementById('scrim');
+  var tocList = document.getElementById('tocList');
+  var tocInline = document.getElementById('tocInline');
+  var idx = 0;
+
+  function resize(){
+    var s = Math.min((window.innerWidth - 56) / 1280, (window.innerHeight - 76) / 720);
+    stage.style.setProperty('--s', Math.max(0.35, s));
+  }
+  window.addEventListener('resize', resize);
+  resize();
+
+  function buildToc(){
+    var n = 0;
+    slides.forEach(function(sl, i){
+      var t = sl.getAttribute('data-title') || ('第 ' + (i + 1) + ' 页');
+      if (i === 0 || t === '目录') return;
+      n++;
+      var num = String(n).padStart(2, '0');
+
+      var li = document.createElement('li');
+      li.dataset.idx = i;
+      li.innerHTML = '<i>' + num + '</i><span>' + t + '</span>';
+      li.addEventListener('click', function(){ go(i); closeDrawer(); });
+      tocList.appendChild(li);
+
+      var b = document.createElement('button');
+      b.className = 'toc-item';
+      b.innerHTML = '<i>' + num + '</i><span class="t">' + t + '</span>';
+      b.addEventListener('click', function(){ go(i); });
+      tocInline.appendChild(b);
+    });
+  }
+  buildToc();
+
+  function go(n){
+    if (n < 0 || n >= slides.length) return;
+    slides[idx].classList.remove('active');
+    idx = n;
+    slides[idx].classList.add('active');
+    bar.style.width = ((idx + 1) / slides.length * 100) + '%';
+    hudPage.textContent = (idx + 1) + ' / ' + slides.length;
+    hudTitle.textContent = slides[idx].getAttribute('data-title') || '';
+    Array.prototype.forEach.call(tocList.children, function(li){
+      li.classList.toggle('cur', Number(li.dataset.idx) === idx);
+    });
+    try { history.replaceState(null, '', '#' + (idx + 1)); } catch(e){}
+  }
+
+  function openDrawer(){ drawer.classList.add('open'); scrim.classList.add('on'); }
+  function closeDrawer(){ drawer.classList.remove('open'); scrim.classList.remove('on'); }
+  function toggleDrawer(){ drawer.classList.contains('open') ? closeDrawer() : openDrawer(); }
+
+  document.getElementById('btnPrev').addEventListener('click', function(){ go(idx - 1); });
+  document.getElementById('btnNext').addEventListener('click', function(){ go(idx + 1); });
+  document.getElementById('btnToc').addEventListener('click', toggleDrawer);
+  scrim.addEventListener('click', closeDrawer);
+
+  document.addEventListener('keydown', function(e){
+    var k = e.key;
+    if (k === 'ArrowRight' || k === 'ArrowDown' || k === 'PageDown' || k === ' '){ e.preventDefault(); go(idx + 1); }
+    else if (k === 'ArrowLeft' || k === 'ArrowUp' || k === 'PageUp'){ e.preventDefault(); go(idx - 1); }
+    else if (k === 'Home'){ e.preventDefault(); go(0); }
+    else if (k === 'End'){ e.preventDefault(); go(slides.length - 1); }
+    else if (k === 'o' || k === 'O'){ e.preventDefault(); toggleDrawer(); }
+    else if (k === 'Escape'){ closeDrawer(); }
+    else if (k === 'f' || k === 'F'){
+      e.preventDefault();
+      if (!document.fullscreenElement && document.documentElement.requestFullscreen) document.documentElement.requestFullscreen();
+      else if (document.exitFullscreen) document.exitFullscreen();
+    }
+  });
+
+  var startX = 0, startY = 0;
+  document.addEventListener('touchstart', function(e){
+    startX = e.touches[0].clientX; startY = e.touches[0].clientY;
+  }, {passive:true});
+  document.addEventListener('touchend', function(e){
+    var dx = e.changedTouches[0].clientX - startX;
+    var dy = e.changedTouches[0].clientY - startY;
+    if (Math.abs(dx) > 56 && Math.abs(dx) > Math.abs(dy)) go(dx < 0 ? idx + 1 : idx - 1);
+  }, {passive:true});
+
+  var initial = parseInt((location.hash || '').replace('#',''), 10);
+  go(isNaN(initial) ? 0 : Math.min(slides.length - 1, Math.max(0, initial - 1)));
+})();
+</script>
+</body>
+</html>

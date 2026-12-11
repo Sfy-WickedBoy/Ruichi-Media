@@ -110,12 +110,22 @@ const router = createRouter({
 })
 
 router.beforeEach(confirmProjectNavigation)
+let routeChunkMessage
 router.onError((error, to) => {
-  if (!isRouteChunkError(error)) return
-  if (!recoverRouteChunk(to.fullPath)) ElMessage.error('页面资源加载失败，请检查网络后刷新重试')
+  if (!isRouteChunkError(error) || recoverRouteChunk(to.fullPath)) return
+  routeChunkMessage?.close()
+  routeChunkMessage = ElMessage({
+    type: 'error',
+    message: '页面资源加载失败，请检查网络后刷新重试',
+    duration: 0,
+    showClose: true,
+  })
 })
 router.afterEach((to, from, failure) => {
-  if (!failure) clearRouteChunkRetry()
+  if (failure) return
+  clearRouteChunkRetry()
+  routeChunkMessage?.close()
+  routeChunkMessage = undefined
 })
 router.beforeEach((to) => {
   if (to.meta.title) {

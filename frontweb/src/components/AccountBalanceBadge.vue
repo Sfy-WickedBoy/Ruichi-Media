@@ -1,5 +1,5 @@
 <template>
-  <button v-if="visible" class="account-balance" type="button" title="打开账户中心" @click="openAccount">
+  <button v-if="visible" class="account-balance" type="button" :title="balanceUnavailable ? '余额更新失败，点击打开账户中心' : '打开账户中心'" @click="openAccount">
     <span>{{ account?.account_scope === 'organization' ? '共享额度' : '可用余额' }}</span>
     <strong>{{ displayCredits }}</strong>
     <small v-if="frozen > 0">冻结 {{ frozen }}</small>
@@ -15,12 +15,16 @@ const route = useRoute()
 const router = useRouter()
 const account = ref(null)
 const hasSession = ref(Boolean(localStorage.getItem('lmd_auth_token')))
+const balanceUnavailable = ref(false)
 let refreshTimer = null
+let refreshRequest
+let refreshQueued = false
+let accountSession = ''
 
 const visible = computed(() => !route.meta.public && hasSession.value)
 const available = computed(() => Number(account.value?.available ?? account.value?.balance ?? 0))
 const frozen = computed(() => Number(account.value?.frozen ?? 0))
-const displayCredits = computed(() => Number.isFinite(available.value) ? available.value.toLocaleString('zh-CN', { maximumFractionDigits: 4 }) : '0')
+const displayCredits = computed(() => account.value && Number.isFinite(available.value) ? available.value.toLocaleString('zh-CN', { maximumFractionDigits: 4 }) : '—')
 
 function openAccount() {
   if (route.path === '/account') return
@@ -28,20 +32,42 @@ function openAccount() {
 }
 
 async function refreshBalance() {
-  hasSession.value = Boolean(localStorage.getItem('lmd_auth_token'))
-  if (!hasSession.value) {
+  const session = localStorage.getItem('lmd_auth_token') || ''
+  hasSession.value = Boolean(session)
+  if (session !== accountSession) {
+    accountSession = session
+    refreshRequest?.abort()
+    refreshRequest = undefined
+    refreshQueued = false
     account.value = null
-    return
+    balanceUnavailable.value = false
   }
+  if (!session || refreshRequest) return
+
+  const controller = new AbortController()
+  refreshRequest = controller
   try {
-    account.value = await accountAPI.me()
+    const result = await accountAPI.me({ timeout: 6000, signal: controller.signal, errorHandledLocally: true })
+    if (refreshRequest === controller && localStorage.getItem('lmd_auth_token') === session) {
+      account.value = result
+      balanceUnavailable.value = false
+    }
   } catch (_) {
-    // The shared request interceptor handles expired sessions and user feedback.
+    if (refreshRequest === controller && localStorage.getItem('lmd_auth_token') === session) balanceUnavailable.value = true
+  } finally {
+    if (refreshRequest === controller) {
+      refreshRequest = undefined
+      if (refreshQueued) {
+        refreshQueued = false
+        void refreshBalance()
+      }
+    }
   }
 }
 
 function onBalanceChanged() {
-  refreshBalance()
+  if (refreshRequest) refreshQueued = true
+  else void refreshBalance()
 }
 
 watch(() => route.fullPath, refreshBalance)
@@ -54,6 +80,8 @@ onMounted(() => {
 })
 
 onUnmounted(() => {
+  refreshRequest?.abort()
+  refreshRequest = undefined
   window.clearInterval(refreshTimer)
   window.removeEventListener('focus', refreshBalance)
   window.removeEventListener('lmd:balance-changed', onBalanceChanged)

@@ -17,10 +17,82 @@
         document.querySelector('meta[name="theme-color"]').setAttribute('content', background)
       })()
     </script>
+    <script id="app-startup-recovery">
+      // The Vue router cannot handle a failed import in the entry module's dependency graph.
+      (function () {
+        var retryKey = 'lmd_app_startup_retry'
+
+        function showStartupError() {
+          var panel = document.getElementById('app-startup-error')
+          panel.hidden = false
+          panel.querySelector('button').addEventListener('click', function () {
+            window.location.reload()
+          }, { once: true })
+        }
+
+        function onEntryError(event) {
+          var entry = document.querySelector('script[type="module"][src]:not([src^="/@vite/"])')
+          if (!entry || event.target !== entry) return
+          window.removeEventListener('error', onEntryError, { capture: true })
+          try {
+            if (!sessionStorage.getItem(retryKey)) {
+              sessionStorage.setItem(retryKey, '1')
+              window.location.reload()
+              return
+            }
+          } catch (_) { /* A browser without session storage can still offer a manual retry. */ }
+          if (document.readyState === 'loading') {
+            document.addEventListener('DOMContentLoaded', showStartupError, { once: true })
+          } else {
+            showStartupError()
+          }
+        }
+
+        window.addEventListener('error', onEntryError, { capture: true })
+        window.addEventListener('lmd:app-mounted', function () {
+          window.removeEventListener('error', onEntryError, { capture: true })
+          try { sessionStorage.removeItem(retryKey) } catch (_) {}
+        }, { once: true })
+      })()
+    </script>
+    <style>
+      #app-startup-error:not([hidden]) {
+        position: fixed;
+        inset: 0;
+        display: grid;
+        place-items: center;
+        box-sizing: border-box;
+        padding: 1.5rem;
+        overflow: auto;
+        color: #f1f3f8;
+        text-align: center;
+        font: 1rem/1.6 system-ui, sans-serif;
+      }
+      html.light #app-startup-error { color: #252839; }
+      #app-startup-error h1 { font-size: 1.5rem; }
+      #app-startup-error button {
+        padding: .55rem 1.25rem;
+        border: 1px solid currentColor;
+        border-radius: .5rem;
+        background: transparent;
+        color: inherit;
+        font: inherit;
+        cursor: pointer;
+      }
+    </style>
     <title>瑞池传媒短剧平台 - AI 短剧生成工具</title>
   </head>
   <body>
     <div id="app"></div>
+    <div id="app-startup-error" hidden>
+      <div>
+        <div role="alert">
+          <h1>页面资源加载失败</h1>
+          <p>启动文件暂时无法下载，请检查网络后重试。</p>
+        </div>
+        <button type="button">重新加载</button>
+      </div>
+    </div>
     <script type="module" src="/src/main.js"></script>
   </body>
 </html>

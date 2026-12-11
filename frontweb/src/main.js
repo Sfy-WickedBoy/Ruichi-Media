@@ -53,9 +53,10 @@ async function mountApp() {
   // that header. Restore the HttpOnly media cookie for sessions created before
   // static media was protected, then mount routes that render those elements.
   if (localStorage.getItem('lmd_auth_token')) {
-    try { await request.post('/auth/session-cookie') } catch (_) { /* request interceptor handles expired sessions */ }
+    try { await request.post('/auth/session-cookie', {}, { timeout: 6000, errorHandledLocally: true }) } catch (_) { /* request interceptor handles expired sessions */ }
   }
   app.mount('#app')
+  window.dispatchEvent(new Event('lmd:app-mounted'))
 }
 
 mountApp()
