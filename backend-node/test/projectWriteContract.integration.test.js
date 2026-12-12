@@ -203,6 +203,7 @@ test('actual frontend writes isolate fields and commands across continuous proje
   globalThis.writeContractClient = client;
   const { dramaAPI } = await import(await browserModuleUrl(path.join(front, 'src/api/drama.js'), {
     '@/utils/request': moduleSourceUrl('export default globalThis.writeContractClient;'),
+    '@/utils/authUser': href('src/utils/authUser.js'),
     '@/composables/useProjectCollaboration': sessionUrl,
   }));
   await unrelated();
