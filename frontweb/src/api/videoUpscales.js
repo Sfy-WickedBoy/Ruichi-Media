@@ -5,8 +5,8 @@ const options = { errorHandledLocally: true }
 export const MAX_UPSCALE_UPLOAD_BYTES = 2 * 1024 ** 3
 
 export const videoUpscales = {
-  list(before) { return request.get(endpoint, { ...options, params: { before } }) },
-  get(id) { return request.get(`${endpoint}/${id}`, options) },
+  list(before) { return request.get(endpoint, { ...options, timeout: 15000, params: { before } }) },
+  get(id) { return request.get(`${endpoint}/${id}`, { ...options, timeout: 15000 }) },
   upload(file, onUploadProgress) {
     const data = new FormData()
     data.append('file', file)

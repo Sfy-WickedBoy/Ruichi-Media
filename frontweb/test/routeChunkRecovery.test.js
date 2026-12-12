@@ -23,6 +23,9 @@ test('missing route chunks retry the exact destination only once', t => {
   assert.equal(isRouteChunkError(new Error('Failed to fetch dynamically imported module: /assets/FilmCreate-old.js')), true)
   assert.equal(isRouteChunkError(new Error('Unable to preload CSS for /assets/FilmCreate-old.css')), true)
   assert.equal(isRouteChunkError(new Error('API returned 503')), false)
+  assert.equal(recoverRouteChunk('//other.example'), false)
+  assert.equal(recoverRouteChunk('/\\other.example'), false)
+  assert.equal(recoverRouteChunk('https://other.example'), false)
   assert.equal(recoverRouteChunk('/film/21?stage=storyboard'), true)
   assert.deepEqual(destinations, ['/film/21?stage=storyboard'])
   now += 60000

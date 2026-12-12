@@ -261,8 +261,11 @@ export async function backfillDramaStylePromptMetadataIfNeeded(dramaAPI, dramaId
   const patch = stylePromptMetadataForSave(styleVal)
   if (!(patch.style_prompt_en || '').toString().trim()) return drama
   try {
-    await dramaAPI.saveOutline(dramaId, { metadata: patch })
-    return await dramaAPI.get(dramaId)
+    // This legacy metadata refresh is optional during entry. Do not inherit
+    // the request client's long timeout for generation and upload operations.
+    const options = { timeout: 5000, errorHandledLocally: true }
+    await dramaAPI.saveOutline(dramaId, { metadata: patch }, options)
+    return await dramaAPI.get(dramaId, options)
   } catch (_) {
     return drama
   }

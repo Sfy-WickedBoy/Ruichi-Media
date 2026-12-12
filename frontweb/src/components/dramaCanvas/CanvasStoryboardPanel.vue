@@ -263,7 +263,7 @@ function openListMode() {
   if (!dramaId) return
   router.push({
     path: `/film/${dramaId}`,
-    query: props.episodeId ? { episode: String(props.episodeId) } : {},
+    query: { stage: 'storyboard', episode: props.episodeId ? String(props.episodeId) : undefined },
     hash: props.storyboard?.id ? `#sb-${props.storyboard.id}` : undefined,
   })
 }

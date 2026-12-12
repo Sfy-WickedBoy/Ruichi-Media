@@ -207,7 +207,7 @@
 
 <script setup>
 import { ref, computed, watch, onMounted } from 'vue'
-import { ElMessage, ElMessageBox } from 'element-plus'
+import { ElMessage, ElMessageBox, ElTable, ElTableColumn } from 'element-plus'
 import { aiAPI } from '@/api/ai'
 
 const props = defineProps({

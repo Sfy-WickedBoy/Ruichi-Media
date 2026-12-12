@@ -1255,10 +1255,11 @@ input_reference = (图片文件，可选)</pre>
 
 <script setup>
 import request from '@/utils/request'
+import { readAuthUser } from '@/utils/authUser'
 import ModelCatalog from './ModelCatalog.vue'
 import ProviderConnections from './ProviderConnections.vue'
 import { ref, computed, onMounted, watch } from 'vue'
-import { ElMessage, ElMessageBox } from 'element-plus'
+import { ElMessage, ElMessageBox, ElTable, ElTableColumn } from 'element-plus'
 import { Plus, MagicStick, QuestionFilled, Download, Upload, Delete, ChatDotRound, Picture, Film, VideoCamera, Key, Microphone, Folder } from '@element-plus/icons-vue'
 import { aiAPI } from '@/api/ai'
 import { generationSettingsAPI } from '@/api/prompts'
@@ -1273,7 +1274,7 @@ const props = defineProps({
 const tenantId = computed(() => Number(props.tenantId) || null)
 const tenantBody = () => tenantId.value ? { tenant_id: tenantId.value } : {}
 
-const canManageCatalog = JSON.parse(localStorage.getItem('lmd_auth_user') || 'null')?.console_access === true
+const canManageCatalog = readAuthUser()?.console_access === true
 const platformCatalogMode = computed(() => !tenantId.value && canManageCatalog)
 const activeTab = ref(!tenantId.value && canManageCatalog ? 'catalog' : 'configs')
 const catalogPanel = ref(null)
@@ -2619,7 +2620,7 @@ async function importConfigs(event) {
 async function loadVendorLock() {
   // 创作账号只读取项目组分配的模型列表，不具备供应商配置权限。
   // 不要让它们发起仅限运营后台的锁定状态请求，避免无意义的 403。
-  const user = JSON.parse(localStorage.getItem('lmd_auth_user') || 'null')
+  const user = readAuthUser()
   if (user?.console_access !== true) {
     vendorLock.value = { enabled: true, config_file: '' }
     return

@@ -152,6 +152,8 @@ const running = ref(false), importing = ref(false), historyLoading = ref(false),
 const imageModelOptions = useModelOptions('image')
 const activeStatuses = new Set(['pending', 'processing', 'sd2_waiting', 'upscale_pending', 'upscaling', 'interpolation_pending', 'interpolating', 'persisting', 'billing_reconciliation'])
 let pollTimer = null
+let disposed = false
+let historyVersion = 0
 
 const modes = computed(() => props.media === 'image' ? [
   { label: '文生图', value: 'text', hint: '只使用提示词', rule: '不需要参考素材。' },
@@ -259,16 +261,21 @@ function schedulePoll() {
   if (props.media === 'video' && (items.value.some((item) => activeStatuses.has(item.status)) || activeStatuses.has(featured.value?.status))) pollTimer = window.setTimeout(() => load(true), 4000)
 }
 async function load(silent = false, preferredFeatured = null) {
+  if (disposed) return
+  clearPoll()
+  const version = ++historyVersion
   if (!silent) historyLoading.value = true
   try {
     if (props.media === 'image') {
       const out = await imagesAPI.list({ page_size: 30, drama_id: 0 })
+      if (disposed || historyVersion !== version) return
       items.value = (out.items || out || []).slice(0, 30)
     } else {
       const [omniResult, legacyResult] = await Promise.allSettled([
         omniVideoAPI.list({ tool_only: 1 }),
         videosAPI.list({ page_size: 30, tool_only: 1 }),
       ])
+      if (disposed || historyVersion !== version) return
       const omniItems = omniResult.status === 'fulfilled' ? (omniResult.value.items || omniResult.value || []).map((item) => ({ ...item, history_kind: 'omni' })) : []
       const omniGenerationIds = new Set(omniItems.map((item) => Number(item.video_generation_id)).filter(Boolean))
       const legacyItems = legacyResult.status === 'fulfilled' ? (legacyResult.value.items || legacyResult.value || []).filter((item) => !omniGenerationIds.has(Number(item.id))).map((item) => ({ ...item, history_kind: 'legacy', video_generation_id: item.id })) : []
@@ -282,8 +289,14 @@ async function load(silent = false, preferredFeatured = null) {
       keyOf: historyKey,
       activeStatuses,
     })
-  } catch (error) { if (!silent) ElMessage.error(error.message || '生成记录加载失败') }
-  finally { historyLoading.value = false; schedulePoll() }
+  } catch (error) {
+    if (!disposed && version === historyVersion && !silent) ElMessage.error(error.message || '生成记录加载失败')
+  } finally {
+    if (!disposed && version === historyVersion) {
+      historyLoading.value = false
+      schedulePoll()
+    }
+  }
 }
 async function submit() {
   if (!canSubmit.value) return
@@ -337,15 +350,23 @@ watch(() => props.media, () => { featured.value = null; currentSubmissionKey.val
 watch(dramaId, clearReferences)
 watch(() => videoSettings.value.video_model, () => { if (!modeAvailable(mode.value)) mode.value = 'multi' })
 onMounted(async () => {
-  const [data, modelCapabilities] = await Promise.all([props.media === 'image' ? dramaAPI.list({ page_size: 100 }) : Promise.resolve([]), props.media === 'video' ? omniVideoAPI.capabilities().catch(() => []) : Promise.resolve([])])
-  projects.value = data?.items || data || []
+  void load()
+  if (props.media === 'image') {
+    const data = await dramaAPI.list({ page_size: 100 }).catch(() => [])
+    if (!disposed) projects.value = data?.items || data || []
+    return
+  }
+  const modelCapabilities = await omniVideoAPI.capabilities().catch(() => [])
+  if (disposed) return
   capabilities.value = Array.isArray(modelCapabilities) ? modelCapabilities : []
-  if (props.media === 'video' && !capabilities.value.some((item) => item.model === videoSettings.value.video_model)) {
+  if (!capabilities.value.some((item) => item.model === videoSettings.value.video_model)) {
     videoSettings.value = { ...videoSettings.value, video_model: getDefaultCapabilityModel(capabilities.value) }
   }
-  await load()
 })
-onBeforeUnmount(clearPoll)
+onBeforeUnmount(() => {
+  disposed = true
+  clearPoll()
+})
 </script>
 
 <style scoped>

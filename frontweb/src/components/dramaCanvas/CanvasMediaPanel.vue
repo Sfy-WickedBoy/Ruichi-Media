@@ -100,7 +100,12 @@ function closePanel() {
   ctx?.clearFocusedNode?.()
 }
 function sendToOmni() {
-  router.push({ path: '/free-create', query: { media_url: props.url, media_type: props.kind === 'audio' ? 'audio' : 'video', name: props.kind === 'audio' ? '画布音频' : '画布视频' } })
+  const path = props.url.split(/[?#]/)[0]
+  if (!path.startsWith('/static/')) {
+    ElMessage.warning('请先将本地成片或音频保存到素材库')
+    return
+  }
+  router.push({ path: '/free-create', query: { media_url: path, media_type: props.kind } })
 }
 
 async function runStep(step) {

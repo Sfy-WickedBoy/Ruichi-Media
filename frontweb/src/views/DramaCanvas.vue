@@ -10,7 +10,8 @@
         <span class="page-title">{{ drama?.title || '加载中…' }}</span>
 
         <el-select
-          v-model="filterEpisodeId"
+          :model-value="filterEpisodeId"
+          @change="requestEpisode"
           class="episode-select"
           placeholder="全部集数"
           clearable
@@ -131,9 +132,12 @@
       </div>
       <div v-if="episodeGenProgress" class="workflow-progress episode-gen">{{ episodeGenProgress }}</div>
     </header>
-    <ProjectCollaborationBar v-if="dramaId" :drama-id="dramaId" @refresh="refreshCanvas(true)" />
+    <ProjectCollaborationBar v-if="drama" :drama-id="dramaId" @refresh="refreshCanvas(true)" />
 
-    <div v-loading="loading" class="canvas-shell">
+    <div v-if="loadError && !drama" class="page-status" role="alert">
+      <p>{{ loadError }}</p><el-button @click="loadDrama()">重新加载</el-button>
+    </div>
+    <div v-else v-loading="loading" class="canvas-shell">
       <aside v-if="drama" class="canvas-sidebar">
         <div class="sidebar-section sidebar-script">
           <div class="sec-label sec-label-row">
@@ -263,6 +267,7 @@
 import ProjectCollaborationBar from '@/components/ProjectCollaborationBar.vue'
 import { computed, markRaw, nextTick, onBeforeUnmount, provide, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
+import { requestedEpisode, resolveEpisode } from '@/utils/routePolicy'
 import { VueFlow } from '@vue-flow/core'
 import { Background } from '@vue-flow/background'
 import { Controls } from '@vue-flow/controls'
@@ -324,9 +329,12 @@ import CanvasFlowAligner from '@/components/dramaCanvas/CanvasFlowAligner.vue'
 const route = useRoute()
 const router = useRouter()
 const { isDark, toggle: toggleTheme } = useTheme()
-const { imagesBySbId, videosBySbId, universalAssets, loadForDrama } = useCanvasStoryboardMedia()
+const { imagesBySbId, videosBySbId, universalAssets, loadForDrama, cancel: cancelMedia } = useCanvasStoryboardMedia()
 
 const loading = ref(false)
+const loadError = ref('')
+let loadVersion = 0
+let disposed = false
 const drama = ref(null)
 const nodes = ref([])
 const edges = ref([])
@@ -374,7 +382,8 @@ const nodeTypes = {
   canvasAddButton: markRaw(CanvasAddButtonNode),
 }
 
-const dramaId = computed(() => Number(route.params.id))
+// The keyed route owns this instance, including any final save on unmount.
+const dramaId = ref(Number(route.params.id))
 const savedLayout = computed(() => {
   const layout = layoutCache.value || parseCanvasLayout(drama.value?.metadata)
   let viewport
@@ -447,10 +456,7 @@ async function refreshDrama(preserveFocus = true) {
   if (layoutDirty.value) return
   const keepId = preserveFocus ? focusedNodeId.value : null
   await loadDrama(true)
-  if (layoutDirty.value) return
-  await loadForDrama(drama.value, filterEpisodeId.value)
-  if (layoutDirty.value) return
-  rebuildGraph()
+  if (disposed || layoutDirty.value) return
   if (keepId) focusedNodeId.value = keepId
 }
 
@@ -719,7 +725,7 @@ function focusScriptNode() {
     ElMessage.warning('请先选择或新建集数')
     return
   }
-  if (!filterEpisodeId.value) filterEpisodeId.value = epId
+  if (!filterEpisodeId.value) requestEpisode(epId)
   focusedNodeId.value = scriptNodeId(epId)
 }
 
@@ -767,25 +773,25 @@ async function onAlignNodes() {
 }
 
 async function loadDrama(silent = false) {
-  if (!dramaId.value) return
-  if (layoutDirty.value) return
-  if (!silent) loading.value = true
+  if (disposed || !dramaId.value || layoutDirty.value) return
+  const version = ++loadVersion
+  if (!silent) loading.value = !drama.value
+  loadError.value = ''
   try {
-    const loaded = await dramaAPI.get(dramaId.value)
-    if (layoutDirty.value) return
+    const loaded = await dramaAPI.get(dramaId.value, { timeout: 15000, errorHandledLocally: true })
+    if (disposed || version !== loadVersion || layoutDirty.value) return
     drama.value = loaded
-    layoutCache.value = parseCanvasLayout(drama.value.metadata)
+    layoutCache.value = parseCanvasLayout(loaded.metadata)
     syncWorkflowFromDrama()
-    const vp = resolveViewport(layoutCache.value)
-    currentViewport.value = vp
-    if (route.query.episode) filterEpisodeId.value = Number(route.query.episode)
-    await loadForDrama(drama.value, filterEpisodeId.value)
-    if (layoutDirty.value) return
-    rebuildGraph()
+    currentViewport.value = resolveViewport(layoutCache.value)
+    applyRouteEpisode(requestedEpisode(route.query))
   } catch (e) {
-    if (!silent) ElMessage.error(e?.message || '加载项目失败')
+    if (!silent && !disposed && version === loadVersion) {
+      loadError.value = e.message || '加载项目失败'
+      if (drama.value) ElMessage.error(loadError.value)
+    }
   } finally {
-    if (!silent) loading.value = false
+    if (version === loadVersion) loading.value = false
   }
 }
 
@@ -865,8 +871,6 @@ async function onRunActiveGroup() {
       },
     })
     await loadDrama(true)
-    await loadForDrama(drama.value, filterEpisodeId.value)
-    rebuildGraph()
     if (summary.failed.length) {
       ElMessage.warning(`完成 ${summary.ok.length} 镜，失败 ${summary.failed.length} 镜`)
     } else {
@@ -913,7 +917,7 @@ function goListMode() {
 function navigateToStoryboard(episodeId, storyboardId) {
   router.push({
     path: `/film/${dramaId.value}`,
-    query: episodeId ? { episode: String(episodeId) } : {},
+    query: { stage: 'storyboard', episode: episodeId ? String(episodeId) : undefined },
     hash: storyboardId ? `#sb-${storyboardId}` : undefined,
   })
 }
@@ -957,27 +961,43 @@ function onNodeClick({ node, event }) {
   if (sbId) activeGroupId.value = workflowGroups.value.find((g) => (g.storyboard_ids || []).includes(sbId))?.id || activeGroupId.value
 }
 
-watch(filterEpisodeId, async (val) => {
-  if (drama.value) await loadForDrama(drama.value, val)
-  rebuildGraph()
+function applyRouteEpisode(id) {
+  if (disposed || !drama.value) return
+  const episode = resolveEpisode(drama.value.episodes, id)
+  filterEpisodeId.value = episode?.id ?? null
+  if (id && !episode) {
+    ElMessage.warning('链接中的剧集不存在，已显示全部集数')
+    requestEpisode(null)
+  }
+}
+function requestEpisode(value) {
+  const id = value || null
+  if (disposed || !drama.value || requestedEpisode(route.query) === id) return
   const query = { ...route.query }
-  if (val != null) query.episode = String(val)
+  delete query.episode_id
+  if (id) query.episode = String(id)
   else delete query.episode
   router.replace({ query, hash: route.hash }).catch(() => {})
-})
+}
+watch(() => requestedEpisode(route.query), applyRouteEpisode)
 
-watch(() => route.params.id, () => {
-  highlightAssetId.value = null
-  layoutCache.value = null
-  activeGroupId.value = null
-  selectedStoryboardIds.value = []
-  focusedNodeId.value = null
-  loadDrama()
-}, { immediate: true })
+// Vue batches the project and episode updates. Render the graph immediately
+// and hydrate its media once, without waiting for every shot before first paint.
+watch([drama, filterEpisodeId], async ([project, episodeId], previous, onCleanup) => {
+  if (!project) return
+  let stale = false
+  onCleanup(() => { stale = true })
+  rebuildGraph()
+  await loadForDrama(project, episodeId)
+  if (!stale && !disposed && !layoutDirty.value) rebuildGraph()
+})
+void loadDrama()
 
 watch(drama, () => startStatusPoll())
 
 onBeforeUnmount(() => {
+  disposed = true
+  cancelMedia()
   if (saveTimer) clearTimeout(saveTimer)
   if (savedHintTimer) clearTimeout(savedHintTimer)
   if (paneClickSuppressTimer) clearTimeout(paneClickSuppressTimer)
@@ -989,11 +1009,13 @@ onBeforeUnmount(() => {
 <style scoped>
 .drama-canvas-page {
   height: 100vh;
+  height: 100dvh;
   display: flex;
   flex-direction: column;
   background: var(--bg-page, #0f0f12);
   color: var(--text-primary, #e4e4e7);
-  overflow: hidden;
+  overflow-x: hidden;
+  overflow-y: auto;
 }
 
 .header {
@@ -1100,7 +1122,7 @@ onBeforeUnmount(() => {
 .canvas-shell {
   flex: 1;
   display: flex;
-  min-height: 0;
+  min-height: 320px;
 }
 
 .canvas-sidebar {

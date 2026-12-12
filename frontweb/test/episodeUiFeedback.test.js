@@ -16,7 +16,7 @@ test('episode failures keep normalized errors and leave one notification to the 
   }
   const context = vm.createContext({
     projectSession: { enabled: false },
-    axios: { create: () => request }, localStorage: { getItem: () => null },
+    axios: { create: () => request, isCancel: () => false }, readSessionToken: () => '',
     window: { location: { pathname: '/film/1' } },
     ElMessage: { error: message => messages.push(message) },
   })

@@ -1,0 +1,14 @@
+name: Frontend branch checks
+
+# Run the same test and container jobs on frontend branches without opening a
+# PR. Release and preview automation listen only for the "Validation" caller.
+on:
+  push:
+    branches: ['codex/frontend-*']
+
+permissions:
+  contents: read
+
+jobs:
+  checks:
+    uses: ./.github/workflows/validation.yml

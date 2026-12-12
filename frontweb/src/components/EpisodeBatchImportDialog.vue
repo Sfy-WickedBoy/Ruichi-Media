@@ -95,7 +95,7 @@
 
 <script setup>
 import { ref } from 'vue'
-import { ElMessage } from 'element-plus'
+import { ElMessage, ElTable, ElTableColumn } from 'element-plus'
 import { Upload } from '@element-plus/icons-vue'
 
 const props = defineProps({

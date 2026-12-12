@@ -151,6 +151,7 @@ function mediaLabel(media) {
 }
 
 function selectJob(job) {
+  if (disposed) return
   selected.value = job
   previewKind.value = job.status === 'completed' ? 'result' : 'source'
   target.value = job.status === 'ready' ? (job.targets.includes('1080p') ? '1080p' : job.targets[0]) : ''
@@ -213,25 +214,40 @@ async function startUpscale() {
   } finally { submitting.value = false }
 }
 
+let refreshVersion = 0
+let disposed = false
+watch(() => route.query.job, id => {
+  if (id === selected.value?.id) return
+  selected.value = null
+  target.value = ''
+  void refresh()
+})
+
 async function refresh() {
-  if (refreshing.value) return
+  if (disposed) return
+  const version = ++refreshVersion
   refreshing.value = true
   historyError.value = ''
   try {
     const { items, next } = await videoUpscales.list(pageAnchors.value.at(-1))
+    if (disposed || version !== refreshVersion) return
     records.value = items
     nextPage.value = next
     const id = selected.value?.id || route.query.job
     if (!id) return
     const current = items.find((job) => job.id === id) || await videoUpscales.get(id)
+    if (disposed || version !== refreshVersion) return
     if (!selected.value) selectJob(current)
     else if (selected.value.id === id) {
       if (selected.value.status !== 'ready' && current.status === 'ready') return
       if (selected.value.status !== 'completed' && current.status === 'completed') previewKind.value = 'result'
       selected.value = current
     }
-  } catch (err) { historyError.value = err.message }
-  finally { refreshing.value = false }
+  } catch (err) {
+    if (!disposed && version === refreshVersion) historyError.value = err.message
+  } finally {
+    if (version === refreshVersion) refreshing.value = false
+  }
 }
 
 function previous() {
@@ -246,10 +262,13 @@ function next() {
 onMounted(() => {
   refresh()
   pollTimer = window.setInterval(() => {
-    if (!submitting.value && !uploading.value && (isActive(selected.value) || records.value.some(isActive))) refresh()
+    if (!refreshing.value && !submitting.value && !uploading.value && (isActive(selected.value) || records.value.some(isActive))) refresh()
   }, 4000)
 })
-onUnmounted(() => window.clearInterval(pollTimer))
+onUnmounted(() => {
+  disposed = true
+  window.clearInterval(pollTimer)
+})
 </script>
 
 <style scoped>

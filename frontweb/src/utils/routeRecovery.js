@@ -9,7 +9,9 @@ export function safeRedirectPath(value, fallback = '/') {
   try {
     const parsed = new URL(target, 'http://localminidrama.invalid')
     if (parsed.origin !== 'http://localminidrama.invalid') return fallback
-    if (parsed.pathname === '/login') return fallback
+    // The URL parser collapses dot segments. Check its result too, since
+    // "/..//host" would otherwise become a protocol-relative destination.
+    if (parsed.pathname.startsWith('//') || /^\/login\/*$/i.test(parsed.pathname)) return fallback
     return `${parsed.pathname}${parsed.search}${parsed.hash}`
   } catch (_) {
     return fallback

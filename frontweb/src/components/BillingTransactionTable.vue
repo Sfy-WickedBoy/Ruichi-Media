@@ -30,6 +30,7 @@
 </template>
 
 <script setup>
+import { ElTable, ElTableColumn } from 'element-plus'
 import { transactionMeta, transactionAmount, transactionDescription, formatCredits } from '@/utils/billingPresentation'
 import { formatChinaDateTime } from '@/utils/time'
 

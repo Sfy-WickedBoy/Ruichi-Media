@@ -6,7 +6,7 @@ export const videosAPI = {
     return request.get(`/videos/${id}`)
   },
   list(params, options) {
-    return request.get('/videos', { ...options, params: params || {} })
+    return request.get('/videos', { timeout: 15000, ...options, params: params || {} })
   },
   defaultHomepageVideos(options) {
     return request.get('/homepage/default-videos', options)

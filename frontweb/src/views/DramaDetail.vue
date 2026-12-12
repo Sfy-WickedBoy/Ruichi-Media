@@ -23,8 +23,11 @@
       </div>
     </header>
 
-    <main class="main" v-loading="loading">
-      <ProjectCollaborationBar :key="String(drama?.permissions?.collaboration_enabled)" :drama-id="dramaId" @refresh="loadDrama" />
+    <main v-if="loadError && !drama" class="page-status" role="alert">
+      <p>{{ loadError }}</p><el-button @click="loadDrama">重新加载</el-button>
+    </main>
+    <main v-else class="main" v-loading="loading">
+      <ProjectCollaborationBar v-if="drama" :key="String(drama.permissions?.collaboration_enabled)" :drama-id="dramaId" @refresh="loadDrama" />
       <section class="project-summary" aria-label="项目概览">
         <div class="project-title-row"><h2>{{ drama?.title }}</h2><span class="project-episode-count">{{ episodes.length }} 集</span></div>
         <div class="project-synopsis">
@@ -33,7 +36,7 @@
         </div>
       </section>
       <nav class="project-workspace-tabs" aria-label="项目工作区">
-        <button v-for="tab in [{v:'episodes',label:'分集'},{v:'resources',label:'制作资源'},{v:'results',label:'成果'},{v:'viral',label:'投流素材'},{v:'info',label:'成员与设置'}]" :key="tab.v" type="button" :class="{ active: workspaceTab === tab.v }" :aria-pressed="workspaceTab === tab.v" @click="workspaceTab = tab.v">{{ tab.label }}</button>
+        <button v-for="tab in [{v:'episodes',label:'分集'},{v:'resources',label:'制作资源'},{v:'results',label:'成果'},{v:'viral',label:'投流素材'},{v:'info',label:'成员与设置'}]" :key="tab.v" type="button" :class="{ active: workspaceTab === tab.v }" :aria-pressed="workspaceTab === tab.v" @click="selectWorkspaceTab(tab.v)">{{ tab.label }}</button>
       </nav>
       <ProjectResults v-if="workspaceTab === 'results'" :drama-id="dramaId" :episodes="episodes" />
       <ViralEditingWorkspace v-if="workspaceTab === 'viral'" :drama-id="dramaId" :can-edit="drama?.permissions?.can_edit !== false" />
@@ -672,6 +675,8 @@ async function generateDramaPropImg() {
 }
 
 const loading = ref(false)
+const loadError = ref('')
+let loadVersion = 0
 const drama = ref(null)
 const episodes = ref([])
 const nextEpisodeNumber = computed(() => (
@@ -693,10 +698,14 @@ async function assignEpisode(id, userId) {
   try { await request.put(`/dramas/${dramaId}/collaboration/episodes/${id}/assignee`, { user_id: userId || null }); await loadDrama() } catch(error) { ElMessage.error(error.message) }
 }
 async function loadDrama() {
-  loading.value = true
+  const version = ++loadVersion
+  loadError.value = ''
+  loading.value = !drama.value
   try {
-    let d = await dramaAPI.get(dramaId)
+    let d = await dramaAPI.get(dramaId, { timeout: 15000, errorHandledLocally: true })
+    if (version !== loadVersion) return
     if (!d.permissions?.collaboration_enabled) d = await backfillDramaStylePromptMetadataIfNeeded(dramaAPI, dramaId, d)
+    if (version !== loadVersion) return
     drama.value = d
     episodes.value = d.episodes || []
     infoForm.title = d.title || ''
@@ -705,9 +714,11 @@ async function loadDrama() {
     infoForm.style = d.style || ''
     infoForm.aspect_ratio = d.metadata?.aspect_ratio || '16:9'
   } catch (e) {
-    ElMessage.error(e.message || '加载失败')
+    if (version !== loadVersion) return
+    loadError.value = e.message || '项目加载失败'
+    if (drama.value) ElMessage.error(loadError.value)
   } finally {
-    loading.value = false
+    if (version === loadVersion) loading.value = false
   }
 }
 
@@ -791,8 +802,12 @@ async function onAddEpisode() {
 
 // ---------- 资源库 Tab ----------
 const resourceTabs = ['char', 'scene', 'prop', 'media']
-const workspaceTab = ref(['resources', 'viral'].includes(route.query.tab) ? route.query.tab : 'episodes')
-const activeResTab = ref(resourceTabs.includes(route.query.resource) ? route.query.resource : 'char')
+const workspaceTab = computed(() => ['resources', 'results', 'viral', 'info'].includes(route.query.tab) ? route.query.tab : 'episodes')
+const activeResTab = computed(() => resourceTabs.includes(route.query.resource) ? route.query.resource : 'char')
+function selectWorkspaceTab(tab) {
+  const query = { ...route.query, tab: tab === 'episodes' ? undefined : tab }
+  router.replace({ query, hash: route.hash })
+}
 const resourceKeyword = ref('')
 const resourceKinds = { char: 'character', scene: 'scene', prop: 'prop' }
 const resourceLabel = computed(() => ({ char: '角色', scene: '场景', prop: '道具' })[activeResTab.value] || '')
@@ -802,9 +817,8 @@ const projectResources = computed(() => {
   return keyword ? rows.filter(row => [row.name, row.location, row.time, row.description, row.prompt].some(value => String(value || '').toLowerCase().includes(keyword))) : rows
 })
 function selectResourceTab(tab) {
-  activeResTab.value = tab
   resourceKeyword.value = ''
-  router.replace({ query: { ...route.query, tab: 'resources', resource: tab } })
+  router.replace({ query: { ...route.query, tab: 'resources', resource: tab }, hash: route.hash })
 }
 function openResourceEditor(item) {
   if (drama.value?.permissions?.can_edit === false) return
@@ -893,7 +907,12 @@ onMounted(() => {
     }, 0)
   }
 })
-onBeforeUnmount(() => { [importBatchTimer, infoSaveTimer, importKwTimer].forEach(clearTimeout) })
+onBeforeUnmount(() => {
+  loadVersion++
+  clearTimeout(importBatchTimer)
+  clearTimeout(infoSaveTimer)
+  clearTimeout(importKwTimer)
+})
 </script>
 
 <style scoped>

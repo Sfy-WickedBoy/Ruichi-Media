@@ -30,7 +30,7 @@ import OmniAssetPromptEditor from '@/components/OmniAssetPromptEditor.vue'
 defineProps({
   media: { type: String, required: true },
   assets: { type: Array, required: true },
-  chosenIds: { type: Array, required: true },
+  chosenIds: { type: Set, required: true },
   referenceDocument: { type: Object, required: true },
 })
 defineEmits(['pick', 'references'])

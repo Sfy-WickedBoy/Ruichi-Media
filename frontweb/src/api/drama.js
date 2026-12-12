@@ -6,13 +6,13 @@ export const dramaAPI = {
     return request.post(`/dramas/${id}/resources/import`, data)
   },
   list(params, options) {
-    return request.get('/dramas', { ...options, params: params || {} })
+    return request.get('/dramas', { timeout: 15000, ...options, params: params || {} })
   },
   create(data) {
     return request.post('/dramas', data)
   },
-  get(id) {
-    return request.get(`/dramas/${id}`)
+  get(id, options) {
+    return request.get(`/dramas/${id}`, options)
   },
   getCharacters(id) {
     return request.get(`/dramas/${id}/characters`)
@@ -45,8 +45,8 @@ export const dramaAPI = {
     return request.put(`/dramas/${id}/characters`, data)
   },
   /** 保存梗概/故事摘要到项目（outline），body: { summary, title?, genre?, tags? } */
-  saveOutline(id, data) {
-    return request.put(`/dramas/${id}/outline`, data)
+  saveOutline(id, data, options) {
+    return request.put(`/dramas/${id}/outline`, data, options)
   },
   saveProgress(id, data) {
     return request.put(`/dramas/${id}/progress`, data)
@@ -57,8 +57,8 @@ export const dramaAPI = {
     if (workflowGroups !== undefined) body.workflow_groups = workflowGroups
     return request.put(`/dramas/${id}/canvas-layout`, body, config)
   },
-  getStoryboards(episodeId, params) {
-    return request.get(`/episodes/${episodeId}/storyboards`, { params })
+  getStoryboards(episodeId, params, options) {
+    return request.get(`/episodes/${episodeId}/storyboards`, { ...options, params })
   },
   generateStoryboard(episodeId, options) {
     // 兼容旧调用方式: generateStoryboard(episodeId, model, style)

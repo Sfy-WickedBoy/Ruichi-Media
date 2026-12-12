@@ -10,11 +10,12 @@
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { accountAPI } from '@/api/account'
+import { readSessionToken } from '@/utils/authUser'
 
 const route = useRoute()
 const router = useRouter()
 const account = ref(null)
-const hasSession = ref(Boolean(localStorage.getItem('lmd_auth_token')))
+const hasSession = ref(Boolean(readSessionToken()))
 const balanceUnavailable = ref(false)
 let refreshTimer = null
 let refreshRequest
@@ -32,7 +33,7 @@ function openAccount() {
 }
 
 async function refreshBalance() {
-  const session = localStorage.getItem('lmd_auth_token') || ''
+  const session = readSessionToken()
   hasSession.value = Boolean(session)
   if (session !== accountSession) {
     accountSession = session
@@ -48,12 +49,12 @@ async function refreshBalance() {
   refreshRequest = controller
   try {
     const result = await accountAPI.me({ timeout: 6000, signal: controller.signal, errorHandledLocally: true })
-    if (refreshRequest === controller && localStorage.getItem('lmd_auth_token') === session) {
+    if (refreshRequest === controller && readSessionToken() === session) {
       account.value = result
       balanceUnavailable.value = false
     }
   } catch (_) {
-    if (refreshRequest === controller && localStorage.getItem('lmd_auth_token') === session) balanceUnavailable.value = true
+    if (refreshRequest === controller && readSessionToken() === session) balanceUnavailable.value = true
   } finally {
     if (refreshRequest === controller) {
       refreshRequest = undefined
@@ -70,7 +71,7 @@ function onBalanceChanged() {
   else void refreshBalance()
 }
 
-watch(() => route.fullPath, refreshBalance)
+watch(() => route.path, refreshBalance)
 
 onMounted(() => {
   refreshBalance()

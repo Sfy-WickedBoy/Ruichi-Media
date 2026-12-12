@@ -11,12 +11,14 @@ function boot(values = new Map(), { readyState = 'complete', storageBlocked = fa
   const document = new EventTarget()
   const entry = {}
   const button = new EventTarget()
+  const app = { hidden: false }
+  button.focus = () => { document.activeElement = button }
   const panel = { hidden: true, querySelector: () => button }
   let reloads = 0
 
   window.location = { reload: () => { reloads += 1 } }
   document.querySelector = () => entry
-  document.getElementById = () => panel
+  document.getElementById = id => id === 'app' ? app : panel
   document.readyState = readyState
   const sessionStorage = {
     getItem(key) {
@@ -30,7 +32,7 @@ function boot(values = new Map(), { readyState = 'complete', storageBlocked = fa
   runInNewContext(startupScript, { window, document, sessionStorage })
 
   return {
-    window, document, button, panel, entry,
+    window, document, button, app, panel, entry,
     get reloads() { return reloads },
     fail(target = entry) {
       const event = new Event('error')
@@ -69,6 +71,8 @@ test('persistent entry failure offers a manual retry after the panel is parsed',
   assert.equal(second.panel.hidden, true)
   second.document.dispatchEvent(new Event('DOMContentLoaded'))
   assert.equal(second.panel.hidden, false)
+  assert.equal(second.app.hidden, true)
+  assert.equal(second.document.activeElement, second.button)
   second.button.dispatchEvent(new Event('click'))
   assert.equal(second.reloads, 1)
 })
@@ -78,4 +82,5 @@ test('failed startup still offers a manual retry when session storage is unavail
   page.fail()
   assert.equal(page.reloads, 0)
   assert.equal(page.panel.hidden, false)
+  assert.equal(page.app.hidden, true)
 })

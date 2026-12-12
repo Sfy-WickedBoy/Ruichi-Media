@@ -75,7 +75,7 @@ test('共享标签栏自带跳转与创建逻辑，任何页面都能复用', as
     readSource('../src/views/FilmList.vue'),
     readSource('../src/components/ui/AppHeader.vue'),
     readSource('../src/views/CreativeBoardList.vue'),
-    readSource('../src/router/index.js'),
+    readSource('../src/router/routes.js'),
   ])
 
   assert.match(source, /<AppHeader\s+active="projects"/)
@@ -501,7 +501,8 @@ test('剧本工具仍要求项目，自由全能生成允许可选的计费归�
   assert.match(freeCreate, /仅用于账单归类；不选择也可生成。/)
   assert.match(freeCreate, /\.\.\.\(optionalDramaId \? \{ drama_id: optionalDramaId \} : \{\}\)/)
   assert.match(freeCreate, /:disabled="[^"]*!!sequence\?\.drama_id[^"]*"/)
-  assert.match(freeCreate, /if \(Number\(seq\?\.drama_id\)\) freeProjectId\.value = Number\(seq\.drama_id\)/)
+  assert.match(freeCreate, /const projectId = Number\(seq\?\.drama_id\)\s+if \(projectId\) \{\s+freeProjectId\.value = projectId/)
+  assert.match(freeCreate, /await loadAllAssets\(\{ scope: 'project', drama_id: projectId,[\s\S]*?media\.items\.push\(\.\.\.project\.items\)[\s\S]*?loadShot\(shots\.value\[0\]\)/)
   assert.doesNotMatch(freeCreate, /请选择计费归属项目并补齐生成参数/)
 })
 
@@ -756,7 +757,7 @@ test('共享额度账单提供受控消费明细和资金流水双视图', async
   assert.match(account, /formatChinaDateTime\(row\.created_at\)/)
   assert.match(account, /row\.display_name \|\| row\.username/)
   assert.match(account, /row\.project_title_snapshot/)
-  assert.match(api, /usageMembers: \(\) => request\.get\('\/billing\/usage-members'\)/)
+  assert.match(api, /usageMembers: \(\) => request\.get\('\/billing\/usage-members', \{ timeout: 15000 \}\)/)
 })
 
 test('账户安全表单使用收缩安全布局并把冻结说明放入额度卡片', async () => {

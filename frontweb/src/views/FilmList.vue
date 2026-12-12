@@ -315,7 +315,7 @@
 import { computed, ref, nextTick, onBeforeUnmount, onMounted, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { Delete, PictureFilled } from '@element-plus/icons-vue'
+import { Delete, PictureFilled, Plus } from '@element-plus/icons-vue'
 import AppHeader from '@/components/ui/AppHeader.vue'
 import SiteIcpLink from '@/components/SiteIcpLink.vue'
 import { dramaAPI } from '@/api/drama'
@@ -323,9 +323,8 @@ import { loadAllProjects } from '@/utils/projectList'
 import { characterLibraryAPI } from '@/api/characterLibrary'
 import { sceneLibraryAPI } from '@/api/sceneLibrary'
 import { propLibraryAPI } from '@/api/propLibrary'
-import AIConfigContent from '@/components/AIConfigContent.vue'
+import AIConfigContent from '@/components/LazyAIConfig'
 import { uploadAPI } from '@/api/upload'
-import { aiAPI } from '@/api/ai'
 import { imagesAPI } from '@/api/images'
 import { taskAPI } from '@/api/task'
 import { omniVideoAPI } from '@/api/omniVideo'
@@ -345,7 +344,10 @@ function applyRouteIntent() {
   if (query.new === '1') showNewDialog.value = true
   else if (query.import === '1') triggerImport()
   else if (query.deleted === '1') manageDeletedOmniProjects()
-  else if (query.config === '1' && isAdmin) showAiConfigDialog.value = true
+  else if (query.config === '1') {
+    if (!isAdmin) return
+    showAiConfigDialog.value = true
+  }
   else if (query.assets === 'characters') showCharLibrary.value = true
   else if (query.assets === 'scenes') showSceneLibrary.value = true
   else if (query.assets === 'props') showPropLibrary.value = true
@@ -707,7 +709,6 @@ function recordCover(record) {
 }
 
 const showAiConfigDialog = ref(false)
-const vendorLockEnabled = ref(false)
 
 // 图片预览
 const previewImageUrl = ref(null)
@@ -1030,15 +1031,9 @@ async function onDelete(d) {
   }
 }
 
-onMounted(async () => {
+onMounted(() => {
   loadList()
   applyRouteIntent()
-  // 供应商锁仅属于运营配置；普通创作账号不应请求管理员端点。
-  if (!isAdmin) return
-  try {
-    const lock = await aiAPI.getVendorLock()
-    vendorLockEnabled.value = !!lock?.enabled
-  } catch (_) {}
 })
 watch(() => route.query, applyRouteIntent)
 

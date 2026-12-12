@@ -9,7 +9,7 @@ const adminConsole = readFileSync(new URL('../src/views/AdminConsole.vue', impor
 const mediaLibrary = readFileSync(new URL('../src/views/MediaLibrary.vue', import.meta.url), 'utf8')
 const historyDetail = readFileSync(new URL('../src/views/GenerationHistoryDetail.vue', import.meta.url), 'utf8')
 const failureDetails = readFileSync(new URL('../src/components/GenerationFailureDetails.vue', import.meta.url), 'utf8')
-const router = readFileSync(new URL('../src/router/index.js', import.meta.url), 'utf8')
+const router = readFileSync(new URL('../src/router/routes.js', import.meta.url), 'utf8')
 const dragPreview = readFileSync(new URL('../src/utils/dragPreview.js', import.meta.url), 'utf8')
 const pointerDrag = readFileSync(new URL('../src/utils/assetPointerDrag.js', import.meta.url), 'utf8')
 const canvasEpisodeGenerate = readFileSync(new URL('../src/composables/useCanvasEpisodeGenerate.js', import.meta.url), 'utf8')
@@ -89,7 +89,8 @@ test('an empty episode shows one explicit empty state instead of a phantom first
   assert.match(freeCreate, /@click="addShot\(false\)">添加第一个镜头/)
   assert.match(freeCreate, /:disabled="[^"]*!currentShot \|\| reproductionMode[^"]*" @click="addShot\(true\)">当前镜头后添加/)
   assert.match(freeCreate, /const workspaceReady = ref\(false\)/)
-  assert.match(freeCreate, /finally \{ workspaceReady\.value = true\b/)
+  assert.match(freeCreate, /finally \{\s*if \(active\(\) && !workspaceError\.value\) \{\s*workspaceReady\.value = true\b/)
+  assert.match(freeCreate, /v-if="workspaceError"[\s\S]*?role="alert"[\s\S]*?@click="loadWorkspace"[\s\S]*?v-else-if="!workspaceReady"/)
 })
 
 test('batch media actions distinguish empty, completed and missing-reference states', () => {
@@ -127,7 +128,7 @@ test('project storyboard history opens a complete detail page with the original 
   assert.match(historyDetail, /实际扣费/)
   assert.match(historyDetail, /请求分辨率/)
   assert.match(historyDetail, /输出分辨率/)
-  assert.match(historyDetail, /omniVideoAPI\.historyDetail\(route\.params\.id\)/)
+  assert.match(historyDetail, /omniVideoAPI\.historyDetail\(route\.params\.id, \{ timeout: 15000, errorHandledLocally: true \}\)/)
   // 旧工作台的「复制当前分镜」按钮已随死模板删除；复制能力由 FreeCreate 镜头卡承载。
   assert.doesNotMatch(filmCreate, />复制当前分镜<\/el-button>/)
 })

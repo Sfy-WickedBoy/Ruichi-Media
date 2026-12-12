@@ -2,8 +2,14 @@ import { createApp, h } from 'vue'
 // 初始化主题（必须在挂载前执行）
 import './composables/useTheme.js'
 import { createPinia } from 'pinia'
-import ElementPlus from 'element-plus'
-import { ElConfigProvider } from 'element-plus'
+import {
+  ElAlert, ElButton, ElCheckbox, ElCheckboxGroup, ElCol, ElCollapse, ElCollapseItem,
+  ElConfigProvider, ElDescriptions, ElDescriptionsItem, ElDialog, ElDrawer, ElDropdown,
+  ElDropdownItem, ElDropdownMenu, ElEmpty, ElForm, ElFormItem, ElIcon, ElInput,
+  ElInputNumber, ElLink, ElLoading, ElOption, ElOptionGroup, ElPagination, ElProgress,
+  ElRadio, ElRadioButton, ElRadioGroup, ElResult, ElRow, ElSelect, ElSkeleton, ElSwitch,
+  ElTabPane, ElTabs, ElTag, ElTooltip,
+} from 'element-plus'
 import 'element-plus/dist/index.css'
 import './styles/tokens.css'
 import './styles/base.css'
@@ -12,7 +18,8 @@ import './styles/element-plus.css'
 import './styles/overlays.css'
 import './styles/workspaces.css'
 import zhCn from 'element-plus/dist/locale/zh-cn.mjs'
-import * as ElementPlusIconsVue from '@element-plus/icons-vue'
+import { restoreMediaSession } from './utils/mediaSession'
+import { readSessionToken } from './utils/authUser'
 import App from './App.vue'
 import router from './router'
 import request from './utils/request'
@@ -26,6 +33,7 @@ const app = createApp({
     return h(
       ElConfigProvider,
       {
+        locale: zhCn,
         message: {
           duration: 5000,
           showClose: true,
@@ -41,22 +49,18 @@ app.directive('project-text', projectText)
 installProjectRequestSync(request)
 window.addEventListener('beforeunload', warnBeforeProjectUnload)
 
-for (const [key, component] of Object.entries(ElementPlusIconsVue)) {
-  app.component(key, component)
-}
+// Load only the components used by templates. Icons are imported by each view.
+for (const component of [
+  ElAlert, ElButton, ElCheckbox, ElCheckboxGroup, ElCol, ElCollapse, ElCollapseItem,
+  ElDescriptions, ElDescriptionsItem, ElDialog, ElDrawer, ElDropdown, ElDropdownItem,
+  ElDropdownMenu, ElEmpty, ElForm, ElFormItem, ElIcon, ElInput, ElInputNumber, ElLink,
+  ElOption, ElOptionGroup, ElPagination, ElProgress, ElRadio, ElRadioButton, ElRadioGroup,
+  ElResult, ElRow, ElSelect, ElSkeleton, ElSwitch, ElTabPane, ElTabs, ElTag, ElTooltip,
+]) app.component(component.name, component)
 
+app.use(ElLoading)
 app.use(pinia)
 app.use(router)
-app.use(ElementPlus, { locale: zhCn })
-async function mountApp() {
-  // API calls use the bearer token, while <video>/<img> requests cannot add
-  // that header. Restore the HttpOnly media cookie for sessions created before
-  // static media was protected, then mount routes that render those elements.
-  if (localStorage.getItem('lmd_auth_token')) {
-    try { await request.post('/auth/session-cookie', {}, { timeout: 6000, errorHandledLocally: true }) } catch (_) { /* request interceptor handles expired sessions */ }
-  }
-  app.mount('#app')
-  window.dispatchEvent(new Event('lmd:app-mounted'))
-}
-
-mountApp()
+void restoreMediaSession(request, readSessionToken)
+app.mount('#app')
+window.dispatchEvent(new Event('lmd:app-mounted'))

@@ -76,7 +76,7 @@
 
 <script setup>
 import { computed, onMounted, reactive, ref } from 'vue'
-import { ElMessage, ElMessageBox } from 'element-plus'
+import { ElMessage, ElMessageBox, ElTable, ElTableColumn } from 'element-plus'
 import request from '@/utils/request'
 import { adminAPI } from '@/api/account'
 import ProviderPriceSyncPanel from './ProviderPriceSyncPanel.vue'

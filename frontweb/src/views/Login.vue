@@ -158,7 +158,7 @@
             <p v-if="submitted && !form.password" id="password-error" class="field-error" role="alert">请输入密码</p>
           </div>
 
-          <button class="submit-button" type="submit">
+          <button class="submit-button" type="submit" :disabled="loading">
             <span v-if="loading" class="loading-mark" aria-hidden="true"></span>
             <span>{{ loading ? '正在进入片场…' : (mode === 'login' ? '进入创作现场' : '开启第一幕') }}</span>
             <ArrowUpRight v-if="!loading" aria-hidden="true" />
@@ -208,6 +208,7 @@ const router = useRouter()
 const route = useRoute()
 const loading = ref(false)
 const submitted = ref(false)
+const loginError = ref('')
 const showPassword = ref(false)
 const mode = ref('login')
 const activeStep = ref(0)
@@ -229,10 +230,11 @@ const spotlightStyle = computed(() => ({
 const statusMessage = computed(() => {
   if (loading.value) return mode.value === 'login' ? '正在验证账号并进入创作现场' : '正在创建账号并开启第一幕'
   if (submitted.value && (!form.username || !form.password)) return '请补全必填信息'
-  return ''
+  return loginError.value
 })
 
 let stepTimer
+const loginController = new AbortController()
 
 onMounted(() => {
   stepTimer = window.setInterval(() => {
@@ -240,9 +242,14 @@ onMounted(() => {
   }, 5200)
 })
 
-onBeforeUnmount(() => window.clearInterval(stepTimer))
+onBeforeUnmount(() => {
+  window.clearInterval(stepTimer)
+  loginController.abort()
+})
 
 function setMode(nextMode) {
+  if (loading.value) return
+  loginError.value = ''
   mode.value = nextMode
   submitted.value = false
   showPassword.value = false
@@ -263,11 +270,20 @@ async function submit() {
   submitted.value = true
   if (!form.username || !form.password || loading.value) return
   loading.value = true
+  loginError.value = ''
   try {
-    const data = await request.post(`/auth/${mode.value}`, form)
-    localStorage.setItem('lmd_auth_token', data.token)
+    const data = await request.post(`/auth/${mode.value}`, form, {
+      timeout: 15000, signal: loginController.signal, errorHandledLocally: true,
+    })
+    if (loginController.signal.aborted) return
+    if (!data?.token || !data.user) throw new Error('登录信息不完整，请重试')
     localStorage.setItem('lmd_auth_user', JSON.stringify(data.user))
+    localStorage.setItem('lmd_auth_token', data.token)
     await router.replace(safeRedirectPath(route.query.redirect, '/'))
+  } catch (error) {
+    loginError.value = ['SecurityError', 'QuotaExceededError'].includes(error.name)
+      ? '浏览器无法保存登录信息，请允许此站点使用本地存储。'
+      : error.message || '暂时无法登录，请重试'
   } finally {
     loading.value = false
   }

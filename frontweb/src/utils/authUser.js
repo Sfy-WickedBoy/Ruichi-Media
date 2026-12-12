@@ -1,17 +1,23 @@
-/**
- * Read the cached display identity without treating it as the session
- * credential. A damaged cache must not invalidate an otherwise valid token or
- * HttpOnly cookie.
- */
-export function readAuthUser(storage = globalThis.localStorage) {
-  const raw = storage?.getItem?.('lmd_auth_user')
+export function readSessionToken() {
+  try { return globalThis.localStorage?.getItem('lmd_auth_token') || '' }
+  catch { return '' }
+}
+
+// The cached display identity is not a credential. Damage must not invalidate
+// a valid session token or the HttpOnly cookie.
+export function readAuthUser(storage) {
+  let raw
+  try {
+    storage ??= globalThis.localStorage
+    raw = storage?.getItem?.('lmd_auth_user')
+  } catch { return null }
   if (!raw) return null
   try {
     const value = JSON.parse(raw)
     if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error('invalid cached user')
     return value
   } catch (_) {
-    storage?.removeItem?.('lmd_auth_user')
+    try { storage?.removeItem?.('lmd_auth_user') } catch { /* Storage may be read-only. */ }
     return null
   }
 }

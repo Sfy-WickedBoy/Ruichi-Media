@@ -1,18 +1,16 @@
 import { ref, watchEffect } from 'vue'
 
 const STORAGE_KEY = 'lmd-theme'
-const isDark = ref(localStorage.getItem(STORAGE_KEY) !== 'light')
+const isDark = ref(true)
+try { isDark.value = localStorage.getItem(STORAGE_KEY) !== 'light' } catch { /* Private browsing. */ }
 
 function apply() {
   document.documentElement.classList.toggle('dark', isDark.value)
   document.documentElement.classList.toggle('light', !isDark.value)
   document.documentElement.style.backgroundColor = isDark.value ? '#080b12' : '#f2f3f7'
   document.querySelector('meta[name="theme-color"]')?.setAttribute('content', isDark.value ? '#080b12' : '#f2f3f7')
-  localStorage.setItem(STORAGE_KEY, isDark.value ? 'dark' : 'light')
+  try { localStorage.setItem(STORAGE_KEY, isDark.value ? 'dark' : 'light') } catch { /* In-memory theme only. */ }
 }
-
-// 初始立即应用一次
-apply()
 
 watchEffect(apply)
 

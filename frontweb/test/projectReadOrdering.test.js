@@ -5,7 +5,7 @@ import vm from 'node:vm'
 
 test('stale project detail retries once before reaching the page', async () => {
   const source = fs.readFileSync(new URL('../src/utils/request.js', import.meta.url), 'utf8')
-    .replace(/^import .*\n/gm, '').replace('export default request', '')
+    .replace(/^import .*\r?\n/gm, '').replace('export default request', '')
   let onResponse
   const retries = []
   const remembered = []
@@ -13,7 +13,7 @@ test('stale project detail retries once before reaching the page', async () => {
   request.interceptors = { request: { use() {} }, response: { use(fn) { onResponse = fn } } }
   const context = {
     axios: { create: () => request }, ElMessage: { error() {} },
-    localStorage: { getItem: () => '' },
+    localStorage: { getItem: () => '' }, readSessionToken: () => '',
     projectSnapshot: () => ({ revision: 12 }),
     rememberProjectResponse: (...args) => remembered.push(args),
     rememberProjectAcknowledgement() {}, loginRouteForCurrentLocation() {},

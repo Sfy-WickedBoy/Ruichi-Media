@@ -5,7 +5,10 @@ export function isRouteChunkError(error) {
 }
 
 export function recoverRouteChunk(targetPath) {
+  // The catch-all also handles unknown paths. A hard reload must stay in-app.
+  if (typeof targetPath !== 'string' || !targetPath.startsWith('/')) return false
   try {
+    if (new URL(targetPath, 'http://localminidrama.invalid').origin !== 'http://localminidrama.invalid') return false
     const previous = JSON.parse(sessionStorage.getItem(RETRY_KEY) || 'null')
     if (previous?.path === targetPath) return false
     sessionStorage.setItem(RETRY_KEY, JSON.stringify({ path: targetPath }))

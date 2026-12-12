@@ -12,7 +12,7 @@
         <h1 class="page-title">{{ dramaId ? (store.drama?.title || '项目') : '新建故事' }}</h1>
         <el-select
           v-if="dramaId && (store.drama?.episodes || []).length"
-          v-model="selectedEpisodeId"
+          :model-value="selectedEpisodeId"
           class="header-episode-select"
           size="small"
           aria-label="切换当前剧集"
@@ -59,6 +59,11 @@
     </header>
 
     <main ref="workbenchContent" class="main">
+      <div v-if="firstRead || readError" class="page-status" :role="readError ? 'alert' : 'status'">
+        <p>{{ readError || '正在读取剧本…' }}</p>
+        <el-button v-if="readError" @click="loadDrama">重新加载</el-button>
+      </div>
+      <template v-else>
       <ProjectCollaborationBar v-if="dramaId" :drama-id="dramaId" quiet @refresh="loadDrama" @refresh-workbench="freeCreateRef?.refreshCollaboration()" />
       <!-- 角色/道具/场景上传图片用，单例放在外层避免 v-for 导致 ref 为数组 -->
       <input
@@ -128,7 +133,7 @@
                 <h2 class="section-title">剧本</h2>
                 <div class="row gap" style="margin-bottom: 10px; flex-wrap: wrap;">
                   <el-select
-                    v-model="selectedEpisodeId"
+                    :model-value="selectedEpisodeId"
                     placeholder="选择集数"
                     clearable
                     style="width: 130px"
@@ -424,7 +429,7 @@
         <el-button type="primary" :disabled="!currentEpisodeId" @click="setWorkflowStage('storyboard')">进入分镜管理</el-button>
       </div>
 
-      <FreeCreate v-if="workflowStage === 'storyboard' && currentEpisodeId" :key="currentEpisodeId" ref="freeCreateRef" :project-episode-id="currentEpisodeId" :project-drama-id="dramaId" embedded @reordered="loadDrama" @changed="loadDrama" />
+      <FreeCreate v-if="workflowStage === 'storyboard' && currentEpisodeId" :key="currentEpisodeId" ref="freeCreateRef" :project="store.drama" :project-episode-id="currentEpisodeId" :project-drama-id="dramaId" embedded @reordered="loadDrama" @changed="loadDrama" />
 
       <div v-show="workflowStage === 'storyboard'" class="workflow-next-action sb-stage-actions">
         <span>{{ storyboards.length ? `已有 ${storyboards.length} 个分镜，生成完成后可合成。` : '请先生成至少一个分镜。' }}</span>
@@ -557,6 +562,7 @@
           />
         </div>
       </section>
+      </template>
     </main>
 
     <!-- 添加道具弹窗 -->
@@ -1234,10 +1240,11 @@
 <script setup>
 import { projectSession } from '@/composables/useProjectCollaboration'
 import ProjectCollaborationBar from '@/components/ProjectCollaborationBar.vue'
-import { ref, computed, onMounted, watch, reactive } from 'vue'
+import { ref, computed, onMounted, onBeforeUnmount, watch, reactive } from 'vue'
+import { episodeFromRoute, requestedEpisode, resolveEpisode, storyboardTarget } from '@/utils/routePolicy'
 import { useRoute, useRouter } from 'vue-router'
 import { storeToRefs } from 'pinia'
-import { ElMessage, ElMessageBox } from 'element-plus'
+import { ElMessage, ElMessageBox, ElUpload } from 'element-plus'
 import { ArrowLeft, Setting, Plus, Sunny, Moon, Upload, Document, DocumentAdd, Grid } from '@element-plus/icons-vue'
 import { useTheme } from '@/composables/useTheme'
 
@@ -1266,7 +1273,8 @@ import { parseScriptIntoEpisodes, episodesListToPlainScript } from '@/utils/scri
 import { formatChinaTime } from '@/utils/time'
 
 import StylePickerButton from '@/components/StylePickerButton.vue'
-import AIConfigContent from '@/components/AIConfigContent.vue'
+import AIConfigContent from '@/components/LazyAIConfig'
+import { readAuthUser } from '@/utils/authUser'
 
 import ProjectAssetLibraryDialog from '@/components/ProjectAssetLibraryDialog.vue'
 import FreeCreate from '@/views/FreeCreate.vue'
@@ -1282,10 +1290,20 @@ import { useModelOptions } from '@/composables/useModelOptions'
 const route = useRoute()
 const router = useRouter()
 const store = useFilmStore()
+// Pinia outlives route instances. Never render the previous episode under a
+// different project's URL, even for the first frame before onMounted.
+store.reset()
+const routeProjectId = route.params.id === 'new' ? null : Number(route.params.id)
+if (routeProjectId) store.setDrama({ id: routeProjectId })
+const firstRead = ref(Boolean(routeProjectId))
+const readError = ref('')
+let loadVersion = 0
+let disposed = false
+onBeforeUnmount(() => { disposed = true; loadVersion++ })
 const genStore = useGenerationTaskStore()
 const { isDark, toggle: toggleTheme } = useTheme()
 const { videoResolution: storeVideoResolution } = storeToRefs(store)
-const isAdmin = computed(() => JSON.parse(localStorage.getItem('lmd_auth_user') || 'null')?.console_access === true)
+const isAdmin = computed(() => readAuthUser()?.console_access === true)
 
 // ── Composable: Navigation ─────────────────────────────
 
@@ -1346,7 +1364,7 @@ const novelMaxChapters = ref(10)
 const novelAiSummarize = ref(false)
 const novelImporting = ref(false)
 const scriptTitle = ref('')
-const selectedEpisodeId = ref(null)
+const selectedEpisodeId = ref(requestedEpisode(route.query))
 /** 保存剧本后用于恢复选中集 */
 const savedCurrentEpisodeNumber = ref(1)
 const scriptLanguage = ref('zh')
@@ -1533,7 +1551,10 @@ function normalizeWorkflowStage(value) {
   const stage = Array.isArray(value) ? value[0] : value
   return WORKFLOW_STAGE_KEYS.includes(stage) ? stage : 'script'
 }
-const workflowStage = ref(normalizeWorkflowStage(route.query.stage))
+const workflowStage = computed(() => {
+  if (route.query.stage == null && storyboardTarget(route.hash)) return 'storyboard'
+  return normalizeWorkflowStage(route.query.stage)
+})
 const workbenchContent = ref(null)
 // 嵌入的分镜工作台(FreeCreate)实例:外部 AI 生成分镜时调用其 refreshProjectShots 实时渲染
 const freeCreateRef = ref(null)
@@ -1562,14 +1583,11 @@ watch(workflowStage, (stage) => {
 }, { flush: 'post' })
 function setWorkflowStage(stage) {
   if (!WORKFLOW_STAGE_KEYS.includes(stage)) return
-  workflowStage.value = stage
   if (route.query.stage !== stage) {
-    router.replace({ query: { ...route.query, stage }, hash: route.hash }).catch(() => {})
+    const hash = stage !== 'storyboard' && storyboardTarget(route.hash) ? '' : route.hash
+    router.replace({ query: { ...route.query, stage }, hash }).catch(() => {})
   }
 }
-watch(() => route.query.stage, (stage) => {
-  workflowStage.value = normalizeWorkflowStage(stage)
-})
 const currentEpisode = computed(() => store.currentEpisode)
 const currentEpisodeId = computed(() => store.currentEpisode?.id ?? null)
 const mergeMediaLoading = ref(false)
@@ -2282,6 +2300,7 @@ async function recoverAndSyncEpisodeTasks(epId) {
       },
     },
   })
+  if (disposed || did !== dramaId.value || eid !== currentEpisodeId.value) return
   syncGeneratingSetsFromStore(genStore, did, eid, getGeneratingSetsBag())
   const mergeRunning = genStore.getRunningForEpisode(did, eid).some(
     (t) => t.resourceType === GEN_RESOURCE.EPISODE_MERGE
@@ -2661,6 +2680,16 @@ function syncStoryboardStateFromEpisode(ep) {
 }
 
 function onEpisodeSelect(epId) {
+  if (!epId || epId === selectedEpisodeId.value) return
+  // Commit the selection after navigation, so cancelling a draft warning keeps
+  // the original URL, script and episode together.
+  const query = { ...route.query, episode: String(epId) }
+  delete query.episode_id
+  const hash = storyboardTarget(route.hash) ? '' : route.hash
+  router.replace({ query, hash }).catch(() => {})
+}
+
+function applyEpisode(epId) {
   if (epId == null) {
     store.setCurrentEpisode(null)
     store.setScriptContent('')
@@ -2680,10 +2709,16 @@ function onEpisodeSelect(epId) {
 }
 
 async function loadDrama() {
-  if (!store.dramaId) return
+  const id = store.dramaId
+  if (!id || disposed) return
+  const version = ++loadVersion
+  const active = () => !disposed && version === loadVersion && id === store.dramaId
+  if (readError.value) { readError.value = ''; firstRead.value = true }
   try {
-    let d = await dramaAPI.get(store.dramaId)
-    if (!d.permissions?.collaboration_enabled) d = await backfillDramaStylePromptMetadataIfNeeded(dramaAPI, store.dramaId, d)
+    let d = await dramaAPI.get(id, { timeout: 15000, errorHandledLocally: true })
+    if (!active()) return
+    if (!d.permissions?.collaboration_enabled) d = await backfillDramaStylePromptMetadataIfNeeded(dramaAPI, id, d)
+    if (!active()) return
     store.setDrama(d)
     // 恢复「故事生成」框的梗概（项目 description 存的是故事梗概）
     storyInput.value = (d.description || '').toString().trim()
@@ -2707,11 +2742,11 @@ async function loadDrama() {
     // 兼容分享链接中的 episode=集数（例如 episode=4）和旧链接中的 episode_id。
     // 之前只按数据库 id 匹配，集数 4 的真实 id 不等于 4 时会静默回退到第 1 集，
     // 造成用户误以为第 4 集的分镜视频没有渲染。
-    let ep = currentId != null
-      ? (list.find((e) => Number(e.id) === Number(currentId))
-        || list.find((e) => Number(e.episode_number) === Number(currentId)))
-      : null
+    let ep = firstRead.value
+      ? episodeFromRoute(list, route.query, route.hash)
+      : resolveEpisode(list, currentId)
     if (!ep) {
+      if (firstRead.value && currentId) ElMessage.warning('链接中的剧集不存在，已返回项目默认剧集')
       const wantNum = savedCurrentEpisodeNumber.value
       ep = list.find((e) => Number(e.episode_number) === Number(wantNum)) || list[0] || null
     }
@@ -2726,11 +2761,18 @@ async function loadDrama() {
       selectedEpisodeId.value = null
     }
     syncStoryboardStateFromEpisode(ep)
-    if (workflowStage.value === 'merge') await loadMergeMedia()
-    await loadUniversalLibraryAssets()
-    await recoverAndSyncEpisodeTasks(ep?.id)
+    firstRead.value = false
+    await Promise.all([
+      workflowStage.value === 'merge' && loadMergeMedia(),
+      loadUniversalLibraryAssets(),
+      recoverAndSyncEpisodeTasks(ep?.id),
+    ])
   } catch (e) {
-    ElMessage.error(e.message || '加载失败')
+    if (!active()) return
+    if (firstRead.value) {
+      readError.value = e.message || '项目加载失败'
+      firstRead.value = false
+    } else ElMessage.error(e.message || '加载失败')
   }
 }
 
@@ -2854,7 +2896,7 @@ async function onGenerateStory() {
     loadDrama,
     savedCurrentEpisodeNumber,
     selectedEpisodeId,
-    onEpisodeSelect,
+    onEpisodeSelect: applyEpisode,
   storyGenerating,
   scriptGenerating,
   pollTask,
@@ -2944,7 +2986,8 @@ async function onPickScriptFromDialog(sourceId) {
         await dramaAPI.saveOutline(workId, { summary }).catch(() => {})
       }
       showSelectScriptDialog.value = false
-      router.replace('/film/' + workId)
+      await router.replace('/film/' + workId)
+      await loadDrama()
       ElMessage.success('已根据所选剧本创建项目并导入梗概与正文')
       scriptWorkbenchMode.value = 'select'
       return
@@ -3692,6 +3735,7 @@ async function loadAllUniversalLibraryAssets() {
     let page = 1
     let total = Infinity
     while (items.length < total) {
+      if (disposed) break
       const result = await omniVideoAPI.assets({ scope, ...extra, page, page_size: 100 })
       const batch = (result?.items || []).filter((asset) => asset && Number.isFinite(Number(asset.id)))
         .map((asset) => ({ ...asset, library_scope: scope }))
@@ -3745,7 +3789,10 @@ function applyGenerationSettingsContract(result) {
 
 async function loadEpisodeGenerationSettings(episodeId = currentEpisodeId.value) {
   if (!episodeId) return
-  try { applyGenerationSettingsContract(await storyboardsAPI.getEpisodeGenerationSettings(episodeId)) } catch (_) {}
+  try {
+    const settings = await storyboardsAPI.getEpisodeGenerationSettings(episodeId)
+    if (!disposed && currentEpisodeId.value === episodeId) applyGenerationSettingsContract(settings)
+  } catch (_) {}
 }
 
 async function applyProjectGenerationSettingsToStoryboards() {
@@ -5009,35 +5056,9 @@ async function runOneClickPipeline(textOnly = false) {
   }
 }
 
-function applyRouteToStore() {
-  const id = route.params.id
-  if (id && id !== 'new') {
-    store.setDrama({ id: Number(id) })
-    if (route.query.episode) {
-      selectedEpisodeId.value = Number(route.query.episode)
-    }
-    loadDrama()
-  } else {
-    store.reset()
-    storyInput.value = ''
-    scriptTitle.value = ''
-    selectedEpisodeId.value = null
-    savedCurrentEpisodeNumber.value = 1
-    storyStyle.value = ''
-    storyType.value = ''
-    scriptLanguage.value = 'zh'
-    scriptStoryboardStyle.value = ''
-    generationStyle.value = ''
-  }
-}
-
-onMounted(async () => {
-  loadPipelineConcurrency()
-  applyRouteToStore()
-})
-
-watch(() => route.params.id, () => {
-  applyRouteToStore()
+onMounted(() => {
+  if (routeProjectId) void loadDrama()
+  void loadPipelineConcurrency()
 })
 
 watch(() => currentEpisodeId.value, (episodeId) => {
@@ -5049,11 +5070,12 @@ watch(() => currentEpisodeId.value, (episodeId) => {
 watch(
   () => selectedEpisodeId.value,
   (newId) => {
-    if (!dramaId.value) return
+    if (!dramaId.value || firstRead.value || disposed || route.params.id === 'new') return
     const currentInQuery = route.query.episode != null ? Number(route.query.episode) : null
     const desired = newId != null ? Number(newId) : null
     if (currentInQuery !== desired) {
       const newQuery = { ...route.query }
+      delete newQuery.episode_id
       if (desired != null) {
         newQuery.episode = String(desired)
       } else {
@@ -5066,14 +5088,15 @@ watch(
 )
 
 watch(
-  () => route.query.episode,
-  (newEp) => {
-    if (!dramaId.value) return
-    const newVal = newEp != null ? Number(newEp) : null
-    const currentSel = selectedEpisodeId.value != null ? Number(selectedEpisodeId.value) : null
-    if (currentSel !== newVal) {
-      onEpisodeSelect(newVal)
-    }
+  () => requestedEpisode(route.query),
+  (newId) => {
+    if (!dramaId.value || disposed) return
+    if (firstRead.value) { selectedEpisodeId.value = newId; return }
+    const episodes = store.drama?.episodes || []
+    const id = (episodeFromRoute(episodes, route.query, route.hash) || episodes[0])?.id ?? null
+    if (id === selectedEpisodeId.value) return
+    selectedEpisodeId.value = id
+    applyEpisode(id)
   }
 )
 </script>
@@ -5526,6 +5549,7 @@ html.light .nav-sub-item:hover { color: #1e1b4b; background: rgba(99,102,241,0.0
 .nav-sub-item:hover .nav-sb-move { opacity: 1; }
 .nav-sub-item .nav-sb-move .el-button { padding: 0 2px; font-size: 10px; margin: 0; }
 
+.main .page-status { min-height: min(65vh, 30rem); }
 .main {
   margin-left: 0;
   margin-right: 0;

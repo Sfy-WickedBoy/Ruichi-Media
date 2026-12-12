@@ -49,7 +49,7 @@
       </template>
       <aside class="panel shot-panel" aria-label="镜头导航">
         <div class="shot-heading"><b>镜头列表</b><small>{{ shots.length }} 个</small></div>
-        <div class="shot-actions"><el-button size="small" type="primary" plain :disabled="(projectSession.enabled && !projectSession.canEdit) || (reproductionMode)" @click="addShot(false)">+ 尾部添加</el-button><el-button size="small" :disabled="(projectSession.enabled && !projectSession.canEdit) || (!currentShot || reproductionMode)" @click="addShot(true)">当前镜头后添加</el-button></div>
+        <div class="shot-actions"><el-button size="small" type="primary" plain :disabled="!workspaceReady || (projectSession.enabled && !projectSession.canEdit) || reproductionMode" @click="addShot(false)">+ 尾部添加</el-button><el-button size="small" :disabled="(projectSession.enabled && !projectSession.canEdit) || (!currentShot || reproductionMode)" @click="addShot(true)">当前镜头后添加</el-button></div>
         <div ref="shotListRef" class="shot-list" tabindex="0" aria-label="镜头列表，可用上下方向键或滚轮切换镜头" @keydown.up.prevent="selectRelative(-1)" @keydown.down.prevent="selectRelative(1)" @wheel.prevent="onShotListWheel">
           <article v-for="(shot, index) in shots" :key="shot.id" class="shot-card" :class="{ active: shot.id === activeShotId, dragging: draggedShotId === shot.id }" :aria-current="shot.id === activeShotId ? 'true' : undefined" :draggable="!projectSession.enabled || projectSession.canEdit" @dragstart="draggedShotId = shot.id" @dragend="draggedShotId = null" @dragover.prevent @drop="dropShot(shot.id)" @click="selectShot(shot)">
             <div class="shot-title"><span class="drag-handle">⠿</span><span class="shot-number">{{ index + 1 }}</span><b :title="shot.title || '未命名镜头'">{{ shot.title || '未命名镜头' }}</b><span class="shot-controls"><el-button text size="small" :disabled="reproductionMode" title="复制镜头" aria-label="复制镜头" @click.stop="copyShot(shot)"><el-icon><CopyDocument /></el-icon></el-button><el-button text size="small" :disabled="reproductionMode" title="重命名镜头" aria-label="重命名镜头" @click.stop="renameShot(shot)"><el-icon><Edit /></el-icon></el-button><el-button class="shot-delete" text size="small" :disabled="shots.length <= 1 || reproductionMode" :title="shots.length <= 1 ? '至少保留一个镜头；请先新增镜头再删除当前镜头' : '删除镜头'" aria-label="删除镜头" @click.stop="removeShot(shot)"><el-icon><Delete /></el-icon></el-button></span></div>
@@ -241,7 +241,12 @@
       </aside>
       </template>
       <section v-else class="empty-shot-workspace" aria-label="空镜头工作区" aria-live="polite">
-        <template v-if="!workspaceReady">
+        <template v-if="workspaceError">
+          <h2>镜头加载失败</h2>
+          <p role="alert">{{ workspaceError }}</p>
+          <el-button @click="loadWorkspace">重新加载</el-button>
+        </template>
+        <template v-else-if="!workspaceReady">
           <span class="empty-shot-kicker">正在加载镜头</span>
           <h2>正在读取当前剧集</h2>
           <p>请稍候。</p>
@@ -297,7 +302,8 @@ import { activeGenerationStatuses, pendingPreviewStatuses, localVideoUrl, normal
 import ProjectCollaborationBar from '@/components/ProjectCollaborationBar.vue'
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { ElMessage, ElMessageBox } from 'element-plus'
+import { storyboardTarget } from '@/utils/routePolicy'
+import { ElMessage, ElMessageBox, ElSlider } from 'element-plus'
 import { ArrowLeft, CopyDocument, Delete, Edit, Picture, Upload, VideoCamera, WarningFilled } from '@element-plus/icons-vue'
 import { omniVideoAPI } from '@/api/omniVideo'
 import { videosAPI } from '@/api/videos'
@@ -319,6 +325,7 @@ import GenerationFailureDetails from '@/components/GenerationFailureDetails.vue'
 import { beginAssetPointerDrag, shouldSuppressAssetClick } from '@/utils/assetPointerDrag'
 
 const componentProps = defineProps({
+  project: { type: Object, default: null },
   projectEpisodeId: { type: [Number, String], default: null },
   projectDramaId: { type: [Number, String], default: null },
   embedded: { type: Boolean, default: false },
@@ -327,6 +334,8 @@ const emit = defineEmits(['reordered', 'changed'])
 const route = useRoute()
 const assets = ref([]), capabilities = ref([]), jobs = ref([]), sequence = ref(null), shots = ref([]), activeShotId = ref(null), projects = ref([]), freeProjectId = ref(null)
 const workspaceReady = ref(false)
+const workspaceError = ref('')
+let workspaceVersion = 0
 const mobileWorkspaceTab = ref('stage')
 // Development status previews are opt-in so normal entry into Omni creation
 // does not expose fake progress/error controls in the real workbench.
@@ -1000,7 +1009,7 @@ function openMediaLibrary() {
   })
 }
 function loadProjectStoryboards() {
-  return dramaAPI.getStoryboards(projectEpisodeId.value, { include_video_posters: 1 })
+  return dramaAPI.getStoryboards(projectEpisodeId.value, { include_video_posters: 1 }, { timeout: 15000 })
 }
 async function refreshProjectShots(preferredId = activeShotId.value, { light = false } = {}) {
   const selection = shotSelectionRevision
@@ -1084,13 +1093,14 @@ async function refreshCollaboration() {
   })
   return collaborationRefresh
 }
-async function ensureProjectResourceAssets(project, mediaItems) {
+async function ensureProjectResourceAssets(project, mediaItems, active) {
   const all = (mediaItems || []).filter((asset) => asset && Number.isFinite(Number(asset.id)))
   const groups = [
     ['character', project?.characters || []], ['scene', project?.scenes || []], ['prop', project?.props || []],
   ]
   for (const [kind, entries] of groups) {
     for (const entry of entries) {
+      if (!active()) return
       const localPath = entry?.local_path || null
       const url = entry?.image_url || null
       if (!localPath && !url) continue
@@ -1102,13 +1112,16 @@ async function ensureProjectResourceAssets(project, mediaItems) {
         const asset = await omniVideoAPI.linkProjectResource({
           drama_id: projectDramaId.value, resource_type: kind, resource_id: entry.id,
         })
-        if (asset) all.unshift(asset)
+        if (!active()) return
+        if (asset && !assets.value.some(item => Number(item.id) === Number(asset.id))) {
+          all.unshift(asset)
+          assets.value.unshift({ ...asset, usage: 'reference' })
+        }
       } catch (_) {
         // 单个实体同步失败不阻塞其余素材和分镜工作台加载。
       }
     }
   }
-  return all
 }
 
 async function loadAllAssets(params = {}) {
@@ -1116,7 +1129,8 @@ async function loadAllAssets(params = {}) {
   let page = 1
   let total = Infinity
   while (items.length < total) {
-    const result = await omniVideoAPI.assets({ ...params, page, page_size: 100 })
+    if (pollLifecycleStopped) break
+    const result = await omniVideoAPI.assets({ ...params, page, page_size: 100 }, { timeout: 15000 })
     const batch = (result?.items || []).filter((asset) => asset && Number.isFinite(Number(asset.id)))
     items.push(...batch)
     total = Number(result?.pagination?.total ?? items.length)
@@ -1387,6 +1401,12 @@ async function selectShot(shot) {
   const requestedShotId = shot?.id
   if (Number(requestedShotId) === Number(activeShotId.value)) { playOnSelection.value = true; return true }
   if (reproductionMode.value) await exitReproduction()
+  if (pollLifecycleStopped) return false
+  if (isProjectMode.value && storyboardTarget(route.hash) !== Number(requestedShotId)) {
+    // The hash watcher applies the change once navigation is confirmed.
+    const failure = await router.replace({ query: route.query, hash: `#sb-${requestedShotId}` })
+    return !failure && Number(activeShotId.value) === Number(requestedShotId)
+  }
   const target = findShotById(shots.value, requestedShotId)
   if (!target) return false
   saveShotInBackground()
@@ -1821,8 +1841,10 @@ async function poll(id) {
       await waitForVisiblePolling()
       if (pollLifecycleStopped) return
       await new Promise((resolve) => setTimeout(resolve, 4000))
+      if (pollLifecycleStopped) return
       try {
         const data = await omniVideoAPI.get(id)
+        if (pollLifecycleStopped) return
         const job = normalizeJob(data)
         failures = 0
         replacePolledJob(id, job)
@@ -1857,11 +1879,19 @@ watch(prompt, () => { if (collaborativePrompt.applyingRemote) return; persistCur
 watch(activeShotId, () => { previewVideoError.value = false; previewVideoProgress.value = false })
 watch([model, aspectRatio, duration, resolution, upscaleResolution, targetFps], () => { if (isProjectMode.value && !loadingShot.value && !applyingRemoteInputs) { projectGenerationDirty.value = true; projectGenerationRevision += 1 } persistCurrentPromptDraft(); scheduleSave() })
 watch([creationMode, audioStrategy, keepOriginalAudio, audioVolume, audioFadeSeconds], () => { persistCurrentPromptDraft(); scheduleSave() })
-watch(chosenAssets, () => { persistCurrentPromptDraft(); scheduleSave() }, { deep: true })
-watch([assetScope, freeProjectId], async () => {
-  if (isProjectMode.value) return
+// Indexing more library assets must not mark an untouched shot dirty. Track
+// only the ordered selection fields that are persisted with the shot.
+watch(
+  () => JSON.stringify(chosenAssets.value.map(asset => [asset.id, assetDisplayName(asset), asset.type, asset.usage])),
+  () => { persistCurrentPromptDraft(); scheduleSave() },
+)
+watch([assetScope, freeProjectId], async (scope, previous, onCleanup) => {
+  if (isProjectMode.value || !workspaceReady.value) return
+  let stale = false
+  onCleanup(() => { stale = true })
   try {
     const media = await loadFreeScopedAssets()
+    if (stale || pollLifecycleStopped) return
     assets.value = (media.items || []).filter((item) => item && Number.isFinite(Number(item.id))).map((item) => ({ ...item, usage: item.type === 'image' ? 'reference' : item.type === 'video' ? 'motion' : 'ambience' }))
     const available = new Set(assets.value.map((item) => Number(item.id)))
     selectedOrder.value = selectedOrder.value.filter((id) => available.has(Number(id)))
@@ -1871,39 +1901,116 @@ watch([assetScope, freeProjectId], async () => {
 function flushPromptBeforePageHide() { saveShotInBackground() }
 function onPromptVisibilityChange() { if (document.visibilityState === 'hidden') flushPromptBeforePageHide() }
 onBeforeUnmount(() => { pollLifecycleStopped = true; pendingPollVisibilityResumes.forEach((resume) => resume()); clearTimeout(saveTimer); clearTimeout(wheelShotTimer); window.clearTimeout(mediaLayerTransitionTimer); window.clearInterval(generationClockTimer); window.removeEventListener('pagehide', flushPromptBeforePageHide); document.removeEventListener('visibilitychange', onPromptVisibilityChange); flushPromptBeforePageHide() })
-onMounted(async () => {
+onMounted(() => {
   pollLifecycleStopped = false
   generationClockTimer = window.setInterval(() => { generationClock.value = Date.now() }, 60_000)
   window.addEventListener('pagehide', flushPromptBeforePageHide)
   document.addEventListener('visibilitychange', onPromptVisibilityChange)
+  void loadWorkspace()
+})
+
+function focusLinkedShot() {
+  nextTick(() => shotListRef.value?.querySelector('[aria-current="true"]')?.scrollIntoView({ block: 'nearest' }))
+}
+function linkedShot(hash) {
+  const id = storyboardTarget(hash)
+  if (!id) return null
+  const target = findShotById(shots.value, id)
+  if (target) return target
+  const fallback = currentShot.value || shots.value[0]
+  ElMessage.warning(fallback ? '链接中的镜头已不存在，已定位到可用镜头' : '链接中的镜头已不存在')
+  const query = { ...route.query }
+  if (embedded.value) query.stage = 'storyboard'
+  router.replace({ query, hash: fallback ? `#sb-${fallback.id}` : '' }).catch(() => {})
+  return fallback
+}
+watch(() => route.hash, async hash => {
+  if (!workspaceReady.value || !isProjectMode.value || reproductionMode.value) return
+  const target = linkedShot(hash)
+  if (target && Number(target.id) === storyboardTarget(hash) && await selectShot(target)) focusLinkedShot()
+})
+
+async function loadWorkspace() {
+  const version = ++workspaceVersion
+  const active = () => !pollLifecycleStopped && version === workspaceVersion
+  workspaceReady.value = false
+  workspaceError.value = ''
   try {
     if (!isProjectMode.value && route.query.replay_generation_id) {
       await loadStandaloneProductionReproduction()
       return
     }
+    // The editor has its own shot history. Account-wide history and project
+    // choices can arrive independently and must not replace newer local jobs.
+    omniVideoAPI.list({}, { timeout: 15000 }).then(history => {
+      if (!active()) return
+      const known = new Set(jobs.value.map(job => String(job.id)))
+      const incoming = (history || []).map(normalizeJob).filter(job => !known.has(String(job.id)))
+      jobs.value.push(...incoming)
+      incoming.filter(job => activeGenerationStatuses.has(job.status)).forEach(job => poll(job.id))
+    }).catch(() => { /* The current shot loads its own history. */ })
     if (isProjectMode.value) {
-      const [media, caps, history, limits, boards, project, generationContract] = await Promise.all([loadProjectScopedAssets(), omniVideoAPI.capabilities(), omniVideoAPI.list(), omniVideoAPI.uploadLimits(), loadProjectStoryboards(), dramaAPI.get(projectDramaId.value), storyboardsAPI.getEpisodeGenerationSettings(projectEpisodeId.value)])
-      if (pollLifecycleStopped) return
-      projectVoiceCharacters.value = (project?.characters || []).filter(character => character?.id)
-      const allAssets = await ensureProjectResourceAssets(project, media.items || [])
-      if (pollLifecycleStopped) return
-      assets.value = allAssets.filter(Boolean).map((item) => ({ ...item, usage: item.type === 'image' ? 'reference' : item.type === 'video' ? 'motion' : 'ambience' }))
-      capabilities.value = caps || []; uploadLimits.value = limits || null; jobs.value = (history || []).map(normalizeJob); jobs.value.filter((job) => activeGenerationStatuses.has(job.status)).forEach((job) => poll(job.id))
+      const projectRead = Number(componentProps.project?.id) === projectDramaId.value
+        ? componentProps.project : dramaAPI.get(projectDramaId.value, { timeout: 15000 })
+      const [media, caps, limits, boards, project, generationContract] = await Promise.all([
+        loadProjectScopedAssets(), omniVideoAPI.capabilities(), omniVideoAPI.uploadLimits(),
+        loadProjectStoryboards(), projectRead, storyboardsAPI.getEpisodeGenerationSettings(projectEpisodeId.value),
+      ])
+      if (!active()) return
+      if (!project?.episodes?.some(episode => Number(episode.id) === projectEpisodeId.value)) {
+        throw new Error('链接中的剧集不属于当前项目，请从项目中重新进入')
+      }
+      projectVoiceCharacters.value = (project.characters || []).filter(character => character?.id)
+      // Resolve saved selections from the existing library first. Mapping new
+      // project resources is independent of opening a previously saved shot.
+      assets.value = media.items.filter(Boolean).map((item) => ({ ...item, usage: item.type === 'image' ? 'reference' : item.type === 'video' ? 'motion' : 'ambience' }))
+      capabilities.value = caps || []
+      uploadLimits.value = limits || null
       sequence.value = { id: projectEpisodeId.value, name: `项目剧集 ${projectEpisodeId.value}` }
       shots.value = (boards?.storyboards || []).map(board => projectShot(board))
       applyGenerationContract(generationContract)
-      if (shots.value[0]) loadShot(shots.value[0])
+      const target = route.query.replay_generation_id ? null : linkedShot(route.hash)
+      if (target || shots.value[0]) loadShot(target || shots.value[0])
       await applyProductionReproduction()
+      if (active() && !reproductionMode.value && project.permissions?.can_edit !== false) {
+        void ensureProjectResourceAssets(project, media.items, active)
+      }
       return
     }
-    const baseRequests = [loadFreeScopedAssets(), omniVideoAPI.capabilities(), omniVideoAPI.list(), omniVideoAPI.uploadLimits(), dramaAPI.list({ page_size: 100 })]
+    dramaAPI.list({ page_size: 100 }, { timeout: 15000 }).then(result => {
+      if (active()) projects.value = result?.items || result || []
+    }).catch(() => { /* Project choices do not gate a standalone sequence. */ })
     const sequenceRequest = route.query.sequence_id ? omniVideoAPI.getSequence(route.query.sequence_id) : omniVideoAPI.defaultSequence()
-    const [media, caps, history, limits, projectResult, seq] = await Promise.all([...baseRequests, sequenceRequest])
-    assets.value = (media.items || []).filter((item) => item && Number.isFinite(Number(item.id))).map((item) => ({ ...item, usage: item.type === 'image' ? 'reference' : item.type === 'video' ? 'motion' : 'ambience' }))
-    projects.value = projectResult?.items || projectResult || []; capabilities.value = caps || []; uploadLimits.value = limits || null; jobs.value = (history || []).map(normalizeJob); jobs.value.filter((job) => activeGenerationStatuses.has(job.status)).forEach((job) => poll(job.id)); sequence.value = seq; if (Number(seq?.drama_id)) freeProjectId.value = Number(seq.drama_id); shots.value = seq.shots || []; if (shots.value[0]) loadShot(shots.value[0])
-  } catch (error) { ElMessage.error(error.message || '全能创作工作台加载失败') }
-  finally { workspaceReady.value = true; if (collaborationRefreshPending) void refreshCollaboration() }
-})
+    const [media, caps, limits, seq] = await Promise.all([
+      loadAllAssets({ scope: 'global', include_archived: 1 }), omniVideoAPI.capabilities(), omniVideoAPI.uploadLimits(), sequenceRequest,
+    ])
+    if (!active()) return
+    const projectId = Number(seq?.drama_id)
+    if (projectId) {
+      freeProjectId.value = projectId
+      const project = await loadAllAssets({ scope: 'project', drama_id: projectId, include_archived: 1 })
+      if (!active()) return
+      media.items.push(...project.items)
+    }
+    assets.value = media.items.map(item => ({ ...item, usage: item.type === 'image' ? 'reference' : item.type === 'video' ? 'motion' : 'ambience' }))
+    capabilities.value = caps || []
+    uploadLimits.value = limits || null
+    sequence.value = seq
+    shots.value = seq.shots || []
+    if (shots.value[0]) loadShot(shots.value[0])
+  } catch (error) {
+    if (active()) {
+      activeShotId.value = null
+      workspaceError.value = error.message || '全能创作工作台加载失败'
+    }
+  } finally {
+    if (active() && !workspaceError.value) {
+      workspaceReady.value = true
+      if (isProjectMode.value && storyboardTarget(route.hash)) focusLinkedShot()
+      if (collaborationRefreshPending) void refreshCollaboration()
+    }
+  }
+}
 onMounted(() => {
   // 媒体库的“用选中素材创作”会传递 assets=1,2,3；旧实现只识别单个
   // asset_id，导致批量带入这一条 P0 主链路表面可见但实际失效。
@@ -1911,10 +2018,23 @@ onMounted(() => {
     Number(route.query.asset_id),
     ...String(route.query.assets || '').split(',').map((id) => Number(id)),
   ].filter((id) => Number.isInteger(id) && id > 0))]
-  if (!importedIds.length) return
-  const stop = watch(assets, (items) => {
+  const mediaPath = route.query.media_url
+  if ((!importedIds.length && !mediaPath) || route.query.replay_generation_id) return
+  const stop = watch(workspaceReady, ready => {
+    if (!ready) return
+    stop()
+    // A canvas link may reference a local file already in the library. Never
+    // fetch or create assets from an arbitrary URL in a query string.
+    const items = assets.value
     const imported = importedIds.map((id) => items.find((item) => Number(item.id) === id)).filter(Boolean)
-    if (!imported.length) return
+    if (typeof mediaPath === 'string' && mediaPath.startsWith('/static/')) {
+      const item = items.find(asset => asset.local_path && assetUrl(asset) === mediaPath && asset.type === route.query.media_type)
+      if (item && !imported.includes(item)) imported.push(item)
+    }
+    if (!imported.length || !currentShot.value) {
+      ElMessage.warning('当前镜头没有可带入的素材，请确认素材已保存到当前素材库')
+      return
+    }
     let added = 0
     for (const asset of imported) {
       if (selected.value.has(asset.id)) continue
@@ -1923,8 +2043,7 @@ onMounted(() => {
       if (selected.value.size > before) added++
     }
     if (added) ElMessage.success(`已将 ${added} 个素材带入当前镜头`)
-    stop()
-  }, { deep: true })
+  })
 })
 
 // 供宿主页(FilmCreate)在 AI 生成分镜等外部流程中实时刷新镜头列表:

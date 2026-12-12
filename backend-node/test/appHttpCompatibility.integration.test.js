@@ -22,8 +22,11 @@ test('application serves SPA routes and preserves cookie sessions and projects a
   });
   await new Promise(resolve => upstream.listen(0, '127.0.0.1', resolve));
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'minidrama-app-http-'));
-  const web = path.join(root, 'web');
-  fs.mkdirSync(web);
+  // Development worktrees and some release directories have a dot-prefixed
+  // parent. Only the requested relative path should be subject to dotfile checks.
+  const web = path.join(root, '.workspace', 'web');
+  fs.mkdirSync(path.join(web, 'assets'), { recursive: true });
+  fs.writeFileSync(path.join(web, 'assets', '.hidden'), 'not public');
   fs.writeFileSync(path.join(web, 'index.html'), '<!doctype html><title>SPA fixture</title>');
   fs.writeFileSync(path.join(root, 'empty.env'), '');
   fs.writeFileSync(path.join(root, 'config.yaml'), JSON.stringify({
@@ -64,11 +67,12 @@ test('application serves SPA routes and preserves cookie sessions and projects a
   }
   try {
     await start();
-    for (const route of ['/', '/login', '/dramas/42/canvas']) {
+    for (const route of ['/', '/login', '/index.html', '/film/42/canvas?episode=7', '/drama/42?tab=results', '/dramas/42/canvas']) {
       const result = await fetch(base + route);
       assert.equal(result.status, 200, route);
       assert.match(await result.text(), /SPA fixture/);
     }
+    assert.equal((await fetch(base + '/assets/.hidden')).status, 404);
     const missingAsset = await fetch(base + '/assets/removed-route-chunk.js');
     assert.equal(missingAsset.status, 404);
     assert.equal(missingAsset.headers.get('cache-control'), 'no-store');
@@ -115,6 +119,9 @@ test('application serves SPA routes and preserves cookie sessions and projects a
     const saved = (await before.json()).data;
     await stop();
     await start();
+    const deepLink = await fetch(base + `/film/${project.id}?episode=2&stage=storyboard`, { headers: { cookie } });
+    assert.equal(deepLink.status, 200);
+    assert.match(await deepLink.text(), /SPA fixture/);
     const restored = await fetch(base + `/api/v1/dramas/${project.id}`, { headers: { cookie } });
     assert.equal(restored.status, 200, 'existing cookie remains valid after restart');
     assert.deepEqual((await restored.json()).data, saved);

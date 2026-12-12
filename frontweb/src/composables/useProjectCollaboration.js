@@ -169,14 +169,14 @@ export async function openProjectSession(dramaId, onRefresh) {
   const version = sessionVersion
   projectSession.id = Number(dramaId)
   refreshCallback = onRefresh
-  const state = await request.get(`/dramas/${dramaId}/collaboration/state`).catch(error => { if (version === sessionVersion) throw error })
+  const state = await request.get(`/dramas/${dramaId}/collaboration/state`, { timeout: 15000 }).catch(error => { if (version === sessionVersion) throw error })
   if (version !== sessionVersion) return
   projectSession.enabled = state.permissions.collaboration_enabled
   projectSession.canEdit = state.permissions.can_edit
   projectSession.revision = state.revision
   projectSession.writeContractVersion = state.write_contract_version || 0
   if (projectSession.enabled) {
-    await request.post('/auth/session-cookie', {}).catch(error => { if (version === sessionVersion) throw error })
+    await request.post('/auth/session-cookie', {}, { timeout: 6000 }).catch(error => { if (version === sessionVersion) throw error })
     if (version !== sessionVersion) return
     connect()
   }

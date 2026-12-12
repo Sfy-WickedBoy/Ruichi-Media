@@ -256,9 +256,9 @@
 </template>
 
 <script setup>
-import { computed, defineComponent, h, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
+import { computed, defineAsyncComponent, defineComponent, h, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { ElMessage, ElMessageBox, ElPagination, ElCheckbox, ElInput } from 'element-plus'
+import { ElCheckbox, ElDatePicker, ElInput, ElMessage, ElMessageBox, ElPagination, ElTable, ElTableColumn, ElTimeline, ElTimelineItem } from 'element-plus'
 import { CircleCheckFilled, PictureFilled, Setting, VideoCamera, WalletFilled, WarningFilled } from '@element-plus/icons-vue'
 import { adminAPI } from '@/api/account'
 import { costsAPI } from '@/api/costs'
@@ -269,15 +269,22 @@ import { formatCredits } from '@/utils/billingPresentation'
 import { meterNames, sourceKindLabel, serviceTypeLabel } from '@/utils/costPresentation'
 import { ownershipLabels } from '@/utils/costOwnership'
 import { defaultUsageDates, readUsageRange, usageDateLabel, usageProjectOptionsScope, usageRangeParams, usageRangeQuery } from '@/utils/operationsUsageQuery'
-import OperationsTrendChart from '@/components/OperationsTrendChart.vue'
 import { formatChinaDateTime } from '@/utils/time'
 import { createClientRequestId } from '@/utils/requestId'
 import { productionStatusLabel, productionStatusTone, productionTimelineType, latestExecutedStage } from '@/utils/productionPresentation'
-import AIConfigContent from '@/components/AIConfigContent.vue'
+import AIConfigContent from '@/components/LazyAIConfig'
 import ProviderPriceSyncPanel from '@/components/ProviderPriceSyncPanel.vue'
 import PriceBookItemsEditor from '@/components/PriceBookItemsEditor.vue'
 import { serviceLabel as priceServiceLabel } from '@/utils/billingPresentation'
 import { billingUnitLabel, conditionLabel, priceRuleSummary } from '@/utils/providerPricePresentation'
+
+// Other admin tabs should not download the charting engine on entry.
+const OperationsTrendChart = defineAsyncComponent({
+  loader: () => import('@/components/OperationsTrendChart.vue'),
+  loadingComponent: () => h('p', { role: 'status' }, '正在加载趋势图…'),
+  errorComponent: () => h('p', { role: 'alert' }, '趋势图加载失败，请检查网络后刷新。'),
+  timeout: 15000,
+})
 
 const showResetPassword = ref(false), resetCredentials = ref(null), resetting = ref(false)
 const route = useRoute(); const router = useRouter()

@@ -6,11 +6,15 @@
       <div class="header-actions"><AccountBalanceBadge /></div>
     </header>
     <main ref="stageRef" class="canvas-stage" @dragover.prevent="onDragOver" @drop.prevent="dropStage" @click="onStageClick">
+      <div v-if="!board" class="canvas-empty" :role="loadError ? 'alert' : 'status'">
+        <b>{{ loadError || '正在读取画布…' }}</b>
+        <el-button v-if="loadError" @click="openBoard">重新加载</el-button>
+      </div>
       <VueFlow :id="FLOW_ID" v-if="board" v-model:nodes="flowNodes" v-model:edges="flowEdges" :node-types="nodeTypes" :connection-radius="30" :fit-view-on-init="flowNodes.length > 0" :min-zoom="0.15" :max-zoom="2" :pan-on-drag="true" :delete-key-code="null" class="flow" @node-click="onNodeClick" @node-drag-stop="onNodeDragStop" @selection-change="onSelection" @connect="onConnect" @connect-start="onConnectStart" @connect-end="onConnectEnd" @edge-click="onEdgeClick">
         <Background pattern-color="#334155" :gap="20" /><Controls />
       </VueFlow>
       <div v-if="board && !flowNodes.length" class="canvas-empty"><b>从一个节点开始</b><span>自由放置素材与生成节点。右侧输出连接下一节点的输入。</span><el-button @click="startCompose('image')">＋ 图片生成节点</el-button></div>
-      <div class="canvas-dock" role="toolbar" aria-label="画布操作">
+      <div v-if="board" class="canvas-dock" role="toolbar" aria-label="画布操作">
         <div class="dock-group">
           <el-tooltip content="素材与历史" placement="top"><el-button link aria-label="素材与历史" @click="showLibrary = !showLibrary"><el-icon :size="18"><Files /></el-icon></el-button></el-tooltip>
           <el-tooltip content="上传素材" placement="top"><el-button link aria-label="上传素材" @click="uploadRef?.pick()"><el-icon :size="18"><Upload /></el-icon></el-button></el-tooltip>
@@ -150,7 +154,8 @@ function syncInputs() {
   for (const node of flowNodes.value.filter((item) => item.kind === 'text')) node.data.linked = flowEdges.value.some((edge) => edge.source === node.id)
 }
 async function loadBoard() {
-  const value = await creativeBoardAPI.get(boardId)
+  const value = await creativeBoardAPI.get(boardId, { timeout: 15000, errorHandledLocally: true })
+  if (disposed) return
   board.value = value
   flowNodes.value = value.graph.nodes.map((entry) => {
     const base = { id: entry.id, position: { x: entry.x, y: entry.y }, kind: entry.kind, source_type: entry.source_type, source_id: entry.source_id }
@@ -562,17 +567,33 @@ watch(showLibrary, (open) => { if (open) loadLibrary() })
 watch(showDelivery, async (open) => { if (open) { await loadDeliveries(); try { bgmAssets.value = (await omniVideoAPI.assets({ scope: 'all', type: 'audio', page: 1, page_size: 100 })).items || [] } catch (_) {} } })
 watch([deliveryIds, subtitles, bgmAssetId], () => { deliveryRequestId.value = ''; syncDeliveryNodeStatus() }, { deep: true })
 watch(imageModels, () => { if (board.value) updateNodeState(board.value) })
-onMounted(async () => {
-  window.addEventListener('keydown', onKeydown)
+const loadError = ref('')
+async function openBoard() {
+  loadError.value = ''
   try {
-    capabilities.value = await omniVideoAPI.capabilities(); await loadBoard(); await loadDeliveries()
-    // Restored history is only trusted when it was recorded against this exact graph.
+    await loadBoard()
+    if (disposed) return
     lastCommitted = currentEdit()
-    const stored = readStoredHistory(sessionStorage, historyKey, JSON.stringify(lastCommitted))
-    if (stored) history.restore(stored); else clearStoredHistory(sessionStorage, historyKey)
+    try {
+      const stored = readStoredHistory(sessionStorage, historyKey, JSON.stringify(lastCommitted))
+      if (stored) history.restore(stored)
+      else clearStoredHistory(sessionStorage, historyKey)
+    } catch { /* An unavailable browser cache must not block the board. */ }
     syncHistoryFlags()
+    void loadDeliveries()
     refreshTimer = setInterval(refresh, 6000)
-  } catch (error) { ElMessage.error(error.message || '画布加载失败') }
+  } catch (error) {
+    if (!disposed) loadError.value = error.message || '画布加载失败'
+  }
+}
+onMounted(() => {
+  window.addEventListener('keydown', onKeydown)
+  void openBoard()
+  omniVideoAPI.capabilities().then(items => {
+    if (disposed) return
+    capabilities.value = items || []
+    if (board.value) updateNodeState(board.value)
+  }).catch(() => { /* The board remains editable without model metadata. */ })
 })
 onBeforeUnmount(() => {
   disposed = true; window.removeEventListener('keydown', onKeydown)

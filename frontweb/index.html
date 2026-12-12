@@ -10,7 +10,8 @@
       // Apply the persisted theme before Vite loads any module or route chunk.
       // This prevents the browser's white canvas from showing during navigation.
       (function () {
-        var theme = localStorage.getItem('lmd-theme') === 'light' ? 'light' : 'dark'
+        var theme = 'dark'
+        try { if (localStorage.getItem('lmd-theme') === 'light') theme = 'light' } catch (_) {}
         document.documentElement.classList.add(theme)
         var background = theme === 'light' ? '#f2f3f7' : '#080b12'
         document.documentElement.style.backgroundColor = background
@@ -24,8 +25,11 @@
 
         function showStartupError() {
           var panel = document.getElementById('app-startup-error')
+          document.getElementById('app').hidden = true
           panel.hidden = false
-          panel.querySelector('button').addEventListener('click', function () {
+          var retry = panel.querySelector('button')
+          retry.focus()
+          retry.addEventListener('click', function () {
             window.location.reload()
           }, { once: true })
         }
@@ -56,7 +60,41 @@
       })()
     </script>
     <style>
+      body { margin: 0; }
+      .startup-status {
+        min-height: 100vh;
+        display: grid;
+        place-content: center;
+        justify-items: center;
+        gap: .85rem;
+        color: #bcc5d9;
+        font: .94rem/1.6 system-ui, sans-serif;
+      }
+      html.light .startup-status { color: #424f65; }
+      .startup-status::before {
+        content: '';
+        width: 1.5rem;
+        height: 1.5rem;
+        border: 2px solid currentColor;
+        border-right-color: transparent;
+        border-radius: 50%;
+        animation: loading-turn .9s linear infinite;
+      }
+      @keyframes loading-turn { to { transform: rotate(360deg); } }
+      @media (prefers-reduced-motion: reduce) { .startup-status::before { animation: none; } }
+      .startup-status .slow-retry {
+        visibility: hidden;
+        animation: retry-available 0s 8s forwards;
+        color: inherit;
+        background: transparent;
+        border: 1px solid currentColor;
+        border-radius: .5rem;
+        padding: .5rem 1rem;
+        cursor: pointer;
+      }
+      @keyframes retry-available { to { visibility: visible; } }
       #app-startup-error:not([hidden]) {
+        background: #080b12;
         position: fixed;
         inset: 0;
         display: grid;
@@ -68,7 +106,7 @@
         text-align: center;
         font: 1rem/1.6 system-ui, sans-serif;
       }
-      html.light #app-startup-error { color: #252839; }
+      html.light #app-startup-error { color: #252839; background: #f2f3f7; }
       #app-startup-error h1 { font-size: 1.5rem; }
       #app-startup-error button {
         padding: .55rem 1.25rem;
@@ -83,7 +121,12 @@
     <title>瑞池传媒短剧平台 - AI 短剧生成工具</title>
   </head>
   <body>
-    <div id="app"></div>
+    <div id="app">
+      <div class="startup-status" role="status">
+        正在打开工作台…
+        <button type="button" class="slow-retry" onclick="window.location.reload()">重新加载</button>
+      </div>
+    </div>
     <div id="app-startup-error" hidden>
       <div>
         <div role="alert">

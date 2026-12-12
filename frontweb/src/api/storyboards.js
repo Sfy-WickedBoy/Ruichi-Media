@@ -77,7 +77,7 @@ export const storyboardsAPI = {
     return request.put(`/storyboards/${id}`, data, config)
   },
   getEpisodeGenerationSettings(episodeId) {
-    return request.get(`/episodes/${episodeId}/generation-settings`)
+    return request.get(`/episodes/${episodeId}/generation-settings`, { timeout: 15000 })
   },
   updateEpisodeGenerationSettings(episodeId, data) {
     return request.patch(`/episodes/${episodeId}/generation-settings`, data)
