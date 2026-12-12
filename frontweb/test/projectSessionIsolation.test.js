@@ -81,6 +81,34 @@ test('explicit save confirms offline text through HTTP and preserves failed draf
   binding.dispose()
 })
 
+test('only the displayed project revision skips a redundant initial refresh', async t => {
+  const previous = { socket: globalThis.WebSocket, location: globalThis.location }
+  let socket
+  globalThis.WebSocket = class {
+    constructor() { socket = this }
+    close() {}
+  }
+  globalThis.location = { protocol: 'http:', host: 'fixture.invalid' }
+  globalThis.sessionGet = async () => ({ permissions: { collaboration_enabled: true, can_edit: true }, revision: 6 })
+  globalThis.sessionPost = async () => ({})
+  t.after(() => {
+    collaboration.closeProjectSession()
+    globalThis.WebSocket = previous.socket
+    globalThis.location = previous.location
+    delete globalThis.sessionGet
+    delete globalThis.sessionPost
+  })
+  for (const displayed of [6, 5, undefined]) {
+    const seen = []
+    await collaboration.openProjectSession(3, () => seen.push(collaboration.projectSession.revision), displayed)
+    for (const revision of [6, 6, 7]) {
+      socket.onmessage({ data: JSON.stringify({ type: 'state', revision, participants: [revision] }) })
+      assert.deepEqual([...collaboration.projectSession.participants], [revision])
+    }
+    assert.deepEqual(seen, displayed === 6 ? [7] : [6, 7])
+  }
+})
+
 test('received text updates skip redundant reads while unseen revisions still refresh documents', async t => {
   const previous = { socket: globalThis.WebSocket, location: globalThis.location }
   const sent = []

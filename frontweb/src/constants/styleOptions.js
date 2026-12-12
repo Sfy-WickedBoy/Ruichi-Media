@@ -247,26 +247,13 @@ export function stylePromptMetadataForSave(styleValue) {
   }
 }
 
-/**
- * 旧项目只有 dramas.style（value）而 metadata 里没有画风长文案时，自动 saveOutline 合并写入，
- * 便于后端 mergeCfgStyleWithDrama 能拿到 default_style_en。不覆盖已有 style_prompt_en。
- * @returns {Promise<object>} 更新后的剧集对象（失败或未改则原样返回 drama）
- */
-export async function backfillDramaStylePromptMetadataIfNeeded(dramaAPI, dramaId, drama) {
-  if (!drama || dramaId == null) return drama
-  const styleVal = (drama.style || '').toString().trim()
-  if (!styleVal) return drama
-  const hasEn = (drama.metadata?.style_prompt_en || '').toString().trim()
-  if (hasEn) return drama
-  const patch = stylePromptMetadataForSave(styleVal)
-  if (!(patch.style_prompt_en || '').toString().trim()) return drama
-  try {
-    // This legacy metadata refresh is optional during entry. Do not inherit
-    // the request client's long timeout for generation and upload operations.
-    const options = { timeout: 5000, errorHandledLocally: true }
-    await dramaAPI.saveOutline(dramaId, { metadata: patch }, options)
-    return await dramaAPI.get(dramaId, options)
-  } catch (_) {
-    return drama
-  }
+// 旧项目的画风补全独立于工作台渲染。页面只读一次项目，保留用户已保存的画风。
+export function backfillDramaStylePromptMetadataIfNeeded(dramaAPI, dramaId, drama) {
+  if (!drama || !dramaId || drama.permissions?.collaboration_enabled || drama.permissions?.can_edit === false) return
+  const style = String(drama.style || '').trim()
+  if (!style || String(drama.metadata?.style_prompt_en || '').trim()) return
+  const metadata = stylePromptMetadataForSave(style)
+  if (!metadata.style_prompt_en) return
+  if (String(drama.metadata?.style_prompt_zh || '').trim()) delete metadata.style_prompt_zh
+  return dramaAPI.backfillStyle(dramaId, metadata)
 }

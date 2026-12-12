@@ -18,6 +18,7 @@ import ProjectSuggestions from './ProjectSuggestions.vue'
 import { closeProjectSession, openProjectSession, projectSession, retryPendingProjectText, hasUnsavedProjectText } from '@/composables/useProjectCollaboration'
 const props = defineProps({
   dramaId: { type: [Number, String], required: true },
+  snapshotRevision: Number,
   quiet: Boolean,
 })
 const emit = defineEmits(['refresh', 'refresh-workbench'])
@@ -41,7 +42,7 @@ const refreshPage = () => {
 const refresh = () => { emit('refresh-workbench'); refreshPage() }
 watch(() => props.dramaId, async id => {
   if (!id) return
-  try { await openProjectSession(id, refresh) }
+  try { await openProjectSession(id, refresh, props.snapshotRevision) }
   catch (error) { projectSession.error = error.message }
 }, { immediate: true })
 onBeforeUnmount(() => { clearTimeout(deferred); closeProjectSession() })

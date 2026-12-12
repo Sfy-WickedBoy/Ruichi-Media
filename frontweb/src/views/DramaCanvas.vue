@@ -132,7 +132,7 @@
       </div>
       <div v-if="episodeGenProgress" class="workflow-progress episode-gen">{{ episodeGenProgress }}</div>
     </header>
-    <ProjectCollaborationBar v-if="drama" :drama-id="dramaId" @refresh="refreshCanvas(true)" />
+    <ProjectCollaborationBar v-if="drama" :drama-id="dramaId" :snapshot-revision="drama.revision" @refresh="refreshCanvas(true)" />
 
     <div v-if="loadError && !drama" class="page-status" role="alert">
       <p>{{ loadError }}</p><el-button @click="loadDrama()">重新加载</el-button>

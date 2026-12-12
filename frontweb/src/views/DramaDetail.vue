@@ -27,7 +27,7 @@
       <p>{{ loadError }}</p><el-button @click="loadDrama">重新加载</el-button>
     </main>
     <main v-else class="main" v-loading="loading">
-      <ProjectCollaborationBar v-if="drama" :key="String(drama.permissions?.collaboration_enabled)" :drama-id="dramaId" @refresh="loadDrama" />
+      <ProjectCollaborationBar v-if="drama" :key="String(drama.permissions?.collaboration_enabled)" :drama-id="dramaId" :snapshot-revision="drama.revision" @refresh="loadDrama" />
       <section class="project-summary" aria-label="项目概览">
         <div class="project-title-row"><h2>{{ drama?.title }}</h2><span class="project-episode-count">{{ episodes.length }} 集</span></div>
         <div class="project-synopsis">
@@ -702,10 +702,9 @@ async function loadDrama() {
   loadError.value = ''
   loading.value = !drama.value
   try {
-    let d = await dramaAPI.get(dramaId, { timeout: 15000, errorHandledLocally: true })
+    const d = await dramaAPI.get(dramaId, { timeout: 15000, errorHandledLocally: true })
     if (version !== loadVersion) return
-    if (!d.permissions?.collaboration_enabled) d = await backfillDramaStylePromptMetadataIfNeeded(dramaAPI, dramaId, d)
-    if (version !== loadVersion) return
+    void backfillDramaStylePromptMetadataIfNeeded(dramaAPI, dramaId, d)
     drama.value = d
     episodes.value = d.episodes || []
     infoForm.title = d.title || ''

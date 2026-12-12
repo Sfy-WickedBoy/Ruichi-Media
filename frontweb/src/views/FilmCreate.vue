@@ -64,7 +64,7 @@
         <el-button v-if="readError" @click="loadDrama">重新加载</el-button>
       </div>
       <template v-else>
-      <ProjectCollaborationBar v-if="dramaId" :drama-id="dramaId" quiet @refresh="loadDrama" @refresh-workbench="freeCreateRef?.refreshCollaboration()" />
+      <ProjectCollaborationBar v-if="dramaId && !firstRead && !readError" :drama-id="dramaId" :snapshot-revision="store.drama?.revision" quiet @refresh="loadDrama" @refresh-workbench="freeCreateRef?.refreshCollaboration()" />
       <!-- 角色/道具/场景上传图片用，单例放在外层避免 v-for 导致 ref 为数组 -->
       <input
         ref="resourceImageFileInput"
@@ -2715,10 +2715,9 @@ async function loadDrama() {
   const active = () => !disposed && version === loadVersion && id === store.dramaId
   if (readError.value) { readError.value = ''; firstRead.value = true }
   try {
-    let d = await dramaAPI.get(id, { timeout: 15000, errorHandledLocally: true })
+    const d = await dramaAPI.get(id, { timeout: 15000, errorHandledLocally: true })
     if (!active()) return
-    if (!d.permissions?.collaboration_enabled) d = await backfillDramaStylePromptMetadataIfNeeded(dramaAPI, id, d)
-    if (!active()) return
+    void backfillDramaStylePromptMetadataIfNeeded(dramaAPI, id, d)
     store.setDrama(d)
     // 恢复「故事生成」框的梗概（项目 description 存的是故事梗概）
     storyInput.value = (d.description || '').toString().trim()

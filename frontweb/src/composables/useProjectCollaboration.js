@@ -164,11 +164,14 @@ function connect() {
   }
 }
 
-export async function openProjectSession(dramaId, onRefresh) {
+export async function openProjectSession(dramaId, onRefresh, snapshotRevision) {
   closeProjectSession()
   const version = sessionVersion
   projectSession.id = Number(dramaId)
   refreshCallback = onRefresh
+  // Only a revision already rendered by this project can suppress the first
+  // socket refresh. The state endpoint alone says nothing about the view.
+  if (Number.isSafeInteger(snapshotRevision) && snapshotRevision >= 0) latestRevision = snapshotRevision
   const state = await request.get(`/dramas/${dramaId}/collaboration/state`, { timeout: 15000 }).catch(error => { if (version === sessionVersion) throw error })
   if (version !== sessionVersion) return
   projectSession.enabled = state.permissions.collaboration_enabled
