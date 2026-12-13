@@ -2463,6 +2463,17 @@ defineExpose({ refreshProjectShots, refreshCollaboration })
   .project-storyboard-page .center-stage.resizable-storyboard { height: clamp(520px, 64dvh, 680px); }
 }
 @media (max-width: 760px) {
+  /* The standalone project view must bound each tab so the controls scroll
+     inside the panel instead of overflowing below the mobile viewport. */
+  .omni-page.project-storyboard-page:not(.embedded) {
+    height: 100dvh !important;
+    min-height: 0 !important;
+  }
+  .omni-page.project-storyboard-page:not(.embedded) > .workbench {
+    flex: 1 1 0;
+    min-height: 0;
+    height: auto;
+  }
   .workbench.mobile-stage > .center-stage.resizable-storyboard { display: grid !important; }
 }
 .resizable-storyboard .storyboard-preview-pane,

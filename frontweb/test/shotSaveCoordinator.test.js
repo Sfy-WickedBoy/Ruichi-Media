@@ -30,6 +30,15 @@ test('concurrent reads of one shot share a request and failed reads can be retri
   assert.equal(await retry, 'retried')
 })
 
+test('a browser that blocks storage still reads details without sharing them across identities', async () => {
+  const context = vm.createContext({ localStorage: { getItem() { throw new Error('blocked') } } })
+  const source = readFileSync(new URL('../src/api/sharePendingRead.js', import.meta.url), 'utf8')
+  vm.runInContext(source.replace('export function', 'function'), context)
+  let calls = 0
+  const read = context.sharePendingRead(async id => [id, ++calls])
+  assert.deepEqual(await Promise.all([read(3), read(3)]), [[3, 1], [3, 2]])
+})
+
 test('shot switching starts background saving and never merges a save into currentShot', () => {
   const selectShot = freeCreateSource.slice(freeCreateSource.indexOf('async function selectShot('), freeCreateSource.indexOf('async function saveStoryboardCharacters('))
   const openShot = freeCreateSource.slice(freeCreateSource.indexOf('async function openShot('), freeCreateSource.indexOf('async function selectShot('))

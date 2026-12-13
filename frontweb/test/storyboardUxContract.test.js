@@ -187,6 +187,13 @@ assert.match(freeCreate, /\.shot-panel\{overflow:hidden\}\.shot-list\{flex:1 1 a
   assert.match(filmCreate, /\.film-create > \.main\s*\{[^}]*overflow: auto/)
 })
 
+test('standalone storyboard controls fit the narrow viewport and scroll inside the active tab', () => {
+  const mobile = freeCreate.slice(freeCreate.indexOf('@media (max-width: 760px) {'))
+  assert.match(mobile, /\.omni-page\.project-storyboard-page:not\(\.embedded\)\s*\{[^}]*height: 100dvh !important;[^}]*min-height: 0 !important;/)
+  assert.match(mobile, /\.omni-page\.project-storyboard-page:not\(\.embedded\) > \.workbench\s*\{[^}]*flex: 1 1 0;[^}]*min-height: 0;/)
+  assert.match(freeCreate, /\.workbench\.mobile-create>\.creation-panel\{overflow-y:auto\}/)
+})
+
 test('long prompt text keeps an independently scrollable textarea', () => {
   const promptEditor = readFileSync(new URL('../src/components/OmniAssetPromptEditor.vue', import.meta.url), 'utf8')
   assert.match(freeCreate, /textarea\.el-textarea__inner, \.prompt-rich-editor, \.shot-list, \.creation-panel, \.shot-script, \.center-stage/)
