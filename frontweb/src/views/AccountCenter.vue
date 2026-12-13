@@ -113,7 +113,7 @@
 <script setup>
 import { ref, reactive, computed, nextTick, onMounted, onBeforeUnmount } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { ElMessage } from 'element-plus'
+import { ElDatePicker, ElMessage, ElTable, ElTableColumn } from 'element-plus'
 import QRCode from 'qrcode'
 import { accountAPI } from '@/api/account'
 import BillingTransactionTable from '@/components/BillingTransactionTable.vue'
@@ -238,21 +238,27 @@ async function changeDisplayName() {
   catch (error) { ElMessage.error(error?.message || '显示名更新失败') }
 }
 
+let transactionVersion = 0
+let usageVersion = 0
 async function loadTransactions(page = transactionPage.page) {
+  const version = ++transactionVersion
   try {
     const result = await accountAPI.transactions({ page, page_size: transactionPage.page_size })
+    if (version !== transactionVersion) return
     transactions.value = result.items || []
     Object.assign(transactionPage, { page: result.page || page, page_size: result.page_size || transactionPage.page_size, total: result.total || 0 })
-  } catch (error) { ElMessage.error(error?.message || '账单记录加载失败，请稍后重试') }
+  } catch (error) { if (version === transactionVersion) ElMessage.error(error?.message || '账单记录加载失败，请稍后重试') }
 }
 
 async function loadUsage(page = usagePage.page) {
+  const version = ++usageVersion
   try {
     const [date_from, date_to] = usageFilters.dates || []
     const result = await accountAPI.usage({ page, page_size: usagePage.page_size, ...(date_from ? { date_from } : {}), ...(date_to ? { date_to } : {}), ...(usageFilters.user_id ? { user_id: usageFilters.user_id } : {}) })
+    if (version !== usageVersion) return
     usageRows.value = result.items || []
     Object.assign(usagePage, { page: result.page || page, page_size: result.page_size || usagePage.page_size, total: result.total || 0 })
-  } catch (error) { ElMessage.error(error?.message || '消费明细加载失败，请稍后重试') }
+  } catch (error) { if (version === usageVersion) ElMessage.error(error?.message || '消费明细加载失败，请稍后重试') }
 }
 
 async function clearUsageFilters() {
@@ -261,18 +267,35 @@ async function clearUsageFilters() {
   await loadUsage(1)
 }
 
-onMounted(async () => {
-  const [accountResult, modelResult, paymentOptionsResult] = await Promise.allSettled([accountAPI.me(), accountAPI.models(), accountAPI.paymentOptions(), loadTransactions(), loadPaymentOrders()])
-  if (accountResult.status === 'fulfilled') account.value = accountResult.value
-  else ElMessage.error(accountResult.reason?.message || '账户信息加载失败，请刷新重试')
-  if (modelResult.status === 'fulfilled') models.value = modelResult.value
-  else ElMessage.error(modelResult.reason?.message || '可用模型加载失败，请稍后重试')
-  if (paymentOptionsResult.status === 'fulfilled') { paymentOptions.value = paymentOptionsResult.value; const first = paymentOptions.value.channels?.find((item) => item.enabled); rechargeChannel.value = first?.id || ''; if (paymentOptions.value.preset_amounts_yuan?.[1]) rechargeAmountChoice.value = paymentOptions.value.preset_amounts_yuan[1] }
-  const detailLoads = [loadUsage()]
-  if (isOrganizationAdmin.value) detailLoads.push(accountAPI.usageMembers().then((items) => { usageMembers.value = items || [] }))
-  await Promise.allSettled(detailLoads)
+let disposed = false
+onMounted(() => {
+  // Apply each section as soon as it arrives. A slow model catalog or order
+  // history must not delay the user's balance, usage, or available channels.
+  void loadTransactions()
+  void loadUsage()
+  void loadPaymentOrders().catch(() => { /* Reported by the request interceptor. */ })
+  accountAPI.me().then(async result => {
+    if (disposed) return
+    account.value = result
+    if (isOrganizationAdmin.value) usageMembers.value = await accountAPI.usageMembers() || []
+  }).catch(error => { if (!disposed) ElMessage.error(error.message || '账户信息加载失败，请刷新重试') })
+  accountAPI.models().then(result => {
+    if (!disposed) models.value = result
+  }).catch(error => { if (!disposed) ElMessage.error(error.message || '可用模型加载失败，请稍后重试') })
+  accountAPI.paymentOptions().then(options => {
+    if (disposed) return
+    paymentOptions.value = options
+    const first = options.channels?.find(item => item.enabled)
+    rechargeChannel.value = first?.id || ''
+    if (options.preset_amounts_yuan?.[1]) rechargeAmountChoice.value = options.preset_amounts_yuan[1]
+  }).catch(() => { /* Payment controls stay disabled on failure. */ })
 })
-onBeforeUnmount(stopPaymentTracking)
+onBeforeUnmount(() => {
+  disposed = true
+  transactionVersion++
+  usageVersion++
+  stopPaymentTracking()
+})
 </script>
 
 <style scoped>

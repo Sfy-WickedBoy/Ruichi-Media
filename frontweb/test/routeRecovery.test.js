@@ -24,7 +24,7 @@ test('film workflow persists its internal stage in the route query', () => {
   const source = readFileSync(new URL('../src/views/FilmCreate.vue', import.meta.url), 'utf8')
   assert.match(source, /normalizeWorkflowStage\(route\.query\.stage\)/)
   assert.match(source, /query:\s*\{\s*\.\.\.route\.query,\s*stage\s*\}/)
-  assert.match(source, /watch\(\(\) => route\.query\.stage/)
+  assert.match(source, /const workflowStage = computed\(\(\) => \{[\s\S]*?route\.query\.stage == null && storyboardTarget\(route\.hash\)[\s\S]*?normalizeWorkflowStage\(route\.query\.stage\)/)
 })
 
 test('secondary pages preserve a safe return destination', () => {

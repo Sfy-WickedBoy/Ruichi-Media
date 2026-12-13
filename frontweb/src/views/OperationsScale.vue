@@ -47,7 +47,7 @@
 
 <script setup>
 import { onMounted, reactive, ref } from 'vue'
-import { ElMessage } from 'element-plus'
+import { ElMessage, ElTable, ElTableColumn } from 'element-plus'
 import { adminAPI } from '@/api/account'
 import { formatChinaDateTime } from '@/utils/time'
 

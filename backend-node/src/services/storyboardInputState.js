@@ -8,7 +8,7 @@ function parse(value, array = false) {
 }
 
 // All three storyboard read paths expose the same persisted editing inputs.
-function storyboardInputState(row) {
+function storyboardInputState(row, { summary = false } = {}) {
   return {
     text_model: row.text_model ?? null,
     video_model: row.video_model ?? null,
@@ -17,7 +17,7 @@ function storyboardInputState(row) {
     video_target_fps: row.video_target_fps ?? null,
     video_aspect_ratio: row.video_aspect_ratio ?? null,
     generation_overrides: parse(row.generation_overrides_json),
-    omni_prompt_document: parse(row.omni_prompt_document_json),
+    ...(summary ? {} : { omni_prompt_document: parse(row.omni_prompt_document_json) }),
     omni_asset_ids: parse(row.omni_asset_ids, true),
     omni_asset_usage: parse(row.omni_asset_usage_json),
     omni_creation_mode: row.omni_creation_mode || 'multi_reference',
@@ -31,4 +31,15 @@ function storyboardInputState(row) {
   };
 }
 
-module.exports = { storyboardInputState };
+const promptColumns = new Set([
+  'universal_segment_text', 'video_prompt', 'image_prompt', 'polished_prompt', 'omni_prompt_document_json',
+]);
+
+function storyboardSummaryColumns(db) {
+  return db.prepare('PRAGMA table_info(storyboards)').all()
+    .filter(({ name }) => !promptColumns.has(name))
+    .map(({ name }) => `"${name.replace(/"/g, '""')}"`)
+    .join(', ');
+}
+
+module.exports = { storyboardInputState, storyboardSummaryColumns };

@@ -6,6 +6,7 @@ const path = require('node:path');
 const { fork } = require('node:child_process');
 const { once } = require('node:events');
 const http = require('node:http');
+const Database = require('better-sqlite3');
 
 test('application serves SPA routes and preserves cookie sessions and projects after a process restart', { timeout: 30000 }, async () => {
   let received, closed;
@@ -22,8 +23,11 @@ test('application serves SPA routes and preserves cookie sessions and projects a
   });
   await new Promise(resolve => upstream.listen(0, '127.0.0.1', resolve));
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'minidrama-app-http-'));
-  const web = path.join(root, 'web');
-  fs.mkdirSync(web);
+  // Development worktrees and some release directories have a dot-prefixed
+  // parent. Only the requested relative path should be subject to dotfile checks.
+  const web = path.join(root, '.workspace', 'web');
+  fs.mkdirSync(path.join(web, 'assets'), { recursive: true });
+  fs.writeFileSync(path.join(web, 'assets', '.hidden'), 'not public');
   fs.writeFileSync(path.join(web, 'index.html'), '<!doctype html><title>SPA fixture</title>');
   fs.writeFileSync(path.join(root, 'empty.env'), '');
   fs.writeFileSync(path.join(root, 'config.yaml'), JSON.stringify({
@@ -64,17 +68,19 @@ test('application serves SPA routes and preserves cookie sessions and projects a
   }
   try {
     await start();
-    for (const route of ['/', '/login', '/dramas/42/canvas']) {
+    for (const route of ['/', '/login', '/index.html', '/film/42/canvas?episode=7', '/drama/42?tab=results', '/dramas/42/canvas']) {
       const result = await fetch(base + route);
       assert.equal(result.status, 200, route);
       assert.match(await result.text(), /SPA fixture/);
     }
+    assert.equal((await fetch(base + '/assets/.hidden')).status, 404);
     const missingAsset = await fetch(base + '/assets/removed-route-chunk.js');
     assert.equal(missingAsset.status, 404);
     assert.equal(missingAsset.headers.get('cache-control'), 'no-store');
     assert.equal((await fetch(base + '/api/v1/nonexistent')).status, 401);
     assert.equal((await fetch(base + '/ready')).status, 200);
     assert.equal((await fetch(base + '/api/v1/dramas')).status, 401);
+    assert.equal((await fetch(base + '/api/v1/dramas?view=summary')).status, 401);
     const login = await fetch(base + '/api/v1/auth/login', {
       method: 'POST', headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ username: 'http-fixture', password: 'fixture-password' }),
@@ -84,10 +90,52 @@ test('application serves SPA routes and preserves cookie sessions and projects a
     assert.equal((await fetch(base + '/api/v1/nonexistent', { headers: { cookie } })).status, 404);
     const created = await fetch(base + '/api/v1/dramas', {
       method: 'POST', headers: { cookie, 'content-type': 'application/json' },
-      body: JSON.stringify({ title: '升级前保存的项目', style: 'cinematic' }),
+      body: JSON.stringify({ title: '升级前保存的项目', description: '描'.repeat(640), style: 'cinematic' }),
     });
     assert.equal(created.status, 201);
     const project = (await created.json()).data;
+    const legacyScript = '历史剧本文字'.repeat(5000);
+    const db = new Database(path.join(root, 'fixture.db'));
+    try {
+      const insertEpisode = db.prepare('INSERT INTO episodes (drama_id, episode_number, script_content, deleted_at) VALUES (?, ?, ?, ?)');
+      const episode = insertEpisode.run(project.id, 10, legacyScript, null).lastInsertRowid;
+      const otherEpisode = insertEpisode.run(project.id, 11, null, null).lastInsertRowid;
+      const deletedEpisode = insertEpisode.run(project.id, 12, null, new Date().toISOString()).lastInsertRowid;
+      const insertShot = db.prepare('INSERT INTO storyboards (episode_id, storyboard_number, deleted_at) VALUES (?, ?, ?)');
+      insertShot.run(episode, 1, null);
+      insertShot.run(episode, 1, null);
+      insertShot.run(episode, 0, null);
+      insertShot.run(episode, 0, null);
+      insertShot.run(episode, 2, new Date().toISOString());
+      insertShot.run(otherEpisode, 1, null);
+      insertShot.run(deletedEpisode, 1, null);
+    } finally {
+      db.close();
+    }
+    const readProjectLists = async () => {
+      const fullResponse = await fetch(base + '/api/v1/dramas?page_size=1', { headers: { cookie } });
+      const summaryResponse = await fetch(base + '/api/v1/dramas?page_size=1&view=summary', { headers: { cookie } });
+      assert.equal(fullResponse.status, 200);
+      assert.equal(summaryResponse.status, 200);
+      const fullJson = await fullResponse.text();
+      const summaryJson = await summaryResponse.text();
+      const full = JSON.parse(fullJson).data;
+      const summary = JSON.parse(summaryJson).data;
+      const [fullItem] = full.items;
+      const [summaryItem] = summary.items;
+      assert.equal(fullItem.id, project.id);
+      assert.equal(fullItem.episodes.find(row => row.episode_number === 10).script_content, legacyScript);
+      assert.equal(summaryItem.id, project.id);
+      assert.deepEqual(summary.pagination, full.pagination);
+      assert.deepEqual(summaryItem.permissions, fullItem.permissions);
+      assert.equal(summaryItem.episode_count, fullItem.episodes.length);
+      assert.equal(summaryItem.storyboard_count, 4);
+      assert.equal(summaryItem.description, '描'.repeat(280));
+      assert.equal(Object.hasOwn(summaryItem, 'episodes'), false);
+      assert.equal(Object.hasOwn(summaryItem, 'members'), false);
+      assert.ok(Buffer.byteLength(summaryJson) < Buffer.byteLength(fullJson) / 10);
+    };
+    await readProjectLists();
     for (const name of ['cancel.mp4', 'cold.mp4', 'local.mp4']) {
       const asset = await fetch(base + '/api/v1/assets', {
         method: 'POST', headers: { cookie, 'content-type': 'application/json' },
@@ -115,9 +163,13 @@ test('application serves SPA routes and preserves cookie sessions and projects a
     const saved = (await before.json()).data;
     await stop();
     await start();
+    const deepLink = await fetch(base + `/film/${project.id}?episode=2&stage=storyboard`, { headers: { cookie } });
+    assert.equal(deepLink.status, 200);
+    assert.match(await deepLink.text(), /SPA fixture/);
     const restored = await fetch(base + `/api/v1/dramas/${project.id}`, { headers: { cookie } });
     assert.equal(restored.status, 200, 'existing cookie remains valid after restart');
     assert.deepEqual((await restored.json()).data, saved);
+    await readProjectLists();
     await readMedia();
   } finally {
     await stop();

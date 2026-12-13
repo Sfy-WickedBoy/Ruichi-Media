@@ -1,4 +1,5 @@
 import request from '@/utils/request'
+import { sharePendingRead } from './sharePendingRead'
 
 /**
  * @param {string} url
@@ -70,15 +71,14 @@ export const storyboardsAPI = {
   get(id) {
     return request.get(`/storyboards/${id}`)
   },
+  getForWorkbench: sharePendingRead(id => request.get(`/storyboards/${id}`, { timeout: 15000, errorHandledLocally: true })),
   create(data) {
     return request.post('/storyboards', data)
   },
   update(id, data, config) {
     return request.put(`/storyboards/${id}`, data, config)
   },
-  getEpisodeGenerationSettings(episodeId) {
-    return request.get(`/episodes/${episodeId}/generation-settings`)
-  },
+  getEpisodeGenerationSettings: sharePendingRead(episodeId => request.get(`/episodes/${episodeId}/generation-settings`, { timeout: 15000 })),
   updateEpisodeGenerationSettings(episodeId, data) {
     return request.patch(`/episodes/${episodeId}/generation-settings`, data)
   },
@@ -89,8 +89,8 @@ export const storyboardsAPI = {
     return request.delete(`/storyboards/${id}/generation-settings/overrides`)
   },
   /** 分镜拖拽排序：body = { episode_id, ids: [有序分镜 id 列表] } */
-  reorder(data) {
-    return request.put('/storyboards/reorder', data)
+  reorder(data, params) {
+    return request.put('/storyboards/reorder', data, { params })
   },
   delete(id) {
     return request.delete(`/storyboards/${id}`)

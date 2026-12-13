@@ -450,6 +450,7 @@ function routes(db, log) {
       try {
         const list = episodeStoryboardService.getStoryboardsForEpisode(db, req.params.episode_id, null, {
           includeVideoPosters: req.query.include_video_posters === '1',
+          view: req.query.view,
         });
         response.success(res, { storyboards: list, total: list.length });
       } catch (err) {
@@ -461,7 +462,9 @@ function routes(db, log) {
       try {
         const episodeId = Number(req.body?.episode_id);
         if (!Number.isFinite(episodeId) || episodeId <= 0) return response.badRequest(res, '缺少有效的 episode_id');
-        const list = episodeStoryboardService.reorderStoryboards(db, log, episodeId, req.body?.ids);
+        const summary = req.query.view === 'summary';
+        const list = episodeStoryboardService.reorderStoryboards(db, log, episodeId, req.body?.ids,
+          summary ? { view: 'summary', includeVideoPosters: true } : undefined);
         response.success(res, { storyboards: list, total: list.length });
       } catch (err) {
         log.error('storyboards reorder', { error: err.message });

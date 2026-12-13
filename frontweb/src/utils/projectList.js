@@ -1,13 +1,17 @@
-export async function loadAllProjects(list) {
-  const items = []
+export async function loadAllProjects(list, { onPage } = {}) {
+  const projects = new Map()
   let page = 1
-  let result
+  let fetched = 0
+  let snapshot
   do {
-    result = await list({ page, page_size: 50 })
+    const result = await list({ page, page_size: 50 })
     const batch = result?.items || []
-    items.push(...batch)
+    fetched += batch.length
+    for (const project of batch) projects.set(project.id, project)
+    snapshot = { items: [...projects.values()], pagination: { total: result?.pagination?.total ?? fetched } }
+    onPage?.(snapshot)
     if (!batch.length) break
     page++
-  } while (items.length < Number(result?.pagination?.total || 0))
-  return { items: [...new Map(items.map(item => [item.id, item])).values()], pagination: { total: result?.pagination?.total ?? items.length } }
+  } while (fetched < Number(snapshot.pagination.total))
+  return snapshot
 }

@@ -3,6 +3,7 @@
 const storageLayout = require('./storageLayout');
 const { resolveStylePreset } = require('../constants/generationStylePresets');
 const seedance2AssetGuards = require('../utils/seedance2AssetGuards');
+const { storyboardInputState, storyboardSummaryColumns } = require('./storyboardInputState');
 
 /**
  * 清理 image_url：如果数据库中存储的是 base64 data URL，则返回 null。
@@ -66,7 +67,7 @@ function getDramaById(db, id) {
   return row ? rowToDrama(row) : null;
 }
 
-function getDrama(db, dramaId, baseUrl) {
+function getDrama(db, dramaId, baseUrl, { storyboardSummary = false } = {}) {
   const drama = getDramaById(db, Number(dramaId));
   if (!drama) return null;
   // 加载 episodes、characters、scenes、props、storyboards（简化：只查当前 drama 的）
@@ -74,15 +75,22 @@ function getDrama(db, dramaId, baseUrl) {
     'SELECT * FROM episodes WHERE drama_id = ? AND deleted_at IS NULL ORDER BY episode_number ASC'
   ).all(drama.id);
   drama.episodes = episodes.map((e) => rowToEpisode(e));
-  const { dedupeStoryboardRowsByNumber } = require('./episodeStoryboardService');
+  const { dedupeStoryboardRowsByNumber, storyboardVideoPosters, storyboardPlaybackFields } = require('./episodeStoryboardService');
   const storyboardOrder = require('./storyboardIdentityService').orderSql(db);
+  const storyboardColumns = storyboardSummary ? storyboardSummaryColumns(db) : '*';
+  const selectStoryboards = db.prepare(
+    `SELECT ${storyboardColumns} FROM storyboards WHERE episode_id = ? AND deleted_at IS NULL ORDER BY ${storyboardOrder}`
+  );
   for (const ep of drama.episodes) {
-    const storyboards = dedupeStoryboardRowsByNumber(
-      db.prepare(
-        `SELECT * FROM storyboards WHERE episode_id = ? AND deleted_at IS NULL ORDER BY ${storyboardOrder}`
-      ).all(ep.id)
-    );
-    ep.storyboards = storyboards.map((s) => rowToStoryboard(s));
+    const storyboards = dedupeStoryboardRowsByNumber(selectStoryboards.all(ep.id));
+    const posters = storyboardSummary && storyboards.length ? storyboardVideoPosters(db, ep.id) : null;
+    ep.storyboards = storyboards.map((row) => {
+      const storyboard = rowToStoryboard(row, { summary: storyboardSummary });
+      if (storyboardSummary) {
+        Object.assign(storyboard, storyboardPlaybackFields(db, { ...row, video_url: storyboard.video_url }, posters));
+      }
+      return storyboard;
+    });
     // 批量加载 storyboard_props，附加到对应分镜
     try {
       const sbIds = ep.storyboards.map((s) => s.id);
@@ -167,6 +175,41 @@ function getDrama(db, dramaId, baseUrl) {
   return drama;
 }
 
+function summarizeDramas(db, rows) {
+  const projects = new Map(rows.map(row => [row.id, {
+    ...row,
+    status: row.status || 'draft',
+    episode_count: 0,
+    storyboard_count: 0,
+  }]));
+  if (!projects.size) return [];
+
+  const { normalizeStoryboardShotNumber } = require('./episodeStoryboardService');
+  const placeholders = rows.map(() => '?').join(',');
+  const entries = db.prepare(`
+    SELECT e.drama_id, e.id AS episode_id, s.id AS storyboard_id, s.storyboard_number
+    FROM episodes e
+    LEFT JOIN storyboards s ON s.episode_id = e.id AND s.deleted_at IS NULL
+    WHERE e.deleted_at IS NULL AND e.drama_id IN (${placeholders})
+  `).iterate(...projects.keys());
+  const numbersByEpisode = new Map();
+  for (const entry of entries) {
+    const project = projects.get(entry.drama_id);
+    if (!numbersByEpisode.has(entry.episode_id)) {
+      numbersByEpisode.set(entry.episode_id, new Set());
+      project.episode_count++;
+    }
+    if (entry.storyboard_id == null) continue;
+    const numbers = numbersByEpisode.get(entry.episode_id);
+    const number = normalizeStoryboardShotNumber(entry.storyboard_number);
+    // The full list deduplicates positive storyboard numbers within each episode.
+    if (number > 0 && numbers.has(number)) continue;
+    if (number > 0) numbers.add(number);
+    project.storyboard_count++;
+  }
+  return [...projects.values()];
+}
+
 function listDramas(db, query) {
   let sql = 'FROM dramas WHERE deleted_at IS NULL';
   const params = [];
@@ -195,9 +238,13 @@ function listDramas(db, query) {
   const page = Math.max(1, parseInt(query.page, 10) || 1);
   const pageSize = Math.min(100, Math.max(1, parseInt(query.page_size, 10) || 20));
   const offset = (page - 1) * pageSize;
+  const columns = query.summary
+    ? 'id, title, substr(description, 1, 280) AS description, status, updated_at'
+    : '*';
   const list = db.prepare(
-    'SELECT * ' + sql + ' ORDER BY updated_at DESC LIMIT ? OFFSET ?'
+    `SELECT ${columns} ${sql} ORDER BY updated_at DESC LIMIT ? OFFSET ?`
   ).all(...params, pageSize, offset);
+  if (query.summary) return { dramas: summarizeDramas(db, list), total, page, pageSize };
   const dramas = list.map((r) => rowToDrama(r));
   for (const d of dramas) {
     const episodes = db.prepare(
@@ -370,10 +417,10 @@ function parseStoryboardCharacters(charactersStr) {
   }
 }
 
-function rowToStoryboard(r) {
+function rowToStoryboard(r, { summary = false } = {}) {
   return {
     id: r.id,
-    ...require('./storyboardInputState').storyboardInputState(r),
+    ...storyboardInputState(r, { summary }),
     storyboard_uid: r.storyboard_uid ?? null,
     episode_id: r.episode_id,
     scene_id: r.scene_id,
@@ -389,10 +436,9 @@ function rowToStoryboard(r) {
     action: r.action,
     result: r.result ?? null,
     atmosphere: r.atmosphere,
-    image_prompt: r.image_prompt,
-    polished_prompt: r.polished_prompt ?? null,
+    ...(summary ? { prompt_summary: true } : { image_prompt: r.image_prompt, polished_prompt: r.polished_prompt ?? null }),
     continuity_snapshot: r.continuity_snapshot ?? null,
-    video_prompt: r.video_prompt,
+    ...(summary ? {} : { video_prompt: r.video_prompt }),
       shot_type: r.shot_type ?? null,
       angle: r.angle ?? null,
       angle_h: r.angle_h ?? null,
@@ -406,7 +452,7 @@ function rowToStoryboard(r) {
       segment_index: r.segment_index ?? 0,
       segment_title: r.segment_title ?? null,
       creation_mode: r.creation_mode === 'universal' ? 'universal' : 'classic',
-      universal_segment_text: r.universal_segment_text ?? null,
+      ...(summary ? {} : { universal_segment_text: r.universal_segment_text ?? null }),
       layout_description: r.layout_description ?? null,
       first_frame_image_id: r.first_frame_image_id ?? null,
       last_frame_image_id: r.last_frame_image_id ?? null,

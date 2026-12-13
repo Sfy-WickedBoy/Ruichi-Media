@@ -16,11 +16,12 @@ test('episode failures keep normalized errors and leave one notification to the 
   }
   const context = vm.createContext({
     projectSession: { enabled: false },
-    axios: { create: () => request }, localStorage: { getItem: () => null },
+    axios: { create: () => request, isCancel: () => false }, readSessionToken: () => '',
     window: { location: { pathname: '/film/1' } },
     ElMessage: { error: message => messages.push(message) },
   })
   vm.runInContext(read('../src/utils/request.js').replace(/^import .*\n/gm, '').replace('export default request', ''), context)
+  vm.runInContext(read('../src/api/sharePendingRead.js').replace('export function', 'function'), context)
   vm.runInContext(read('../src/api/drama.js').replace(/^import .*\n/gm, '').replace('export const dramaAPI', 'var dramaAPI'), context)
   const ep = { id: 8, title: '第8集', script_content: '原稿', updated_at: '2026-09-11T00:00:00Z' }
   for (const action of [

@@ -146,7 +146,7 @@ const outputDuration = computed(() => detail.value?.output?.duration_ms == null 
 async function loadDetail() {
   loading.value = true
   error.value = ''
-  try { detail.value = await omniVideoAPI.historyDetail(route.params.id) }
+  try { detail.value = await omniVideoAPI.historyDetail(route.params.id, { timeout: 15000, errorHandledLocally: true }) }
   catch (err) { error.value = err?.message || '生成记录不存在或无权查看' }
   finally { loading.value = false }
 }

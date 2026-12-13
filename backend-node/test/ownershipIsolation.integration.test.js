@@ -116,6 +116,8 @@ test('authenticated batch and direct-id APIs stay inside the caller project', as
       omni_asset_send_policy = 'selected_only', omni_first_frame_asset_id = 901,
       omni_last_frame_asset_id = 901, omni_asset_usage_json = '{"901":"reference"}',
       omni_prompt_document_json = '{"text":"@图片1","refs":[{"asset_id":901}]}',
+      universal_segment_text = '@图片1', video_prompt = 'video', image_prompt = 'image',
+      polished_prompt = 'polished image', status = 'processing',
       layout_description = '站在窗边', local_path = 'videos/a.mp4', video_url = NULL,
       updated_at = ? WHERE id = 301`).run(now);
     db.prepare(`INSERT INTO characters (id, drama_id, name, role, appearance, personality, description, voice_style, created_at, updated_at)
@@ -161,6 +163,24 @@ test('authenticated batch and direct-id APIs stay inside the caller project', as
       }
       assert.equal(fromDrama.video_url, '/static/videos/a.mp4');
       assert.equal(direct.video_url, '/static/videos/a.mp4');
+      const episodeList = await request('GET', '/episodes/201/storyboards', undefined, cookieA);
+      const projectSummary = await request('GET', '/dramas/101?storyboard_view=summary', undefined, cookieA);
+      const episodeSummary = await request('GET', '/episodes/201/storyboards?view=summary&include_video_posters=1', undefined, cookieA);
+      const promptFields = ['universal_segment_text', 'video_prompt', 'image_prompt', 'omni_prompt_document'];
+      for (const field of promptFields) {
+        assert.deepEqual(fromDrama[field], direct[field]);
+        assert.deepEqual(episodeList.body.data.storyboards[0][field], direct[field]);
+      }
+      for (const summary of [projectSummary.body.data.episodes[0].storyboards[0], episodeSummary.body.data.storyboards[0]]) {
+        assert.equal(summary.prompt_summary, true);
+        for (const field of [...promptFields, 'polished_prompt']) assert.equal(Object.hasOwn(summary, field), false, field);
+        for (const field of ['id', 'title', 'status', 'omni_asset_ids', 'generation_overrides', 'updated_at']) {
+          assert.deepEqual(summary[field], direct[field], field);
+        }
+      }
+      const fullEpisode = await request('GET', '/episodes/201/storyboards?view=full', undefined, cookieA);
+      assert.equal(fullEpisode.body.data.storyboards[0].polished_prompt, direct.polished_prompt);
+      assert.notEqual((await request('GET', '/episodes/201/storyboards?view=summary', undefined, cookieB)).status, 200);
     }
 
     // A persisted storyboard must expose the same generation settings and

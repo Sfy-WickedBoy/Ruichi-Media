@@ -15,7 +15,8 @@ const ASSET_X = 48
 const SCRIPT_OFFSET_X = 248
 const ASSET_SECTION_GAP = 36
 const ASSET_ROW_H = 188
-const PIPELINE_X = 360
+// Reserve separate columns for the widest asset card and the script.
+const PIPELINE_X = ASSET_X + 240 + SCRIPT_OFFSET_X
 const EPISODE_ROW_GAP = 48
 const SB_GAP_Y = 280
 const MEDIA_OFFSET_X = 228
@@ -407,7 +408,7 @@ export function buildDramaCanvasGraph(drama, options = {}) {
   const assetBlock = buildAssetNodes(drama, savedLayout, 80)
   nodes.push(...assetBlock.nodes)
 
-  let pipelineY = 88
+  let pipelineY = 128
   let maxPipelineX = PIPELINE_X
 
   for (const ep of episodes) {

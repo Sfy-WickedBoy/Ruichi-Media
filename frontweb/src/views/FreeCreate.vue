@@ -49,9 +49,9 @@
       </template>
       <aside class="panel shot-panel" aria-label="镜头导航">
         <div class="shot-heading"><b>镜头列表</b><small>{{ shots.length }} 个</small></div>
-        <div class="shot-actions"><el-button size="small" type="primary" plain :disabled="(projectSession.enabled && !projectSession.canEdit) || (reproductionMode)" @click="addShot(false)">+ 尾部添加</el-button><el-button size="small" :disabled="(projectSession.enabled && !projectSession.canEdit) || (!currentShot || reproductionMode)" @click="addShot(true)">当前镜头后添加</el-button></div>
+        <div class="shot-actions"><el-button size="small" type="primary" plain :disabled="!workspaceReady || (projectSession.enabled && !projectSession.canEdit) || reproductionMode" @click="addShot(false)">+ 尾部添加</el-button><el-button size="small" :disabled="(projectSession.enabled && !projectSession.canEdit) || (!currentShot || reproductionMode)" @click="addShot(true)">当前镜头后添加</el-button></div>
         <div ref="shotListRef" class="shot-list" tabindex="0" aria-label="镜头列表，可用上下方向键或滚轮切换镜头" @keydown.up.prevent="selectRelative(-1)" @keydown.down.prevent="selectRelative(1)" @wheel.prevent="onShotListWheel">
-          <article v-for="(shot, index) in shots" :key="shot.id" class="shot-card" :class="{ active: shot.id === activeShotId, dragging: draggedShotId === shot.id }" :aria-current="shot.id === activeShotId ? 'true' : undefined" :draggable="!projectSession.enabled || projectSession.canEdit" @dragstart="draggedShotId = shot.id" @dragend="draggedShotId = null" @dragover.prevent @drop="dropShot(shot.id)" @click="selectShot(shot)">
+          <article v-for="(shot, index) in shots" :key="shot.id" class="shot-card" :class="{ active: shot.id === activeShotId, dragging: draggedShotId === shot.id }" :aria-current="shot.id === activeShotId ? 'true' : undefined" :aria-busy="openingShotId === shot.id ? 'true' : undefined" :draggable="!projectSession.enabled || projectSession.canEdit" @dragstart="draggedShotId = shot.id" @dragend="draggedShotId = null" @dragover.prevent @drop="dropShot(shot.id)" @click="selectShot(shot)">
             <div class="shot-title"><span class="drag-handle">⠿</span><span class="shot-number">{{ index + 1 }}</span><b :title="shot.title || '未命名镜头'">{{ shot.title || '未命名镜头' }}</b><span class="shot-controls"><el-button text size="small" :disabled="reproductionMode" title="复制镜头" aria-label="复制镜头" @click.stop="copyShot(shot)"><el-icon><CopyDocument /></el-icon></el-button><el-button text size="small" :disabled="reproductionMode" title="重命名镜头" aria-label="重命名镜头" @click.stop="renameShot(shot)"><el-icon><Edit /></el-icon></el-button><el-button class="shot-delete" text size="small" :disabled="shots.length <= 1 || reproductionMode" :title="shots.length <= 1 ? '至少保留一个镜头；请先新增镜头再删除当前镜头' : '删除镜头'" aria-label="删除镜头" @click.stop="removeShot(shot)"><el-icon><Delete /></el-icon></el-button></span></div>
             <div class="shot-preview">
               <img v-if="shot.poster_local_path && !shotGenerationInProgress(shot)" :src="`/static/${String(shot.poster_local_path).replace(/^\/+/, '')}`" loading="lazy" decoding="async" alt="" />
@@ -241,10 +241,19 @@
       </aside>
       </template>
       <section v-else class="empty-shot-workspace" aria-label="空镜头工作区" aria-live="polite">
-        <template v-if="!workspaceReady">
+        <template v-if="workspaceError">
+          <h2>镜头加载失败</h2>
+          <p role="alert">{{ workspaceError }}</p>
+          <el-button @click="loadWorkspace">重新加载</el-button>
+        </template>
+        <template v-else-if="!workspaceReady">
           <span class="empty-shot-kicker">正在加载镜头</span>
           <h2>正在读取当前剧集</h2>
           <p>请稍候。</p>
+        </template>
+        <template v-else-if="shots.length">
+          <h2>请选择镜头</h2>
+          <p>点击镜头列表中的镜头以读取完整提示词。</p>
         </template>
         <template v-else>
           <span class="empty-shot-kicker">0 个镜头</span>
@@ -297,7 +306,8 @@ import { activeGenerationStatuses, pendingPreviewStatuses, localVideoUrl, normal
 import ProjectCollaborationBar from '@/components/ProjectCollaborationBar.vue'
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { ElMessage, ElMessageBox } from 'element-plus'
+import { storyboardTarget } from '@/utils/routePolicy'
+import { ElMessage, ElMessageBox, ElSlider } from 'element-plus'
 import { ArrowLeft, CopyDocument, Delete, Edit, Picture, Upload, VideoCamera, WarningFilled } from '@element-plus/icons-vue'
 import { omniVideoAPI } from '@/api/omniVideo'
 import { videosAPI } from '@/api/videos'
@@ -319,6 +329,7 @@ import GenerationFailureDetails from '@/components/GenerationFailureDetails.vue'
 import { beginAssetPointerDrag, shouldSuppressAssetClick } from '@/utils/assetPointerDrag'
 
 const componentProps = defineProps({
+  project: { type: Object, default: null },
   projectEpisodeId: { type: [Number, String], default: null },
   projectDramaId: { type: [Number, String], default: null },
   embedded: { type: Boolean, default: false },
@@ -327,6 +338,9 @@ const emit = defineEmits(['reordered', 'changed'])
 const route = useRoute()
 const assets = ref([]), capabilities = ref([]), jobs = ref([]), sequence = ref(null), shots = ref([]), activeShotId = ref(null), projects = ref([]), freeProjectId = ref(null)
 const workspaceReady = ref(false)
+const workspaceError = ref('')
+let workspaceVersion = 0
+const openingShotId = ref(null)
 const mobileWorkspaceTab = ref('stage')
 // Development status previews are opt-in so normal entry into Omni creation
 // does not expose fake progress/error controls in the real workbench.
@@ -489,6 +503,7 @@ let activeShotEditBaseline
 let displayedGenerationState = []
 let activeGenerationEditState = []
 let shotSelectionRevision = 0
+let shotOpenRevision = 0
 let shotHistoryRevision = 0
 let applyingRemoteInputs = false
 let collaborationRefresh = null
@@ -944,11 +959,14 @@ function projectShot(storyboard) {
   const rawStatus = storyboard.status
   return {
     ...rest,
-    editBaseline: { ...JSON.parse(JSON.stringify(storyboard)), __projectId: projectDramaId.value, __projectRevision: projectSnapshot('storyboards', storyboard.id)?.__projectRevision },
+    ...(storyboard.prompt_summary ? {} : {
+      prompt_summary: false,
+      editBaseline: { ...JSON.parse(JSON.stringify(storyboard)), __projectId: projectDramaId.value, __projectRevision: projectSnapshot('storyboards', storyboard.id)?.__projectRevision },
+      prompt: storyboard.universal_segment_text || storyboard.video_prompt || '',
+      prompt_document: storyboard.omni_prompt_document || promptDocumentFor(storyboard.universal_segment_text || storyboard.video_prompt || '', assetIds),
+    }),
     video_url: videoUrl,
     status: videoUrl && ['pending', 'draft', '', null, undefined].includes(rawStatus) ? 'completed' : rawStatus,
-    prompt: storyboard.universal_segment_text || storyboard.video_prompt || '',
-    prompt_document: storyboard.omni_prompt_document || promptDocumentFor(storyboard.universal_segment_text || storyboard.video_prompt || '', assetIds),
     assets: assetIds.map((asset_id) => ({ asset_id, usage: asset_id === firstFrameId ? 'first_frame' : asset_id === lastFrameId ? 'last_frame' : usage[asset_id] || 'reference' })),
     settings: {
       model: storyboard.video_model === 'auto' ? '' : (storyboard.video_model || ''), creation_mode: storyboard.omni_creation_mode || 'multi_reference', asset_selection_policy: storyboard.omni_asset_send_policy || 'all_selected',
@@ -964,8 +982,9 @@ function applyGenerationContract(contract) {
   displayedGenerationState = mergeGenerationState(displayedGenerationState, contract)
   masterShotId.value = contract.master_storyboard_id || contract.storyboards?.[0]?.id || masterShotId.value
   const modes = { ...generationModes.value }
+  const shotsById = new Map(shots.value.map(shot => [Number(shot.id), shot]))
   for (const item of contract.storyboards || (contract.effective ? [contract] : [])) {
-    const shot = shots.value.find((candidate) => Number(candidate.id) === Number(item.id))
+    const shot = shotsById.get(Number(item.id))
     modes[item.id] = item.mode || (Number(item.id) === Number(masterShotId.value) ? 'master' : 'inherited')
     if (shot && item.effective) shot.settings = {
       ...(shot.settings || {}), model: item.effective.video_model === 'auto' ? '' : item.effective.video_model,
@@ -977,10 +996,12 @@ function applyGenerationContract(contract) {
 
 async function restoreCurrentShotMaster() {
   if (!isProjectMode.value || !currentShot.value) return
+  const shotId = activeShotId.value
+  const selection = shotOpenRevision
   try {
-    const result = await storyboardsAPI.clearGenerationSettingsOverrides(currentShot.value.id)
+    await storyboardsAPI.clearGenerationSettingsOverrides(shotId)
     applyGenerationContract(await storyboardsAPI.getEpisodeGenerationSettings(projectEpisodeId.value))
-    loadShot(shots.value.find((shot) => Number(shot.id) === Number(result.id)) || currentShot.value)
+    if (selection === shotOpenRevision && shotId === activeShotId.value) await openShot(currentShot.value)
     ElMessage.success('已同步为首镜参数')
   } catch (error) { ElMessage.error(error.message || '同步首镜参数失败') }
 }
@@ -1000,10 +1021,10 @@ function openMediaLibrary() {
   })
 }
 function loadProjectStoryboards() {
-  return dramaAPI.getStoryboards(projectEpisodeId.value, { include_video_posters: 1 })
+  return dramaAPI.getStoryboardSummaries(projectEpisodeId.value)
 }
 async function refreshProjectShots(preferredId = activeShotId.value, { light = false } = {}) {
-  const selection = shotSelectionRevision
+  const selection = shotOpenRevision
   const [result, generationContract] = await Promise.all([
     loadProjectStoryboards(), storyboardsAPI.getEpisodeGenerationSettings(projectEpisodeId.value),
   ])
@@ -1021,8 +1042,9 @@ async function refreshProjectShots(preferredId = activeShotId.value, { light = f
     return shot
   })
   applyGenerationContract(generationContract)
-  const target = findShotById(shots.value, selection === shotSelectionRevision ? preferredId : activeShotId.value) || shots.value[0]
-  if (target && (!light || target.id !== activeShotId.value)) loadShot(target)
+  if (openingShotId.value != null && findShotById(shots.value, openingShotId.value)) return
+  const target = findShotById(shots.value, selection === shotOpenRevision ? preferredId : activeShotId.value) || shots.value[0]
+  if (target && (!light || target.id !== activeShotId.value)) await openShot(target)
   else if (!target) activeShotId.value = null
 }
 async function refreshCollaboration() {
@@ -1035,13 +1057,12 @@ async function refreshCollaboration() {
       collaborationRefreshPending = false
       const shotId = activeShotId.value
       const readBaseline = JSON.stringify(activeShotEditBaseline)
-      const result = await loadProjectStoryboards()
-      const media = await loadProjectScopedAssets()
+      if (!shotId || !activeShotEditBaseline) continue
+      const [remote, media] = await Promise.all([storyboardsAPI.getForWorkbench(shotId), loadProjectScopedAssets()])
       if (pollLifecycleStopped) return
       if (shotSavesPending) { collaborationRefreshPending = true; return }
       if (Number(shotId) !== Number(activeShotId.value) || reproductionMode.value) continue
       if (readBaseline !== JSON.stringify(activeShotEditBaseline)) { collaborationRefreshPending = true; continue }
-      const remote = (result?.storyboards || []).find(item => Number(item.id) === Number(shotId))
       if (!remote || !activeShotEditBaseline) continue
       applyingRemoteInputs = true
       try {
@@ -1074,7 +1095,10 @@ async function refreshCollaboration() {
           baseline.omni_prompt_document = structuredClone(remote.omni_prompt_document)
         }
         const index = shots.value.findIndex(shot => Number(shot.id) === Number(shotId))
-        if (index >= 0) shots.value[index] = { ...shots.value[index], ...projectShot(remote), video_url: shots.value[index].video_url }
+        if (index >= 0) {
+          const previous = shots.value[index]
+          shots.value[index] = { ...previous, ...projectShot(remote), video_url: previous.video_url, poster_local_path: previous.poster_local_path || remote.poster_local_path }
+        }
         await nextTick()
       } finally { applyingRemoteInputs = false }
     }
@@ -1084,13 +1108,14 @@ async function refreshCollaboration() {
   })
   return collaborationRefresh
 }
-async function ensureProjectResourceAssets(project, mediaItems) {
+async function ensureProjectResourceAssets(project, mediaItems, active) {
   const all = (mediaItems || []).filter((asset) => asset && Number.isFinite(Number(asset.id)))
   const groups = [
     ['character', project?.characters || []], ['scene', project?.scenes || []], ['prop', project?.props || []],
   ]
   for (const [kind, entries] of groups) {
     for (const entry of entries) {
+      if (!active()) return
       const localPath = entry?.local_path || null
       const url = entry?.image_url || null
       if (!localPath && !url) continue
@@ -1102,13 +1127,16 @@ async function ensureProjectResourceAssets(project, mediaItems) {
         const asset = await omniVideoAPI.linkProjectResource({
           drama_id: projectDramaId.value, resource_type: kind, resource_id: entry.id,
         })
-        if (asset) all.unshift(asset)
+        if (!active()) return
+        if (asset && !assets.value.some(item => Number(item.id) === Number(asset.id))) {
+          all.unshift(asset)
+          assets.value.unshift({ ...asset, usage: 'reference' })
+        }
       } catch (_) {
         // 单个实体同步失败不阻塞其余素材和分镜工作台加载。
       }
     }
   }
-  return all
 }
 
 async function loadAllAssets(params = {}) {
@@ -1116,7 +1144,8 @@ async function loadAllAssets(params = {}) {
   let page = 1
   let total = Infinity
   while (items.length < total) {
-    const result = await omniVideoAPI.assets({ ...params, page, page_size: 100 })
+    if (pollLifecycleStopped) break
+    const result = await omniVideoAPI.assets({ ...params, page, page_size: 100 }, { timeout: 15000 })
     const batch = (result?.items || []).filter((asset) => asset && Number.isFinite(Number(asset.id)))
     items.push(...batch)
     total = Number(result?.pagination?.total ?? items.length)
@@ -1203,7 +1232,7 @@ async function applyProductionReproduction() {
   if (!replay || Number(replay.drama_id) !== Number(projectDramaId.value) || Number(replay.episode_id) !== Number(projectEpisodeId.value)) throw new Error('失败快照与当前项目或剧集不匹配')
   const target = shots.value.find((shot) => Number(shot.id) === Number(replay.storyboard_id))
   if (!target) throw new Error('失败快照对应的镜头已删除，不能在制作台复现')
-  loadShot(target)
+  if (!await openShot(target)) return
   await nextTick()
   loadingShot.value = true
   const originalAssets = {}
@@ -1257,7 +1286,7 @@ async function copyReproductionPrompt() {
     ElMessage.success('完整提示词已复制')
   } catch (_) { ElMessage.error('复制失败，请在提示词框中手动复制') }
 }
-async function exitReproduction() {
+async function exitReproduction({ reload = true } = {}) {
   clearTimeout(saveTimer)
   if (reproductionMode.value?.standalone) {
     reproductionMode.value = null
@@ -1274,7 +1303,7 @@ async function exitReproduction() {
   assets.value = assets.value.filter((asset) => !asset.replay_snapshot)
   await router.replace({ query })
   const target = currentShot.value
-  if (target) loadShot(target)
+  if (target && reload) await openShot(target)
 }
 async function hideHistoryJob(job) {
   try {
@@ -1299,6 +1328,8 @@ async function loadFreeScopedAssets() {
 }
 
 function loadShot(shot) {
+  shotOpenRevision += 1
+  openingShotId.value = null
   const draft = shotDrafts.get(shot.id)
   activeShotEditBaseline = draft?.editBaseline || (shot.editBaseline && JSON.parse(JSON.stringify(shot.editBaseline)))
   activeGenerationEditState = draft?.generationBaseline || JSON.parse(JSON.stringify(displayedGenerationState))
@@ -1382,17 +1413,70 @@ async function loadShotHistory(shot) {
     jobs.filter((job) => activeGenerationStatuses.has(job.status)).forEach((job) => poll(job.id))
   } catch (error) { if (isCurrent()) ElMessage.warning(error?.message || '当前镜头的生成记录加载失败，请稍后刷新') }
 }
+async function openShot(shot, { switching = false } = {}) {
+  const revision = ++shotOpenRevision
+  const isCurrent = () => !pollLifecycleStopped && revision === shotOpenRevision
+  openingShotId.value = shot.id
+  try {
+    if (switching && reproductionMode.value) await exitReproduction({ reload: false })
+    let target = shot
+    if (isProjectMode.value) {
+      // A quick return to a shot can overlap its save-on-switch. Read after that save settles.
+      const pendingSave = queuedDraftSaves.get(shotDrafts.get(shot.id))
+      if (pendingSave) await pendingSave.catch(() => {})
+      if (!isCurrent()) return false
+      const detail = await storyboardsAPI.getForWorkbench(shot.id)
+      const latest = findShotById(shots.value, shot.id)
+      if (!isCurrent() || !latest || (switching && creating.value)) return false
+      target = projectShot(detail)
+      if (latest.active_video_generation_id === target.active_video_generation_id
+        && latest.playback_video_generation_id === target.playback_video_generation_id) {
+        target.poster_local_path ||= latest.poster_local_path
+      }
+      // The episode contract supplies effective inherited settings for list rows.
+      const effective = displayedGenerationState.find(row => row?.[0] === Number(target.id))
+      if (effective && latest.updated_at === detail.updated_at) {
+        const [, , model, duration, resolution, aspect_ratio, upscale_resolution, target_fps] = effective
+        Object.assign(target.settings, { model: model === 'auto' ? '' : model, duration, resolution, aspect_ratio, upscale_resolution, target_fps })
+      }
+      const index = shots.value.findIndex(item => item.id === latest.id)
+      shots.value[index] = target
+    }
+    if (!isCurrent()) return false
+    if (switching) {
+      saveShotInBackground()
+      playOnSelection.value = true
+    }
+    loadShot(target)
+    return true
+  } catch (error) {
+    if (isCurrent()) ElMessage.error(error.message || '镜头提示词加载失败，请重试')
+    return false
+  } finally {
+    if (isCurrent()) openingShotId.value = null
+  }
+}
 async function selectShot(shot) {
   if (creating.value) return false
   const requestedShotId = shot?.id
-  if (Number(requestedShotId) === Number(activeShotId.value)) { playOnSelection.value = true; return true }
-  if (reproductionMode.value) await exitReproduction()
+  if (isProjectMode.value && storyboardTarget(route.hash) !== Number(requestedShotId)) {
+    // Wait for the hash watcher to open the full shot before copying or editing it.
+    if (reproductionMode.value) await exitReproduction({ reload: false })
+    if (pollLifecycleStopped) return false
+    const failure = await router.replace({ query: route.query, hash: `#sb-${requestedShotId}` })
+    if (failure || storyboardTarget(route.hash) !== Number(requestedShotId)) return false
+    await linkedShotRead
+    return !pollLifecycleStopped && Number(activeShotId.value) === Number(requestedShotId)
+  }
   const target = findShotById(shots.value, requestedShotId)
   if (!target) return false
-  saveShotInBackground()
-  playOnSelection.value = true
-  loadShot(target)
-  return true
+  if (target.id === activeShotId.value) {
+    shotOpenRevision += 1
+    openingShotId.value = null
+    playOnSelection.value = true
+    return true
+  }
+  return openShot(target, { switching: true })
 }
 async function saveStoryboardCharacters(characterIds) {
   const shotId = currentShot.value?.id
@@ -1632,7 +1716,7 @@ async function removeShot(shot) {
     if (error !== 'cancel' && error !== 'close' && error?.action !== 'cancel' && error?.action !== 'close') ElMessage.error(error?.message || '删除镜头失败')
   }
 }
-async function persistShotOrder(list) { const previous = shots.value; shots.value = list; try { const result = isProjectMode.value ? await storyboardsAPI.reorder({ episode_id: projectEpisodeId.value, ids: list.map((shot) => shot.id) }) : await omniVideoAPI.reorderShots(sequence.value.id, list.map((shot) => shot.id)); shots.value = isProjectMode.value ? (result?.storyboards || []).map((item) => { const remote = projectShot(item); const local = list.find((shot) => Number(shot.id) === Number(remote.id)); if (!local) return remote; const localAssets = new Map((local.assets || []).map((asset) => [Number(asset.asset_id), asset])); return { ...remote, video_url: local.video_url || remote.video_url, poster_local_path: local.poster_local_path || remote.poster_local_path, status: local.video_url && ['pending', 'draft', '', null, undefined].includes(remote.status) ? 'completed' : remote.status, prompt: local.prompt, prompt_document: local.prompt_document, settings: local.settings, assets: remote.assets.map((asset) => ({ ...asset, ...localAssets.get(Number(asset.asset_id)) })) } }) : result; if (isProjectMode.value) emit('reordered') } catch (error) { shots.value = previous; ElMessage.error(error.message || '镜头排序保存失败') } }
+async function persistShotOrder(list) { const previous = shots.value; shots.value = list; try { const result = isProjectMode.value ? await storyboardsAPI.reorder({ episode_id: projectEpisodeId.value, ids: list.map((shot) => shot.id) }, { view: 'summary' }) : await omniVideoAPI.reorderShots(sequence.value.id, list.map((shot) => shot.id)); shots.value = isProjectMode.value ? (result?.storyboards || []).map((item) => { const remote = projectShot(item); const local = list.find((shot) => Number(shot.id) === Number(remote.id)); if (!local) return remote; const localAssets = new Map((local.assets || []).map((asset) => [Number(asset.asset_id), asset])); return { ...remote, video_url: local.video_url || remote.video_url, poster_local_path: local.poster_local_path || remote.poster_local_path, status: local.video_url && ['pending', 'draft', '', null, undefined].includes(remote.status) ? 'completed' : remote.status, prompt: local.prompt, prompt_document: local.prompt_document, settings: local.settings, assets: remote.assets.map((asset) => ({ ...asset, ...localAssets.get(Number(asset.asset_id)) })) } }) : result; if (isProjectMode.value) emit('reordered') } catch (error) { shots.value = previous; ElMessage.error(error.message || '镜头排序保存失败') } }
 async function dropShot(targetId) { if (!draggedShotId.value || draggedShotId.value === targetId) return; const list = [...shots.value]; const from = list.findIndex((shot) => shot.id === draggedShotId.value), to = list.findIndex((shot) => shot.id === targetId); const [moved] = list.splice(from, 1); list.splice(to, 0, moved); draggedShotId.value = null; await persistShotOrder(list) }
 function selectRelative(offset) { const target = shots.value[activeShotIndex.value + offset]; if (target) selectShot(target) }
 function onShotListWheel(event) {
@@ -1821,8 +1905,10 @@ async function poll(id) {
       await waitForVisiblePolling()
       if (pollLifecycleStopped) return
       await new Promise((resolve) => setTimeout(resolve, 4000))
+      if (pollLifecycleStopped) return
       try {
         const data = await omniVideoAPI.get(id)
+        if (pollLifecycleStopped) return
         const job = normalizeJob(data)
         failures = 0
         replacePolledJob(id, job)
@@ -1857,11 +1943,19 @@ watch(prompt, () => { if (collaborativePrompt.applyingRemote) return; persistCur
 watch(activeShotId, () => { previewVideoError.value = false; previewVideoProgress.value = false })
 watch([model, aspectRatio, duration, resolution, upscaleResolution, targetFps], () => { if (isProjectMode.value && !loadingShot.value && !applyingRemoteInputs) { projectGenerationDirty.value = true; projectGenerationRevision += 1 } persistCurrentPromptDraft(); scheduleSave() })
 watch([creationMode, audioStrategy, keepOriginalAudio, audioVolume, audioFadeSeconds], () => { persistCurrentPromptDraft(); scheduleSave() })
-watch(chosenAssets, () => { persistCurrentPromptDraft(); scheduleSave() }, { deep: true })
-watch([assetScope, freeProjectId], async () => {
-  if (isProjectMode.value) return
+// Indexing more library assets must not mark an untouched shot dirty. Track
+// only the ordered selection fields that are persisted with the shot.
+watch(
+  () => JSON.stringify(chosenAssets.value.map(asset => [asset.id, assetDisplayName(asset), asset.type, asset.usage])),
+  () => { persistCurrentPromptDraft(); scheduleSave() },
+)
+watch([assetScope, freeProjectId], async (scope, previous, onCleanup) => {
+  if (isProjectMode.value || !workspaceReady.value) return
+  let stale = false
+  onCleanup(() => { stale = true })
   try {
     const media = await loadFreeScopedAssets()
+    if (stale || pollLifecycleStopped) return
     assets.value = (media.items || []).filter((item) => item && Number.isFinite(Number(item.id))).map((item) => ({ ...item, usage: item.type === 'image' ? 'reference' : item.type === 'video' ? 'motion' : 'ambience' }))
     const available = new Set(assets.value.map((item) => Number(item.id)))
     selectedOrder.value = selectedOrder.value.filter((id) => available.has(Number(id)))
@@ -1871,39 +1965,128 @@ watch([assetScope, freeProjectId], async () => {
 function flushPromptBeforePageHide() { saveShotInBackground() }
 function onPromptVisibilityChange() { if (document.visibilityState === 'hidden') flushPromptBeforePageHide() }
 onBeforeUnmount(() => { pollLifecycleStopped = true; pendingPollVisibilityResumes.forEach((resume) => resume()); clearTimeout(saveTimer); clearTimeout(wheelShotTimer); window.clearTimeout(mediaLayerTransitionTimer); window.clearInterval(generationClockTimer); window.removeEventListener('pagehide', flushPromptBeforePageHide); document.removeEventListener('visibilitychange', onPromptVisibilityChange); flushPromptBeforePageHide() })
-onMounted(async () => {
+onMounted(() => {
   pollLifecycleStopped = false
   generationClockTimer = window.setInterval(() => { generationClock.value = Date.now() }, 60_000)
   window.addEventListener('pagehide', flushPromptBeforePageHide)
   document.addEventListener('visibilitychange', onPromptVisibilityChange)
+  void loadWorkspace()
+})
+
+function focusLinkedShot() {
+  nextTick(() => shotListRef.value?.querySelector('[aria-current="true"]')?.scrollIntoView({ block: 'nearest' }))
+}
+function linkedShot(hash) {
+  const id = storyboardTarget(hash)
+  if (!id) return null
+  const target = findShotById(shots.value, id)
+  if (target) return target
+  const fallback = currentShot.value || shots.value[0]
+  ElMessage.warning(fallback ? '链接中的镜头已不存在，已定位到可用镜头' : '链接中的镜头已不存在')
+  const query = { ...route.query }
+  if (embedded.value) query.stage = 'storyboard'
+  router.replace({ query, hash: fallback ? `#sb-${fallback.id}` : '' }).catch(() => {})
+  return fallback
+}
+let linkedShotRead
+watch(() => route.hash, async hash => {
+  if (!workspaceReady.value || !isProjectMode.value || reproductionMode.value) return
+  const target = linkedShot(hash)
+  if (!target || Number(target.id) !== storyboardTarget(hash)) return
+  const read = linkedShotRead = selectShot(target)
+  const opened = await read
+  if (pollLifecycleStopped || read !== linkedShotRead || route.hash !== hash) return
+  if (opened) focusLinkedShot()
+  else if (activeShotId.value) router.replace({ query: route.query, hash: `#sb-${activeShotId.value}` }).catch(() => {})
+})
+
+async function loadWorkspace() {
+  const version = ++workspaceVersion
+  const active = () => !pollLifecycleStopped && version === workspaceVersion
+  workspaceReady.value = false
+  workspaceError.value = ''
   try {
     if (!isProjectMode.value && route.query.replay_generation_id) {
       await loadStandaloneProductionReproduction()
       return
     }
+    // The editor has its own shot history. Account-wide history and project
+    // choices can arrive independently and must not replace newer local jobs.
+    omniVideoAPI.list({}, { timeout: 15000 }).then(history => {
+      if (!active()) return
+      const known = new Set(jobs.value.map(job => String(job.id)))
+      const incoming = (history || []).map(normalizeJob).filter(job => !known.has(String(job.id)))
+      jobs.value.push(...incoming)
+      incoming.filter(job => activeGenerationStatuses.has(job.status)).forEach(job => poll(job.id))
+    }).catch(() => { /* The current shot loads its own history. */ })
     if (isProjectMode.value) {
-      const [media, caps, history, limits, boards, project, generationContract] = await Promise.all([loadProjectScopedAssets(), omniVideoAPI.capabilities(), omniVideoAPI.list(), omniVideoAPI.uploadLimits(), loadProjectStoryboards(), dramaAPI.get(projectDramaId.value), storyboardsAPI.getEpisodeGenerationSettings(projectEpisodeId.value)])
-      if (pollLifecycleStopped) return
-      projectVoiceCharacters.value = (project?.characters || []).filter(character => character?.id)
-      const allAssets = await ensureProjectResourceAssets(project, media.items || [])
-      if (pollLifecycleStopped) return
-      assets.value = allAssets.filter(Boolean).map((item) => ({ ...item, usage: item.type === 'image' ? 'reference' : item.type === 'video' ? 'motion' : 'ambience' }))
-      capabilities.value = caps || []; uploadLimits.value = limits || null; jobs.value = (history || []).map(normalizeJob); jobs.value.filter((job) => activeGenerationStatuses.has(job.status)).forEach((job) => poll(job.id))
+      const projectRead = Number(componentProps.project?.id) === projectDramaId.value
+        ? componentProps.project : dramaAPI.getStoryboardSummaryProject(projectDramaId.value)
+      const [media, caps, limits, project, generationContract] = await Promise.all([
+        loadProjectScopedAssets(), omniVideoAPI.capabilities(), omniVideoAPI.uploadLimits(),
+        projectRead, storyboardsAPI.getEpisodeGenerationSettings(projectEpisodeId.value),
+      ])
+      if (!active()) return
+      if (!project?.episodes?.some(episode => Number(episode.id) === projectEpisodeId.value)) {
+        throw new Error('链接中的剧集不属于当前项目，请从项目中重新进入')
+      }
+      projectVoiceCharacters.value = (project.characters || []).filter(character => character?.id)
+      // Resolve saved selections from the existing library first. Mapping new
+      // project resources is independent of opening a previously saved shot.
+      assets.value = media.items.filter(Boolean).map((item) => ({ ...item, usage: item.type === 'image' ? 'reference' : item.type === 'video' ? 'motion' : 'ambience' }))
+      capabilities.value = caps || []
+      uploadLimits.value = limits || null
       sequence.value = { id: projectEpisodeId.value, name: `项目剧集 ${projectEpisodeId.value}` }
-      shots.value = (boards?.storyboards || []).map(board => projectShot(board))
+      const episode = project?.episodes?.find(item => Number(item.id) === projectEpisodeId.value)
+      const boards = episode?.storyboards || (await loadProjectStoryboards())?.storyboards || []
+      if (!active()) return
+      shots.value = boards.map(projectShot)
       applyGenerationContract(generationContract)
-      if (shots.value[0]) loadShot(shots.value[0])
-      await applyProductionReproduction()
+      if (route.query.replay_generation_id) {
+        await applyProductionReproduction()
+      } else {
+        const target = linkedShot(route.hash) || shots.value[0]
+        if (target && !await openShot(target) && active()) throw new Error('镜头详情加载失败，请重试')
+      }
+      if (active() && !reproductionMode.value && project.permissions?.can_edit !== false) {
+        void ensureProjectResourceAssets(project, media.items, active)
+      }
       return
     }
-    const baseRequests = [loadFreeScopedAssets(), omniVideoAPI.capabilities(), omniVideoAPI.list(), omniVideoAPI.uploadLimits(), dramaAPI.list({ page_size: 100 })]
+    dramaAPI.list({ page_size: 100 }, { timeout: 15000 }).then(result => {
+      if (active()) projects.value = result?.items || result || []
+    }).catch(() => { /* Project choices do not gate a standalone sequence. */ })
     const sequenceRequest = route.query.sequence_id ? omniVideoAPI.getSequence(route.query.sequence_id) : omniVideoAPI.defaultSequence()
-    const [media, caps, history, limits, projectResult, seq] = await Promise.all([...baseRequests, sequenceRequest])
-    assets.value = (media.items || []).filter((item) => item && Number.isFinite(Number(item.id))).map((item) => ({ ...item, usage: item.type === 'image' ? 'reference' : item.type === 'video' ? 'motion' : 'ambience' }))
-    projects.value = projectResult?.items || projectResult || []; capabilities.value = caps || []; uploadLimits.value = limits || null; jobs.value = (history || []).map(normalizeJob); jobs.value.filter((job) => activeGenerationStatuses.has(job.status)).forEach((job) => poll(job.id)); sequence.value = seq; if (Number(seq?.drama_id)) freeProjectId.value = Number(seq.drama_id); shots.value = seq.shots || []; if (shots.value[0]) loadShot(shots.value[0])
-  } catch (error) { ElMessage.error(error.message || '全能创作工作台加载失败') }
-  finally { workspaceReady.value = true; if (collaborationRefreshPending) void refreshCollaboration() }
-})
+    const [media, caps, limits, seq] = await Promise.all([
+      loadAllAssets({ scope: 'global', include_archived: 1 }), omniVideoAPI.capabilities(), omniVideoAPI.uploadLimits(), sequenceRequest,
+    ])
+    if (!active()) return
+    const projectId = Number(seq?.drama_id)
+    if (projectId) {
+      freeProjectId.value = projectId
+      const project = await loadAllAssets({ scope: 'project', drama_id: projectId, include_archived: 1 })
+      if (!active()) return
+      media.items.push(...project.items)
+    }
+    assets.value = media.items.map(item => ({ ...item, usage: item.type === 'image' ? 'reference' : item.type === 'video' ? 'motion' : 'ambience' }))
+    capabilities.value = caps || []
+    uploadLimits.value = limits || null
+    sequence.value = seq
+    shots.value = seq.shots || []
+    if (shots.value[0]) loadShot(shots.value[0])
+  } catch (error) {
+    if (active()) {
+      activeShotId.value = null
+      workspaceError.value = error.message || '全能创作工作台加载失败'
+    }
+  } finally {
+    if (active() && !workspaceError.value) {
+      workspaceReady.value = true
+      if (isProjectMode.value && storyboardTarget(route.hash)) focusLinkedShot()
+      if (collaborationRefreshPending) void refreshCollaboration()
+    }
+  }
+}
 onMounted(() => {
   // 媒体库的“用选中素材创作”会传递 assets=1,2,3；旧实现只识别单个
   // asset_id，导致批量带入这一条 P0 主链路表面可见但实际失效。
@@ -1911,10 +2094,23 @@ onMounted(() => {
     Number(route.query.asset_id),
     ...String(route.query.assets || '').split(',').map((id) => Number(id)),
   ].filter((id) => Number.isInteger(id) && id > 0))]
-  if (!importedIds.length) return
-  const stop = watch(assets, (items) => {
+  const mediaPath = route.query.media_url
+  if ((!importedIds.length && !mediaPath) || route.query.replay_generation_id) return
+  const stop = watch(workspaceReady, ready => {
+    if (!ready) return
+    stop()
+    // A canvas link may reference a local file already in the library. Never
+    // fetch or create assets from an arbitrary URL in a query string.
+    const items = assets.value
     const imported = importedIds.map((id) => items.find((item) => Number(item.id) === id)).filter(Boolean)
-    if (!imported.length) return
+    if (typeof mediaPath === 'string' && mediaPath.startsWith('/static/')) {
+      const item = items.find(asset => asset.local_path && assetUrl(asset) === mediaPath && asset.type === route.query.media_type)
+      if (item && !imported.includes(item)) imported.push(item)
+    }
+    if (!imported.length || !currentShot.value) {
+      ElMessage.warning('当前镜头没有可带入的素材，请确认素材已保存到当前素材库')
+      return
+    }
     let added = 0
     for (const asset of imported) {
       if (selected.value.has(asset.id)) continue
@@ -1923,8 +2119,7 @@ onMounted(() => {
       if (selected.value.size > before) added++
     }
     if (added) ElMessage.success(`已将 ${added} 个素材带入当前镜头`)
-    stop()
-  }, { deep: true })
+  })
 })
 
 // 供宿主页(FilmCreate)在 AI 生成分镜等外部流程中实时刷新镜头列表:

@@ -3,6 +3,8 @@ import assert from 'node:assert/strict'
 import { clearRouteChunkRetry, isRouteChunkError, recoverRouteChunk } from '../src/utils/routeChunkRecovery.js'
 
 test('missing route chunks retry the exact destination only once', t => {
+  let now = 1000
+  t.mock.method(Date, 'now', () => now)
   const values = new Map()
   const destinations = []
   const previousStorage = globalThis.sessionStorage
@@ -21,8 +23,12 @@ test('missing route chunks retry the exact destination only once', t => {
   assert.equal(isRouteChunkError(new Error('Failed to fetch dynamically imported module: /assets/FilmCreate-old.js')), true)
   assert.equal(isRouteChunkError(new Error('Unable to preload CSS for /assets/FilmCreate-old.css')), true)
   assert.equal(isRouteChunkError(new Error('API returned 503')), false)
+  assert.equal(recoverRouteChunk('//other.example'), false)
+  assert.equal(recoverRouteChunk('/\\other.example'), false)
+  assert.equal(recoverRouteChunk('https://other.example'), false)
   assert.equal(recoverRouteChunk('/film/21?stage=storyboard'), true)
   assert.deepEqual(destinations, ['/film/21?stage=storyboard'])
+  now += 60000
   assert.equal(recoverRouteChunk('/film/21?stage=storyboard'), false)
   clearRouteChunkRetry()
   assert.equal(recoverRouteChunk('/film/21?stage=storyboard'), true)

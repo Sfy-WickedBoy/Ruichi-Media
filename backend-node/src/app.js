@@ -224,13 +224,15 @@ function createApp() {
     app.use(express.static(webDist, { index: false }));
     app.get('/favicon.ico', (req, res) => {
       const fav = path.join(webDist, 'favicon.ico');
-      if (fs.existsSync(fav)) res.sendFile(fav);
+      if (fs.existsSync(fav)) res.sendFile('favicon.ico', { root: webDist });
       else res.status(404).end();
     });
     app.get('/{*splat}', (req, res, next) => {
       if (req.path.startsWith('/api')) return next();
       const indexHtml = path.join(webDist, 'index.html');
-      if (fs.existsSync(indexHtml)) res.sendFile(indexHtml);
+      // Check only the fixed filename for dotfiles. A hidden parent of the
+      // configured build directory must not make every SPA deep link a 404.
+      if (fs.existsSync(indexHtml)) res.sendFile('index.html', { root: webDist });
       else next();
     });
   } else {

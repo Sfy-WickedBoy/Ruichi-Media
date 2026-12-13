@@ -7,6 +7,7 @@ const safeJson = require('../utils/safeJson');
 const { safeParseAIJSON, extractJsonCandidate, repairTruncatedJsonArray, extractFirstArray } = safeJson;
 const loadConfig = require('../config').loadConfig;
 const angleService = require('./angleService');
+const { storyboardInputState, storyboardSummaryColumns } = require('./storyboardInputState');
 
 function safeParseJsonArray(value) {
   if (Array.isArray(value)) return value;
@@ -229,25 +230,38 @@ function buildFallbackUniversalSeedanceLine(sb, d, styleHint) {
   return line.replace(/\r?\n/g, ' ');
 }
 
-function getStoryboardsForEpisode(db, episodeId, storageRoot = null, { includeVideoPosters = false } = {}) {
-  const hasIdentity = require('./storyboardIdentityService').supportsIdentity(db);
-  const rows = dedupeStoryboardRowsByNumber(
-    db.prepare(
-      `SELECT * FROM storyboards WHERE episode_id = ? AND deleted_at IS NULL ORDER BY ${hasIdentity ? 'COALESCE(position, sort_order, storyboard_number - 1, id)' : 'sort_order, storyboard_number'}, id ASC`
-    ).all(episodeId)
-  );
-  const videoPosters = includeVideoPosters && rows.length
-    ? new Map(db.prepare(`
+function storyboardVideoPosters(db, episodeId) {
+  return new Map(db.prepare(`
       SELECT s.id, v.poster_local_path
       FROM storyboards s
       JOIN video_generations v ON v.id = s.active_video_generation_id AND v.storyboard_id = s.id
       WHERE s.episode_id = ? AND s.deleted_at IS NULL AND v.deleted_at IS NULL
         AND v.status = 'completed' AND v.local_path <> '' AND v.poster_local_path <> ''
-    `).all(episodeId).map(row => [row.id, row.poster_local_path]))
-    : null;
+    `).all(episodeId).map(row => [row.id, row.poster_local_path]));
+}
+
+function storyboardPlaybackFields(db, row, videoPosters, storageRoot = null) {
+  const playback = row.playback_video_generation_id
+    ? require('./videoService').playbackGeneration(db, row.playback_video_generation_id, storageRoot) : null;
+  return {
+    video_url: row.video_url || playback?.video_url || null,
+    active_video_generation_id: row.active_video_generation_id ?? null,
+    playback_video_generation_id: row.playback_video_generation_id ?? null,
+    poster_local_path: videoPosters?.get(row.id) || (row.video_url ? null : (playback?.poster_local_path || null)),
+  };
+}
+
+function getStoryboardsForEpisode(db, episodeId, storageRoot = null, { includeVideoPosters = false, view } = {}) {
+  const summary = view === 'summary';
+  const hasIdentity = require('./storyboardIdentityService').supportsIdentity(db);
+  const columns = summary ? storyboardSummaryColumns(db) : '*';
+  const rows = dedupeStoryboardRowsByNumber(
+    db.prepare(
+      `SELECT ${columns} FROM storyboards WHERE episode_id = ? AND deleted_at IS NULL ORDER BY ${hasIdentity ? 'COALESCE(position, sort_order, storyboard_number - 1, id)' : 'sort_order, storyboard_number'}, id ASC`
+    ).all(episodeId)
+  );
+  const videoPosters = includeVideoPosters && rows.length ? storyboardVideoPosters(db, episodeId) : null;
   return rows.map((r) => {
-    const playback = r.playback_video_generation_id
-      ? require('./videoService').playbackGeneration(db, r.playback_video_generation_id, storageRoot) : null;
     let background = null;
     if (r.scene_id != null) {
       const sceneRow = db.prepare('SELECT * FROM scenes WHERE id = ? AND deleted_at IS NULL').get(r.scene_id);
@@ -255,7 +269,7 @@ function getStoryboardsForEpisode(db, episodeId, storageRoot = null, { includeVi
     }
     return {
       id: r.id,
-      ...require('./storyboardInputState').storyboardInputState(r),
+      ...storyboardInputState(r, { summary }),
       storyboard_uid: r.storyboard_uid ?? null,
       episode_id: r.episode_id,
       scene_id: r.scene_id,
@@ -272,8 +286,8 @@ function getStoryboardsForEpisode(db, episodeId, storageRoot = null, { includeVi
       action: r.action,
       result: r.result,
       atmosphere: r.atmosphere,
-      image_prompt: r.image_prompt,
-      video_prompt: r.video_prompt,
+      ...(summary ? { prompt_summary: true } : { image_prompt: r.image_prompt, video_prompt: r.video_prompt }),
+      ...(view === 'full' ? { polished_prompt: r.polished_prompt ?? null } : {}),
       shot_type: r.shot_type,
       angle: r.angle,
       angle_h: r.angle_h ?? null,
@@ -283,17 +297,14 @@ function getStoryboardsForEpisode(db, episodeId, storageRoot = null, { includeVi
       segment_index: r.segment_index ?? 0,
       segment_title: r.segment_title ?? null,
       creation_mode: r.creation_mode === 'universal' ? 'universal' : 'classic',
-      universal_segment_text: r.universal_segment_text ?? null,
+      ...(summary ? {} : { universal_segment_text: r.universal_segment_text ?? null }),
       characters: (() => {
         if (!r.characters) return [];
         if (typeof r.characters !== 'string') return Array.isArray(r.characters) ? r.characters : [];
         try { return JSON.parse(r.characters); } catch (_) { return []; }
       })(),
       composed_image: r.composed_image,
-      video_url: r.video_url || playback?.video_url || null,
-      active_video_generation_id: r.active_video_generation_id ?? null,
-      playback_video_generation_id: r.playback_video_generation_id ?? null,
-      poster_local_path: videoPosters?.get(r.id) || (r.video_url ? null : (playback?.poster_local_path || null)),
+      ...storyboardPlaybackFields(db, r, videoPosters, storageRoot),
       audio_local_path: r.audio_local_path ?? null,
       narration_audio_local_path: r.narration_audio_local_path ?? null,
       status: r.status || 'pending',
@@ -1706,7 +1717,7 @@ function splitStoryboardByAudio(db, log, storyboardId) {
  * 分镜拖拽排序：按传入 ids 顺序重写 sort_order（0-based），不动 storyboard_number。
  * 校验所有分镜属于同一集，返回排序后的分镜列表。
  */
-function reorderStoryboards(db, log, episodeId, ids) {
+function reorderStoryboards(db, log, episodeId, ids, options) {
   const list = Array.isArray(ids) ? ids.map((id) => Number(id)).filter((id) => Number.isFinite(id) && id > 0) : [];
   if (!list.length) throw new Error('缺少分镜顺序列表');
   const rows = db.prepare('SELECT id, episode_id FROM storyboards WHERE id IN (' + list.map(() => '?').join(',') + ') AND deleted_at IS NULL').all(...list);
@@ -1719,7 +1730,7 @@ function reorderStoryboards(db, log, episodeId, ids) {
   if (wrongEpisode) throw new Error(`分镜 #${wrongEpisode.id} 不属于该集，无法排序`);
   db.transaction(() => require('./storyboardIdentityService').reindexEpisode(db, episodeId, list))();
   log.info('Storyboards reordered', { episode_id: episodeId, count: list.length });
-  return getStoryboardsForEpisode(db, episodeId);
+  return getStoryboardsForEpisode(db, episodeId, null, options);
 }
 
 module.exports = {
@@ -1729,6 +1740,8 @@ module.exports = {
   replaceStoryboardsAtomically,
   processStoryboardGeneration,
   getStoryboardsForEpisode,
+  storyboardVideoPosters,
+  storyboardPlaybackFields,
   reorderStoryboards,
   generateStoryboard,
   /** 与分镜入库时一致的「视频提示词」拼装（供经典模式润色等复用） */

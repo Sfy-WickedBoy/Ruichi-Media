@@ -22,7 +22,9 @@ function createDrama(db, log) {
 
 function getDrama(db, cfg) {
   return (req, res) => {
-    const drama = dramaService.getDrama(db, req.params.id, cfg?.storage?.base_url);
+    const drama = dramaService.getDrama(db, req.params.id, cfg?.storage?.base_url, {
+      storyboardSummary: req.query.storyboard_view === 'summary',
+    });
     if (!drama) return response.notFound(res, '剧本不存在');
     response.success(res, require('../services/projectAccessService').decorate(db, drama, req.auth.id));
   };
@@ -35,6 +37,7 @@ function listDramas(db, log) {
     const status = req.query.status || '';
     const genre = req.query.genre || '';
     const keyword = req.query.keyword || '';
+    const summary = req.query.view === 'summary';
     try {
       const { dramas, total, page: p, pageSize: ps } = dramaService.listDramas(db, {
         page,
@@ -44,8 +47,11 @@ function listDramas(db, log) {
         keyword,
         owner_user_id: req.auth.id,
         membership: req.query.membership,
+        summary,
       });
-      response.successWithPagination(res, require('../services/projectAccessService').decorateMany(db, dramas, req.auth.id), total, p, ps);
+      const projects = require('../services/projectAccessService').decorateMany(db, dramas, req.auth.id);
+      const items = summary ? projects.map(({ members, revision, ...project }) => project) : projects;
+      response.successWithPagination(res, items, total, p, ps);
     } catch (err) {
       log.errorw('List dramas failed', { error: err.message });
       response.internalError(res, '获取列表失败');

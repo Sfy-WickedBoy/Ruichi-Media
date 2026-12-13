@@ -2,7 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
 import { parse, compileScript } from '@vue/compiler-sfc'
-import { computed, isReactive, reactive, ref, toRaw } from 'vue'
+import { computed, isReactive, nextTick, reactive, ref, toRaw, watch } from 'vue'
 import { resolveAssetReferences } from '../src/utils/assetMentions.js'
 
 // Execute the view's real copy handlers; only persistence and shot loading are faked.
@@ -14,6 +14,32 @@ const handlerSource = handlers.map(name => {
   assert.ok(node, `missing handler ${name}`)
   return descriptor.scriptSetup.content.slice(node.start, node.end)
 }).join('\n')
+test('background library indexing leaves saved shots clean while changing usage or order persists edits', async () => {
+  const source = descriptor.scriptSetup.content
+  const watcher = scriptSetupAst.find(node => node.expression?.callee?.name === 'watch'
+    && source.slice(node.start, node.end).includes('chosenAssets.value'))
+  assert.ok(watcher)
+  const assets = ref([{ id: 1, name: 'A', usage: 'reference' }, { id: 2, name: 'B', usage: 'reference' }])
+  const order = ref([1, 2])
+  const chosen = computed(() => order.value.map(id => assets.value.find(asset => asset.id === id)))
+  let drafts = 0
+  let saves = 0
+  const start = new Function('watch', 'chosenAssets', 'assetDisplayName', 'persistCurrentPromptDraft', 'scheduleSave',
+    'return ' + source.slice(watcher.start, watcher.end))
+  const stop = start(watch, chosen, asset => asset.name, () => drafts++, () => saves++)
+  try {
+    assets.value.unshift({ id: 3, name: 'new library item' })
+    await nextTick()
+    assert.deepEqual([drafts, saves], [0, 0])
+    chosen.value[0].usage = 'first_frame'
+    await nextTick()
+    assert.deepEqual([drafts, saves], [1, 1])
+    order.value.reverse()
+    await nextTick()
+    assert.deepEqual([drafts, saves], [2, 2])
+  } finally { stop() }
+})
+
 const jsonCopy = value => JSON.parse(JSON.stringify(value))
 const initialSettings = {
   model: 'test-video-model', creationMode: 'first_last_frame', aspectRatio: '9:16', duration: 12,

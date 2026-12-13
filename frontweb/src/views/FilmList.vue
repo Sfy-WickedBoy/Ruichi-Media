@@ -8,7 +8,11 @@
     <input ref="importFileInput" type="file" accept=".zip" style="display:none" @change="onImportFile" />
 
     <main class="main">
-      <div v-loading="loading" class="projects-wrap" :class="{ 'showing-records': recordsOpen }">
+      <div class="projects-wrap" :class="{ 'showing-records': recordsOpen }">
+        <div v-if="workspaceFailures.length" class="workspace-feedback">
+          <span role="status">暂未加载{{ workspaceFailures.join('、') }}</span>
+          <button type="button" :disabled="workspacePending.length > 0" @click="retryWorkspaceFailures">重试</button>
+        </div>
         <section class="media-stage" aria-labelledby="media-stage-title">
           <div class="media-canvas" aria-hidden="true">
             <template v-if="heroVideos.length"><video v-for="video in heroVideos" :key="video.key" :ref="element => setHeroVideoElement(video.key, element)" :src="video.url" muted playsinline preload="auto" :class="{ 'hero-video-layer': true, 'is-ready': !!heroVideoReady[video.key], 'is-current': video.key === displayedHeroVideoKey, 'is-incoming': video.key === incomingHeroVideoKey }" @loadeddata="markHeroVideoReady(video, $event)" @canplay="markHeroVideoReady(video, $event)" @timeupdate="maybeAdvanceHeroVideo(video, $event)" @ended="finishHeroVideo(video)" @error="discardHeroVideo(video)"></video></template>
@@ -20,6 +24,8 @@
             <template v-if="focusRecord">
               <p class="focus-current"><span>继续制作</span><b :title="focusRecord.title">{{ focusRecord.title }}</b><em>{{ focusRecord.meta }}</em></p>
             </template>
+            <p v-else-if="projectListsPending" class="focus-current focus-current--empty" role="status">正在读取项目…</p>
+            <p v-else-if="projectListsFailed" class="focus-current focus-current--empty">项目记录暂未加载完整。</p>
             <p v-else class="focus-current focus-current--empty">从新建短剧开始你的项目。</p>
           <div class="stage-actions">
             <el-button v-if="focusRecord" type="primary" size="large" @click="openRecord(focusRecord)">继续制作</el-button>
@@ -31,9 +37,9 @@
             <button type="button" aria-label="下一段视频" @click="advanceHeroVideo">→</button>
           </div>
             <dl class="stage-data" aria-label="工作台数据">
-              <div><dt>{{ dramas.length }}</dt><dd>短剧项目</dd></div>
-              <div><dt>{{ omniProjects.length }}</dt><dd>全能制作</dd></div>
-              <div><dt>{{ workspaceAssets.length }}</dt><dd>媒体素材</dd></div>
+              <div><dt>{{ workspaceCount('短剧项目', dramas.length) }}</dt><dd>短剧项目</dd></div>
+              <div><dt>{{ workspaceCount('全能制作', omniProjects.length) }}</dt><dd>全能制作</dd></div>
+              <div><dt>{{ workspaceCount('媒体素材', workspaceAssets.length) }}</dt><dd>媒体素材</dd></div>
             </dl>
           </div>
           <button type="button" class="records-jump" :aria-expanded="recordsOpen" aria-controls="creation-records" @click="recordsOpen = !recordsOpen">
@@ -68,6 +74,8 @@
                 </div>
               </article>
             </div>
+            <div v-else-if="projectListsPending" class="record-no-result" role="status">正在读取项目…</div>
+            <div v-else-if="projectListsFailed" class="record-no-result">项目记录暂未加载完整。</div>
             <div v-else-if="recordFilter === 'board' && !recordQuery && !creativeBoards.length" class="record-no-result"><b>还没有画布</b><span>新建一张纯画布，从素材出发自由生成视频。</span><el-button type="primary" @click="createBoard">新建画布</el-button></div>
             <div v-else class="record-no-result"><b>没有匹配的创作记录</b><span>换一个关键词或筛选类型。</span></div>
           </aside>
@@ -307,7 +315,7 @@
 import { computed, ref, nextTick, onBeforeUnmount, onMounted, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { Delete, PictureFilled } from '@element-plus/icons-vue'
+import { Delete, PictureFilled, Plus } from '@element-plus/icons-vue'
 import AppHeader from '@/components/ui/AppHeader.vue'
 import SiteIcpLink from '@/components/SiteIcpLink.vue'
 import { dramaAPI } from '@/api/drama'
@@ -315,9 +323,8 @@ import { loadAllProjects } from '@/utils/projectList'
 import { characterLibraryAPI } from '@/api/characterLibrary'
 import { sceneLibraryAPI } from '@/api/sceneLibrary'
 import { propLibraryAPI } from '@/api/propLibrary'
-import AIConfigContent from '@/components/AIConfigContent.vue'
+import AIConfigContent from '@/components/LazyAIConfig'
 import { uploadAPI } from '@/api/upload'
-import { aiAPI } from '@/api/ai'
 import { imagesAPI } from '@/api/images'
 import { taskAPI } from '@/api/task'
 import { omniVideoAPI } from '@/api/omniVideo'
@@ -337,7 +344,10 @@ function applyRouteIntent() {
   if (query.new === '1') showNewDialog.value = true
   else if (query.import === '1') triggerImport()
   else if (query.deleted === '1') manageDeletedOmniProjects()
-  else if (query.config === '1' && isAdmin) showAiConfigDialog.value = true
+  else if (query.config === '1') {
+    if (!isAdmin) return
+    showAiConfigDialog.value = true
+  }
   else if (query.assets === 'characters') showCharLibrary.value = true
   else if (query.assets === 'scenes') showSceneLibrary.value = true
   else if (query.assets === 'props') showPropLibrary.value = true
@@ -406,14 +416,23 @@ async function doGenerateLibImg(form, prompt, api, reloadFn) {
   finally { form.imgGenerating = false }
 }
 
-const loading = ref(false)
+const WORKSPACE_LOAD_TIMEOUT_MS = 10000
+const projectLists = ['短剧项目', '全能制作', '纯画布']
+const workspacePending = ref([...projectLists])
+const workspaceFailures = ref([])
+const projectListsPending = computed(() => projectLists.some(label => workspacePending.value.includes(label)))
+const projectListsFailed = computed(() => projectLists.some(label => workspaceFailures.value.includes(label)))
+let cancelWorkspaceLoad
+function workspaceCount(label, count) {
+  if (count || (!workspacePending.value.includes(label) && !workspaceFailures.value.includes(label))) return count
+  return '—'
+}
 const dramas = ref([])
 const omniProjects = ref([])
 const creativeBoards = ref([])
 const workspaceAssets = ref([])
 const workspaceVideos = ref([])
 const defaultHeroVideos = ref([])
-const total = ref(0)
 const recordQuery = ref('')
 const recordFilter = ref('all')
 const membershipFilter = ref('all')
@@ -600,7 +619,7 @@ const allRecords = computed(() => {
     label: `短剧项目 · ${formatStatus(drama.status)}`,
     title: drama.title || '未命名项目',
     description: drama.description || '暂无故事描述',
-    meta: `${drama.episodes?.length || 0} 集 · ${totalStoryboards(drama)} 分镜`,
+    meta: `${drama.episode_count ?? drama.episodes?.length ?? 0} 集 · ${drama.storyboard_count ?? totalStoryboards(drama)} 分镜`,
     updatedAt: drama.updated_at,
     source: drama,
   }))
@@ -690,7 +709,6 @@ function recordCover(record) {
 }
 
 const showAiConfigDialog = ref(false)
-const vendorLockEnabled = ref(false)
 
 // 图片预览
 const previewImageUrl = ref(null)
@@ -854,44 +872,57 @@ const isAdmin = readAuthUser()?.console_access === true
 const importing = ref(false)
 const importFileInput = ref(null)
 
-function loadList() {
-  loading.value = true
-  const requests = [
-    loadAllProjects(params => dramaAPI.list(params)),
-    omniVideoAPI.listSequences(),
-    omniVideoAPI.assets({ page: 1, page_size: 40 }),
-    videosAPI.list({ page: 1, page_size: 12, status: 'completed' }),
-    videosAPI.defaultHomepageVideos(),
-    creativeBoardAPI.list(),
+function retryWorkspaceFailures() {
+  loadList(workspaceFailures.value)
+}
+
+function loadList(labels) {
+  cancelWorkspaceLoad?.()
+  const controller = new AbortController()
+  const options = { signal: controller.signal, errorHandledLocally: true }
+  const active = () => cancelWorkspaceLoad === cancel
+  const loaders = [
+    ['短剧项目', () => loadAllProjects(params => dramaAPI.list({ ...params, view: 'summary' }, options), {
+      onPage: ({ items }) => { if (active()) dramas.value = items },
+    })],
+    ['全能制作', () => omniVideoAPI.listSequences(options), result => { omniProjects.value = result ?? [] }],
+    ['纯画布', () => creativeBoardAPI.list(options), result => { creativeBoards.value = result ?? [] }],
+    ['媒体素材', () => omniVideoAPI.assets({ page: 1, page_size: 40 }, options), result => { workspaceAssets.value = result?.items ?? [] }],
+    ['已完成视频', () => videosAPI.list({ page: 1, page_size: 12, status: 'completed' }, options), result => { workspaceVideos.value = result?.items ?? [] }],
+    ['主页背景', () => videosAPI.defaultHomepageVideos(options), result => {
+      defaultHeroVideos.value = Array.isArray(result) ? result : (result?.items ?? [])
+      heroVideoFailed.value = false
+    }],
   ]
-  Promise.allSettled(requests)
-    .then(([dramaResult, omniResult, assetResult, videoResult, defaultVideoResult, boardResult]) => {
-      const failures = []
-      if (dramaResult.status === 'fulfilled') {
-        dramas.value = dramaResult.value?.items ?? []
-        total.value = dramaResult.value?.pagination?.total ?? 0
-      } else failures.push('短剧项目')
-      if (omniResult.status === 'fulfilled') omniProjects.value = omniResult.value ?? []
-      else failures.push('全能制作')
-      if (assetResult.status === 'fulfilled') workspaceAssets.value = assetResult.value?.items ?? []
-      else failures.push('媒体素材')
-      if (videoResult.status === 'fulfilled') workspaceVideos.value = videoResult.value?.items ?? []
-      else failures.push('已完成视频')
-      if (defaultVideoResult.status === 'fulfilled') {
-        const value = defaultVideoResult.value
-        defaultHeroVideos.value = Array.isArray(value) ? value : (value?.items ?? [])
-        heroVideoFailed.value = false
-      } else failures.push('主页背景')
-      if (boardResult.status === 'fulfilled') creativeBoards.value = boardResult.value || []
-      else failures.push('纯画布')
-      if (failures.length) {
-        const message = failures.length === requests.length
-          ? '主页数据暂时无法加载，请稍后重试'
-          : `部分主页数据暂时不可用：${failures.join('、')}`
-        ElMessage.warning(message)
-      }
-    })
-    .finally(() => { loading.value = false })
+  const selectedLoaders = labels ? loaders.filter(([label]) => labels.includes(label)) : loaders
+  workspacePending.value = selectedLoaders.map(([label]) => label)
+  workspaceFailures.value = []
+  const timer = window.setTimeout(() => {
+    workspaceFailures.value = [...workspaceFailures.value, ...workspacePending.value]
+    workspacePending.value = []
+    cancel()
+  }, WORKSPACE_LOAD_TIMEOUT_MS)
+  function cancel() {
+    cancelWorkspaceLoad = undefined
+    window.clearTimeout(timer)
+    controller.abort()
+  }
+  cancelWorkspaceLoad = cancel
+
+  void Promise.all(selectedLoaders.map(async ([label, read, apply]) => {
+    try {
+      const result = await read()
+      if (active()) apply?.(result)
+    } catch (_) {
+      if (active()) workspaceFailures.value.push(label)
+    } finally {
+      if (active()) workspacePending.value = workspacePending.value.filter(item => item !== label)
+    }
+  })).then(() => {
+    if (!active()) return
+    window.clearTimeout(timer)
+    cancelWorkspaceLoad = undefined
+  })
 }
 
 function formatStatus(status) {
@@ -1005,22 +1036,40 @@ async function onDelete(d) {
   }
 }
 
-onMounted(async () => {
+onMounted(() => {
   loadList()
   applyRouteIntent()
-  // 供应商锁仅属于运营配置；普通创作账号不应请求管理员端点。
-  if (!isAdmin) return
-  try {
-    const lock = await aiAPI.getVendorLock()
-    vendorLockEnabled.value = !!lock?.enabled
-  } catch (_) {}
 })
 watch(() => route.query, applyRouteIntent)
 
-onBeforeUnmount(() => { stopHeroRotation(); window.clearTimeout(heroVideoRevealTimer); window.clearTimeout(heroVideoTransitionTimer); pauseInactiveHeroVideos('') })
+onBeforeUnmount(() => {
+  cancelWorkspaceLoad?.()
+  stopHeroRotation()
+  window.clearTimeout(heroVideoRevealTimer)
+  window.clearTimeout(heroVideoTransitionTimer)
+  pauseInactiveHeroVideos('')
+})
 </script>
 
 <style scoped>
+.workspace-feedback {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: .5rem 1rem;
+  padding: .65rem 1rem;
+  background: var(--bg-panel, #171821);
+  color: var(--text-primary, #e4e4e7);
+}
+.workspace-feedback button {
+  padding: .35rem .75rem;
+  border: 1px solid currentColor;
+  border-radius: .4rem;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+}
 .film-list {
   min-height: 100vh;
   background: #08080d;

@@ -13,63 +13,71 @@ export function useCanvasStoryboardMedia() {
   const universalAssets = ref([])
   const mediaLoading = ref(false)
 
-  async function loadUniversalAssets(storyboards) {
-    const ids = [...new Set((storyboards || []).flatMap((sb) => storyboardOmniAssetIds(sb)))]
-    if (!ids.length) return []
-    const results = await Promise.allSettled(ids.map((id) => omniVideoAPI.getAsset(id)))
-    return results
-      .filter((result) => result.status === 'fulfilled' && result.value && Number.isInteger(Number(result.value.id)))
-      .map((result) => result.value)
+  async function loadUniversalAssets(storyboards, options) {
+    const ids = [...new Set(storyboards.flatMap(sb => storyboardOmniAssetIds(sb)))]
+    const items = []
+    for (let offset = 0; offset < ids.length && !options.signal.aborted; offset += 4) {
+      const batch = ids.slice(offset, offset + 4)
+      const results = await Promise.allSettled(batch.map(id => omniVideoAPI.getAsset(id, options)))
+      for (const result of results) {
+        if (result.status === 'fulfilled' && Number.isInteger(Number(result.value?.id))) items.push(result.value)
+      }
+    }
+    return items
+  }
+
+  let current
+  function cancel() {
+    current?.abort()
+    current = undefined
+    mediaLoading.value = false
   }
 
   async function loadForStoryboards(storyboards) {
-    const boards = storyboards || []
+    cancel()
+    const boards = [...new Map((storyboards || []).filter(sb => sb?.id).map(sb => [Number(sb.id), sb])).values()]
     if (!boards.length) {
       imagesBySbId.value = {}
       videosBySbId.value = {}
       universalAssets.value = []
       return
     }
+    const controller = new AbortController()
+    current = controller
+    const options = { signal: controller.signal, timeout: 15000, errorHandledLocally: true }
     mediaLoading.value = true
+    // Limit fan-out on long episodes. Independent failures must not discard
+    // a playable video just because the corresponding image list timed out.
+    let index = 0
+    async function loadNext() {
+      while (current === controller && index < boards.length) {
+        const id = boards[index++].id
+        const [images, videos] = await Promise.allSettled([
+          imagesAPI.list({ storyboard_id: id, page: 1, page_size: 100 }, options),
+          videosAPI.list({ storyboard_id: id, page: 1, page_size: 50 }, options),
+        ])
+        if (current !== controller) return
+        if (images.status === 'fulfilled') imagesBySbId.value[id] = images.value?.items || []
+        if (videos.status === 'fulfilled') videosBySbId.value[id] = videos.value?.items || []
+      }
+    }
     try {
-      const nextImages = { ...imagesBySbId.value }
-      const nextVideos = { ...videosBySbId.value }
-      await Promise.all(
-        boards.map(async (sb) => {
-          try {
-            const [imgRes, vidRes] = await Promise.all([
-              imagesAPI.list({ storyboard_id: sb.id, page: 1, page_size: 100 }),
-              videosAPI.list({ storyboard_id: sb.id, page: 1, page_size: 50 }),
-            ])
-            nextImages[sb.id] = imgRes?.items || []
-            nextVideos[sb.id] = vidRes?.items || []
-          } catch (_) {
-            nextImages[sb.id] = []
-            nextVideos[sb.id] = []
-          }
-        })
-      )
-      imagesBySbId.value = nextImages
-      videosBySbId.value = nextVideos
+      const workers = Array.from({ length: Math.min(4, boards.length) }, loadNext)
+      const assets = boards.some(sb => sb.creation_mode === 'universal')
+        ? loadUniversalAssets(boards, options) : Promise.resolve([])
+      const [items] = await Promise.all([assets, ...workers])
+      if (current === controller) universalAssets.value = items
     } finally {
-      mediaLoading.value = false
+      if (current === controller) {
+        current = undefined
+        mediaLoading.value = false
+      }
     }
   }
 
-  async function loadForDrama(drama, episodeId = null) {
-    const episodes = episodeId
-      ? (drama?.episodes || []).filter((ep) => ep.id === episodeId)
-      : (drama?.episodes || [])
-    const boards = episodes.flatMap((ep) => ep.storyboards || [])
-    await Promise.all([
-      loadForStoryboards(boards),
-      boards.some((sb) => sb.creation_mode === 'universal' && (
-        (Array.isArray(sb.omni_asset_ids) && sb.omni_asset_ids.length) ||
-        sb.omni_first_frame_asset_id != null || sb.omni_last_frame_asset_id != null
-      ))
-        ? loadUniversalAssets(boards).then((assets) => { universalAssets.value = assets }).catch(() => { universalAssets.value = [] })
-        : Promise.resolve().then(() => { universalAssets.value = [] }),
-    ])
+  function loadForDrama(drama, episodeId = null) {
+    const episodes = (drama?.episodes || []).filter(ep => !episodeId || Number(ep.id) === episodeId)
+    return loadForStoryboards(episodes.flatMap(ep => ep.storyboards || []))
   }
 
   return {
@@ -77,6 +85,7 @@ export function useCanvasStoryboardMedia() {
     videosBySbId,
     universalAssets,
     mediaLoading,
+    cancel,
     loadForStoryboards,
     loadForDrama,
   }

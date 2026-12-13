@@ -75,7 +75,7 @@ test('共享标签栏自带跳转与创建逻辑，任何页面都能复用', as
     readSource('../src/views/FilmList.vue'),
     readSource('../src/components/ui/AppHeader.vue'),
     readSource('../src/views/CreativeBoardList.vue'),
-    readSource('../src/router/index.js'),
+    readSource('../src/router/routes.js'),
   ])
 
   assert.match(source, /<AppHeader\s+active="projects"/)
@@ -341,8 +341,8 @@ test('主工作台使用真实媒体主舞台和可搜索创作档案而不是�
   }
   assert.match(source, /const allRecords = computed/)
   assert.match(source, /const filteredRecords = computed/)
-  assert.match(source, /omniVideoAPI\.assets\(\{ page: 1, page_size: 40 \}\)/)
-  assert.match(source, /videosAPI\.list\(\{ page: 1, page_size: 12, status: 'completed' \}\)/)
+  assert.match(source, /omniVideoAPI\.assets\(\{ page: 1, page_size: 40 \}, options\)/)
+  assert.match(source, /videosAPI\.list\(\{ page: 1, page_size: 12, status: 'completed' \}, options\)/)
   assert.match(source, /<template v-if="heroVideos\.length"><video v-for="video in heroVideos"/)
   assert.match(source, /\.media-stage::before \{ content: none; \}/)
   assert.match(source, /@click="openRecord\(record\)"/)
@@ -386,9 +386,10 @@ test('workbench and media library expose the premium entry surfaces', async () =
 })
 
 test('专项工具页沿用中文工作台标签和产品主色', async () => {
-  const [workbench, media] = await Promise.all([
+  const [workbench, media, mediaHistory] = await Promise.all([
     readSource('../src/views/ToolWorkbench.vue'),
     readSource('../src/views/ToolMediaGeneration.vue'),
+    readSource('../src/components/toolMedia/ToolMediaHistory.vue'),
   ])
 
   for (const marker of ['创作工具', "content:'创作输入'", "content:'运行历史'", "content:'生成结果'"]) {
@@ -399,14 +400,18 @@ test('专项工具页沿用中文工作台标签和产品主色', async () => {
   assert.doesNotMatch(workbench, /<template v-else><ToolAssetSelector/)
   assert.match(media, /<h1 id="tool-title">\{\{ media === 'image' \? '生成单张图片' : '直接生成单个视频' \}\}<\/h1>/)
   assert.match(media, /<h2>素材库<\/h2>/)
-  assert.match(media, /class="history-toggle"/)
+  assert.match(media, /<ToolMediaHistory/)
+  assert.match(mediaHistory, /class="history-toggle"/)
   assert.doesNotMatch(media, /OUTPUT PREVIEW/)
 })
 
 test('单视频工具直达生成并引用账号全部素材', async () => {
-  const [media, selector] = await Promise.all([
+  const [media, selector, prompt, preview, history] = await Promise.all([
     readSource('../src/views/ToolMediaGeneration.vue'),
     readSource('../src/components/ToolAssetSelector.vue'),
+    readSource('../src/components/toolMedia/ToolMediaPrompt.vue'),
+    readSource('../src/components/toolMedia/ToolMediaPreview.vue'),
+    readSource('../src/components/toolMedia/ToolMediaHistory.vue'),
   ])
 
   // 拖拽与 @ 能力由提示词编辑器承载，banner 只保留「无需项目」。
@@ -432,7 +437,8 @@ test('单视频工具直达生成并引用账号全部素材', async () => {
   assert.match(selector, /drama_id: Number\(props\.dramaId\) \|\| undefined/)
   assert.match(selector, /multiple/)
   assert.match(selector, /Promise\.allSettled\(requests\)/)
-  assert.match(media, /historyKey\(featured\) === historyKey\(item\)/)
+  assert.match(media, /:selected-key="historyKey\(featured\)"/)
+  assert.match(history, /:aria-pressed="selectedKey === toolMediaHistoryKey\(item, media\)"/)
   assert.match(media, /historyExpanded = ref\(false\)/)
   assert.match(media, /featured\.value = null[\s\S]*created = await omniVideoAPI\.create/)
   assert.match(media, /history_kind: 'omni'[\s\S]*await load\(true, submittedPreview\)/)
@@ -442,9 +448,9 @@ test('单视频工具直达生成并引用账号全部素材', async () => {
   assert.match(media, /currentSubmissionKey\.value = historyKey\(submittedPreview\)/)
   assert.match(media, /video_model: getDefaultCapabilityModel\(capabilities\.value\)/)
   assert.match(media, /activeStatuses\.has\(featured\.value\?\.status\)/)
-  assert.match(media, /\.featured\s*>\s*footer\s*\{[\s\S]*position:\s*static/)
-  assert.match(media, /grid-template-rows:\s*minmax\(0,\s*1fr\)\s*auto/)
-  assert.match(media, /OmniAssetPromptEditor/)
+  assert.match(preview, /<video[^>]*controls playsinline[\s\S]*<\/div>\s*<div v-if="job" class="preview-caption"/)
+  assert.match(prompt, /<OmniAssetPromptEditor/)
+  assert.match(prompt, /overscroll-behavior-y: auto/)
   assert.match(media, /prompt_document: promptDocument\.value/)
   assert.match(media, /include-generation-quote/)
   assert.match(media, /:has-video-input="quoteHasVideoInput"/)
@@ -459,11 +465,9 @@ test('单视频工具直达生成并引用账号全部素材', async () => {
   assert.match(selector, /<article[\s\S]*role="button"[\s\S]*@pointerdown="promptDraggable && beginAssetPointerDrag\(\$event, asset\)"/)
   assert.match(media, /:prompt-draggable="media === 'video'"/)
   assert.match(selector, /@keydown\.enter\.prevent="select\(asset\)"/)
-  assert.match(media, /class="setup-grid"/)
-  assert.match(media, /\.setup-grid \{[\s\S]*grid-template-columns: minmax\(360px, \.8fr\) minmax\(0, 1\.2fr\)/)
-  assert.match(media, /class="output-grid" aria-label="生成规格与结果预览"/)
-  assert.match(media, /\.output-grid \{[\s\S]*grid-template-columns: minmax\(320px, \.58fr\) minmax\(0, 1\.42fr\)/)
-  assert.match(media, /\.spec-panel :deep\(\.generation-settings\) \{ grid-template-columns: minmax\(0, 1fr\); \}/)
+  assert.match(media, /class="compose-grid"[\s\S]*<ToolMediaPrompt[\s\S]*class="spec-panel"[\s\S]*<ToolMediaPreview/)
+  assert.match(media, /\.compose-grid \{[^}]*grid-template-columns: minmax\(0, 1\.7fr\) minmax\(330px, 1fr\)/)
+  assert.match(media, /@media \(max-width: 860px\)\s*\{\s*\.compose-grid \{ grid-template-columns: minmax\(0, 1fr\); \}/)
   assert.match(media, /\.spec-panel :deep\(\.ui-choice-field__panel\) \{[\s\S]*position: absolute/)
   assert.match(selector, /<el-radio-button value="library">从项目素材库导入<\/el-radio-button>/)
   assert.match(selector, /class="source-tabs"/)
@@ -497,7 +501,8 @@ test('剧本工具仍要求项目，自由全能生成允许可选的计费归�
   assert.match(freeCreate, /仅用于账单归类；不选择也可生成。/)
   assert.match(freeCreate, /\.\.\.\(optionalDramaId \? \{ drama_id: optionalDramaId \} : \{\}\)/)
   assert.match(freeCreate, /:disabled="[^"]*!!sequence\?\.drama_id[^"]*"/)
-  assert.match(freeCreate, /if \(Number\(seq\?\.drama_id\)\) freeProjectId\.value = Number\(seq\.drama_id\)/)
+  assert.match(freeCreate, /const projectId = Number\(seq\?\.drama_id\)\s+if \(projectId\) \{\s+freeProjectId\.value = projectId/)
+  assert.match(freeCreate, /await loadAllAssets\(\{ scope: 'project', drama_id: projectId,[\s\S]*?media\.items\.push\(\.\.\.project\.items\)[\s\S]*?loadShot\(shots\.value\[0\]\)/)
   assert.doesNotMatch(freeCreate, /请选择计费归属项目并补齐生成参数/)
 })
 
@@ -752,7 +757,7 @@ test('共享额度账单提供受控消费明细和资金流水双视图', async
   assert.match(account, /formatChinaDateTime\(row\.created_at\)/)
   assert.match(account, /row\.display_name \|\| row\.username/)
   assert.match(account, /row\.project_title_snapshot/)
-  assert.match(api, /usageMembers: \(\) => request\.get\('\/billing\/usage-members'\)/)
+  assert.match(api, /usageMembers: \(\) => request\.get\('\/billing\/usage-members', \{ timeout: 15000 \}\)/)
 })
 
 test('账户安全表单使用收缩安全布局并把冻结说明放入额度卡片', async () => {
@@ -812,13 +817,13 @@ test('主页使用本地完成视频组成可控轮播舞台', async () => {
   assert.match(source, /class="hero-video-controls"/)
   assert.match(source, /\.hero-video-layer\.is-ready\.is-incoming\{z-index:3;opacity:1\}/)
   assert.match(source, /\.media-stage>\.media-canvas\{position:absolute;z-index:0;inset:0;isolation:isolate\}/)
-  assert.match(source, /onBeforeUnmount\(\(\) => \{ stopHeroRotation\(\); window\.clearTimeout\(heroVideoRevealTimer\); window\.clearTimeout\(heroVideoTransitionTimer\); pauseInactiveHeroVideos\(''\) \}\)/)
+  assert.match(source, /onBeforeUnmount\(\(\) => \{\s*cancelWorkspaceLoad\?\.\(\)\s*stopHeroRotation\(\)\s*window\.clearTimeout\(heroVideoRevealTimer\)\s*window\.clearTimeout\(heroVideoTransitionTimer\)\s*pauseInactiveHeroVideos\(''\)\s*\}\)/)
 })
 
 test('无作品账号使用固定的全局默认媒体资源', async () => {
   const source = await readSource('../src/views/FilmList.vue')
   assert.match(source, /const defaultHeroVideos = ref\(\[\]\)/)
-  assert.match(source, /videosAPI\.defaultHomepageVideos\(\)/)
+  assert.match(source, /videosAPI\.defaultHomepageVideos\(options\)/)
   assert.match(source, /recentVideos\.length \? recentVideos : defaults/)
   assert.match(source, /\.slice\(0, 3\)/)
   assert.doesNotMatch(source, /MediaRecorder|captureStream\(/)

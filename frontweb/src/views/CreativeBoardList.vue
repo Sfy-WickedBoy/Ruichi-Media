@@ -11,7 +11,9 @@
         <el-button type="primary" size="large" @click="createBoard"><el-icon><Plus /></el-icon>新建画布</el-button>
       </header>
 
-      <p v-if="errorMessage" class="board-list-error" role="alert">{{ errorMessage }}</p>
+      <p v-if="errorMessage" class="board-list-error" role="alert">
+          {{ errorMessage }} <el-button @click="loadBoards">重新加载</el-button>
+        </p>
       <p v-if="loading" class="board-list-state">正在加载画布…</p>
       <div v-else-if="boards.length" class="board-grid">
         <article v-for="board in boards" :key="board.id" class="board-card">
@@ -53,7 +55,7 @@ async function loadBoards() {
   loading.value = true
   errorMessage.value = ''
   try {
-    boards.value = (await creativeBoardAPI.list()) || []
+    boards.value = (await creativeBoardAPI.list({ timeout: 15000, errorHandledLocally: true })) || []
   } catch (error) {
     errorMessage.value = error.message || '画布列表加载失败'
   } finally {

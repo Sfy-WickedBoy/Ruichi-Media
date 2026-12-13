@@ -50,6 +50,10 @@
     </div>
     <div v-if="failedUploads.length" class="upload-progress"><span>失败 {{ failedUploads.length }} 个</span><el-button :disabled="projectReadOnly" size="small" @click="retryFailedUploads">重新上传失败项</el-button></div>
 
+    <div v-if="loadError" class="upload-progress" role="alert">
+      <span>{{ loadError }}</span>
+      <el-button size="small" @click="loadMedia">重新加载</el-button>
+    </div>
     <!-- 媒体网格 -->
     <div v-loading="loading" class="media-grid">
       <div
@@ -97,7 +101,7 @@
         </div>
       </div>
 
-      <div v-if="!loading && mediaItems.length === 0" class="empty-media">
+      <div v-if="!loading && !loadError && mediaItems.length === 0" class="empty-media">
         <el-icon class="empty-icon"><Files /></el-icon>
         <div><b>素材库还是空的</b><p>上传后可在创作与分镜中使用。</p></div>
         <div class="empty-media-actions"><el-button type="primary" :disabled="projectReadOnly" @click="triggerUpload"><el-icon><Upload /></el-icon>上传首个素材</el-button><el-button @click="$router.push('/free-create')">先去自由创作</el-button></div>
@@ -193,6 +197,9 @@ import { safeRedirectPath } from '@/utils/routeRecovery'
 import { formatChinaDateTime } from '@/utils/time'
 
 const loading = ref(false)
+const loadError = ref('')
+let mediaRequest
+let disposed = false
 const uploading = ref(false)
 const uploadProgress = ref({ current: 0, total: 0 })
 const mediaItems = ref([])
@@ -284,7 +291,12 @@ function resetAndLoad() {
 }
 
 async function loadMedia() {
+  if (disposed) return
+  mediaRequest?.abort()
+  const controller = new AbortController()
+  mediaRequest = controller
   loading.value = true
+  loadError.value = ''
   try {
     const params = {
       page: page.value,
@@ -295,7 +307,10 @@ async function loadMedia() {
     if (mediaType.value !== 'all') params.type = mediaType.value
     if (keyword.value) params.keyword = keyword.value
     if (favoriteOnly.value) params.favorite = 1
-    const res = await request.get('/assets', { params })
+    const res = await request.get('/assets', {
+      params, signal: controller.signal, timeout: 15000, errorHandledLocally: true,
+    })
+    if (controller.signal.aborted) return
     mediaItems.value = (res?.items || []).filter((item) => item && Number.isFinite(Number(item.id))).map(normalizeItem)
     for (const item of mediaItems.value) selectedItemCache.set(item.id, item)
     total.value = Number(res?.pagination?.total ?? res?.total ?? 0)
@@ -307,9 +322,12 @@ async function loadMedia() {
     }
   } catch (err) {
     // 加载失败不伪装成空库: 保留旧列表并提示, 避免用户误以为素材被清空
-    ElMessage.error(err?.message || '素材列表加载失败，请刷新重试')
+    if (!controller.signal.aborted) loadError.value = err?.message || '素材列表加载失败，请刷新重试'
   } finally {
-    loading.value = false
+    if (mediaRequest === controller) {
+      mediaRequest = null
+      loading.value = false
+    }
   }
 }
 
@@ -614,7 +632,11 @@ async function clearLibrary() {
 }
 
 onMounted(loadMedia)
-onBeforeUnmount(() => window.clearTimeout(keywordTimer))
+onBeforeUnmount(() => {
+  disposed = true
+  mediaRequest?.abort()
+  window.clearTimeout(keywordTimer)
+})
 </script>
 
 <style scoped>
