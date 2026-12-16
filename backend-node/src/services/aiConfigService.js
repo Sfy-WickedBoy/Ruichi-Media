@@ -92,7 +92,7 @@ function validateConfigRequest(body = {}, { mode = 'create', existing = null } =
   if (shouldValidateModel) {
     const previous = modelList(existing?.model);
     for (const id of modelList(effective.model)) {
-      if (!previous.includes(id)) require('./volcengineCoze').assertNewModel(effective, id);
+      if (!previous.includes(id)) require('./volcengineTurbo22').assertNewModel(effective, id);
     }
   }
   return true;

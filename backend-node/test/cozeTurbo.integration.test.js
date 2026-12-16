@@ -27,7 +27,7 @@ const charges = [
 const activation = { FoundationModelName: family, DisplayName: displayName, State: 'Available',
   MultiChargeItems: [{ MaxPromptTokens: 1048576, ChargeItems: charges }] };
 
-async function fixture(t) {
+async function fixture(t, activations = [activation]) {
   const f = await modelCatalogFixture();
   t.after(() => f.close());
   const requests = [];
@@ -35,7 +35,10 @@ async function fixture(t) {
   const supplier = http.createServer(async (req, res) => {
     if (req.method === 'GET' && req.url === '/api/v3/models') {
       res.setHeader('content-type', 'application/json');
-      return res.end(JSON.stringify({ data: [{ id: model, name: family, version: '261215' }, { id: family }] }));
+      const data = activations.flatMap(({ FoundationModelName: name }) => [
+        { id: name + '-261215', name, version: '261215' }, { id: name },
+      ]);
+      return res.end(JSON.stringify({ data }));
     }
     const chunks = [];
     for await (const chunk of req) chunks.push(chunk);
@@ -75,7 +78,7 @@ async function fixture(t) {
       { FoundationModelName: family, ModelVersion: '261215', Status: 'Published' },
       { FoundationModelName: family, ModelVersion: 'latest' },
       { FoundationModelName: 'doubao-seed-2-2-turbo', ModelVersion: '261215' },
-    ] : [activation];
+    ] : activations;
     const Result = action === 'ListBillDetail' ? { List: [], Total: 0 } : { Items: items, TotalCount: items.length };
     return new Response(JSON.stringify({ ResponseMetadata: { RequestId: 'mock-' + action }, Result }));
   });
@@ -401,6 +404,73 @@ test('Coze checks the project group connection and its own price book before dis
   const frozen = billing.getAuthorization(f.db, run.billing_authorization_id).snapshot;
   assert.equal(frozen.usage.output_token, 11000);
   assert.ok(frozen.rates.every(rate => rate.price_book_id === complete.id));
+});
+
+test('Doubao Seed and Coze 2.2 Turbo share an Ark connection but keep separate tokens, costs and catalog entries', async t => {
+  const seedFamily = 'doubao-seed-2-2-turbo';
+  const seed = 'doubao-seed-2-2-turbo-261215';
+  const names = { [model]: displayName, [seed]: 'Doubao-Seed-2.2-Turbo' };
+  // Use a distinct mock output rate to catch pricing one model against the other.
+  const seedCharges = charges.map(c => c.Type === 'InferenceCompletion' ? { ...c, Price: 0.012 } : c);
+  const seedActivation = { FoundationModelName: seedFamily, State: 'Available', MultiChargeItems: [{ ChargeItems: seedCharges }] };
+  const { f, admin, creator, user, route, requests, responses, submit, finish } = await fixture(t, [activation, seedActivation]);
+  const old = 'doubao-seed-2-1-turbo-260628';
+  await admin('POST', route + '/import', { models: [old] });
+  ai.updateConfig(f.db, f.log, ai.listConfigs(f.db, 'text')[0].id, { default_model: old });
+  const book = billing.savePriceBook(f.db, f.admin.id, { name: '原价目', status: 'published', provider: 'volcengine',
+    items: [{ service_type: 'text', model: old, meter: 'request', unit_price: 1 }] });
+  f.db.prepare('UPDATE billing_price_books SET system_managed=1 WHERE id=?').run(book.id);
+  ai.createConfig(f.db, f.log, { service_type: 'model_ark_asset', provider: 'volcengine', name: '测试凭据',
+    model: 'asset', settings: JSON.stringify({ access_key_id: 'fixture-ak', secret_access_key: 'fixture-sk' }) });
+  const discovery = await admin('POST', route + '/fetch', { source: 'openai' });
+  assert.deepEqual(Object.fromEntries(discovery.models.map(m => [m.id, m.display_name])), names);
+  for (const invalid of [seedFamily, names[seed], 'doubao-seed-2.2-turbo-261215']) {
+    await admin('POST', route + '/import', { models: [invalid] }, 400);
+  }
+  await admin('POST', route + '/import', { models: [model, seed], source: 'openai' });
+  const config = ai.listConfigs(f.db, 'text')[0];
+  assert.equal(config.default_model, old);
+  await admin('POST', '/ai-configs/test', { config_id: config.id, model: seed });
+  assert.equal(requests.length, 0);
+  await admin('POST', '/admin/provider-prices/volcengine/probe', {});
+  const sync = await admin('POST', '/admin/provider-prices/volcengine/sync', {});
+  const path = '/admin/provider-price-syncs/' + sync.id;
+  const relevant = c => [family, seedFamily].includes(c.provider_model);
+  assert.equal(sync.candidates.filter(relevant).length, 6);
+  for (const c of sync.candidates) {
+    if (relevant(c)) assert.equal(c.billing_key, c.provider_model + '-261215');
+    await admin('PATCH', path + '/candidates/' + c.id, { review_status: relevant(c) ? 'accepted' : 'rejected' });
+  }
+  const draft = await admin('POST', path + '/create-draft', {}, 201);
+  await admin('POST', '/admin/price-books/' + draft.id + '/publish',
+    { confirm: true, notify_users: false, idempotency_key: 'dual-turbo', reason: '隔离测试' });
+  for (const id of [seed, model]) await admin('POST', '/admin/model-catalog',
+    { service_type: 'text', model: id, display_name: names[id], status: 'active' });
+  billing.adjustBalance(f.db, f.admin.id, user.id, 100, 'fixture');
+  const usage = { prompt_tokens: 1000, prompt_tokens_details: { cached_tokens: 200 }, completion_tokens: 120 };
+  for (const [id, amount] of [[seed, 3870], [model, 4230]]) {
+    responses.push({ id: 'reply-' + id, text: '[{"episode":1,"title":"海风","content":"涨潮了。"}]', usage });
+    const run = await finish(await submit('both-' + id, 201, 'script_writing', { model: id }));
+    assert.equal(run.status, 'completed', run.error_msg);
+    const { body } = requests.at(-1);
+    assert.equal(body.model, id);
+    assert.deepEqual(body.thinking, { type: 'disabled' });
+    assert.equal(body.stream_options, undefined);
+    assert.equal(body.temperature, undefined);
+    const row = f.db.prepare('SELECT * FROM billing_usage_logs WHERE authorization_id=?').get(run.billing_authorization_id);
+    assert.equal(row.charged_micro, amount);
+    assert.equal(row.provider_request_id, 'reply-' + id);
+    const at = '2026-12-16T00:00:00Z';
+    assert.equal(costRates.estimate({ model: id, provider: 'volcengine', price_at: at,
+      usage: { input_token: 800, cache_token: 200, output_token: 120 } },
+    [{ id: 'daily', fetched_at: at, day: '2026-12-16', items: [activation, seedActivation] }]).amount_micro, amount);
+  }
+  await f.restart();
+  const available = await creator('GET', '/models/available');
+  for (const id of [seed, model]) assert.ok(available.some(r => r.model === id && r.config_id === config.id), id);
+  const restored = ai.listConfigs(f.db, 'text')[0];
+  assert.ok(restored.model.includes(old));
+  assert.equal(restored.default_model, old);
 });
 
 test('Coze contract rates handle flat and grouped charges without borrowing other modes or malformed tiers', () => {

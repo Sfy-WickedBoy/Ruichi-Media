@@ -1,6 +1,6 @@
 'use strict';
 const { prorate } = require('./costPriceService');
-const coze = require('./volcengineCoze');
+const turbo22 = require('./volcengineTurbo22');
 
 // September 2026 MediaKit bill: CNY per minute, before daily bill rounding.
 const FIXED = Object.freeze({
@@ -8,7 +8,7 @@ const FIXED = Object.freeze({
   'volcengine-video-generative-enhancement': Object.freeze({ price: '2.5', label: '大模型画质增强' }),
 });
 const fixedRate = model => Object.hasOwn(FIXED, model) ? FIXED[model] : null;
-const modelKey = model => coze.isModel(model) ? coze.FOUNDATION : String(model || '').toLowerCase().replace(/-\d{6}$/, '');
+const modelKey = model => turbo22.modelFamily(model) || String(model || '').toLowerCase().replace(/-\d{6}$/, '');
 
 function decode(item, at) {
   const provider = require('./providerPriceService');

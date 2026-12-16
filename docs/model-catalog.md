@@ -16,6 +16,8 @@ AI 配置默认打开模型目录。管理员可以从同一个模型条目查�
 
 ## 启用火山方舟 Coze-2.2-Turbo
 
+同一方舟连接也支持 [Doubao-Seed-2.2-Turbo](https://docs.volcengine.com/docs/ark/model-release-announcement?lang=zh)。它的完整调用 ID 是 `doubao-seed-2-2-turbo-261215`。两款模型可同时导入，各自审核输入、缓存命中和输出三项价格，分别上架。模型权限、账单和供应商成本按实际调用 ID 独立记录。追加模型不会切换原来的业务默认值。
+
 方舟在 2026 年 12 月 15 日发布的 [Coze-2.2-Turbo](https://console.volcengine.com/ark/region%3Acn-beijing/docs/model-release-announcement) 的调用 ID 是 `coze-2-2-turbo-261215`。在平台中选择**文本**能力，可用于剧本写作、剧本分析和图片提示词反推。基础型号 `coze-2-2-turbo` 只用来查询版本。
 
 1. 在「AI 配置 → 供应商连接」中打开已保存的「火山方舟」连接，确认账号已开通目标版本。直连的 Base URL 为 `https://ark.cn-beijing.volces.com/api/v3`。

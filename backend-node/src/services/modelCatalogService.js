@@ -1,5 +1,5 @@
 const billing = require('./billingService');
-const coze = require('./volcengineCoze');
+const turbo22 = require('./volcengineTurbo22');
 
 const serviceTypes = ['text', 'image', 'storyboard_image', 'video', 'video_postprocess', 'tts'];
 const now = () => new Date().toISOString();
@@ -32,7 +32,7 @@ function effective(book) {
 }
 // Only suggest units. Amounts must come from reviewed prices, never a model preset.
 function priceTemplate(type, model, linked) {
-  if (type !== 'text' || model !== coze.MODEL_ID || !linked.length ||
+  if (type !== 'text' || !turbo22.isVersion(model) || !linked.length ||
       !linked.every(config => require('./providerConnectionService').providerFamily(config.provider) === 'volcengine')) return null;
   return { provider: 'volcengine', meters: ['input_token', 'cache_token', 'output_token'], unit_size: 1000000 };
 }
@@ -81,7 +81,7 @@ function save(db, actorId, input, log) {
       const config = ai.getConfig(db, Number(input.config_id));
       if (!config || config.service_type !== type) throw new Error('连接不存在或服务类型不匹配');
       if (!config.model.includes(model)) {
-        coze.assertNewModel(config, model);
+        turbo22.assertNewModel(config, model);
         ai.updateConfig(db, log, config.id, { model: [...config.model, model] });
       }
     }
@@ -120,7 +120,7 @@ function registerNewModels(db, config, previousModels = [], displayNames = {}) {
   const insert = db.prepare("INSERT OR IGNORE INTO ai_model_catalog(service_type,model,display_name,status,created_at,updated_at) VALUES (?,?,?,'draft',?,?)");
   for (const model of config.model) {
     if (previousModels.includes(model) || others.some(item => item.model.includes(model))) continue;
-    const fallback = coze.isDirect(config, model) ? coze.DISPLAY_NAME : model;
+    const fallback = turbo22.isDirect(config, model) ? turbo22.displayName(model) : model;
     insert.run(config.service_type, model, String(displayNames[model] || fallback).slice(0, 200), at, at);
   }
 }
@@ -128,7 +128,7 @@ function filterConfigs(db, configs, userId) {
   const managed = new Map(entries(db).map((row) => [`${row.service_type}\0${row.model}`, row]));
   return configs.map((config) => {
     const model = config.model.filter((model) => {
-      if (coze.needsApiKey(config, model)) return false;
+      if (turbo22.needsApiKey(config, model)) return false;
       const row = managed.get(`${config.service_type}\0${model}`);
       if (!row) return true;
       if (row.status !== 'active') return false;

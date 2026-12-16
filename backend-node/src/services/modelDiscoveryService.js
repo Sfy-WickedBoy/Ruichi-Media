@@ -6,7 +6,7 @@ const { signOpenApiRequest } = require('./volcengineOpenApiSigning');
 const capability = require('./modelCapabilityService');
 const providers = require('./providerConnectionService');
 const relayCatalog = require('./richbestProvider');
-const coze = require('./volcengineCoze');
+const turbo22 = require('./volcengineTurbo22');
 
 const serviceTypes = new Set(['text', 'image', 'storyboard_image', 'video', 'tts']);
 const sources = new Set(['openai', 'richbest_models', 'volcengine_activations', 'volcengine_versions', 'volcengine_endpoints']);
@@ -80,7 +80,7 @@ function validId(value) {
 }
 
 function isVersionedFoundation(id) {
-  return validId(id) && !/-\d{6}$/.test(id) && (id.startsWith('doubao-') || coze.isFoundation(id));
+  return validId(id) && !/-\d{6}$/.test(id) && (id.startsWith('doubao-') || !!turbo22.foundation(id));
 }
 
 async function discover(db, actorId, configId, input = {}) {
@@ -89,7 +89,7 @@ async function discover(db, actorId, configId, input = {}) {
   if (!sources.has(source)) throw new Error('不支持此模型列表来源');
   const versionSource = source === 'volcengine_versions';
   const requestedFoundation = String(input.foundation_model || '').trim();
-  const foundationModel = coze.isFoundation(requestedFoundation) ? coze.FOUNDATION : requestedFoundation;
+  const foundationModel = turbo22.foundation(requestedFoundation) || requestedFoundation;
   if (versionSource && !isVersionedFoundation(foundationModel)) throw new Error('请选择有效的火山基础型号，再读取版本');
   const page = Number(input.page ?? 1);
   // 中转站的 /v1/models 与 OpenAI 兼容列表同样是单页 GET，不接受分页。
@@ -149,11 +149,11 @@ async function discover(db, actorId, configId, input = {}) {
       const id = versionSource
         ? item?.FoundationModelName === foundationModel && /^\d{6}$/.test(String(item?.ModelVersion || '')) ? `${foundationModel}-${item.ModelVersion}` : null
         : openaiStyle ? item?.id : activations ? item?.FoundationModelName || item?.Name : item?.Id;
-      if (!validId(id) || (openaiStyle && coze.isArk(config) && coze.isFoundation(id))) { ignored++; continue; }
+      if (!validId(id) || (openaiStyle && turbo22.isArk(config) && turbo22.foundation(id))) { ignored++; continue; }
       // 中转站以 /v1/models 的返回为唯一事实来源：提交值用 id，展示用 display_name。
       const relayEntry = relay ? relayCatalog.parseModelCatalog({ data: [item] })[0] : null;
       const displayName = relay ? relayEntry.display_name
-        : coze.isDirect(config, id) ? coze.DISPLAY_NAME
+        : turbo22.isDirect(config, id) ? turbo22.displayName(id)
         : String((source === 'openai' ? item.name : activations ? item.DisplayName : versionSource ? item.Description : item.Name) || id).slice(0, 200);
       models.set(id, {
         id,
@@ -184,7 +184,7 @@ function importModels(db, actorId, configId, input, log) {
   if (models.some(model => !validId(model))) throw new Error('包含无效模型 ID，未导入任何模型');
   return db.transaction(() => {
     const config = connection(db, configId);
-    for (const id of models) if (!config.model.includes(id)) coze.assertNewModel(config, id);
+    for (const id of models) if (!config.model.includes(id)) turbo22.assertNewModel(config, id);
     if (config.service_type === 'provider') return providers.importModels(db, actorId, config.provider_connection_id, input, log);
     for (const model of models) {
       const selected = input.capabilities?.[model];

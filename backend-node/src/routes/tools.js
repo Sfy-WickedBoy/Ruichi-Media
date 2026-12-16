@@ -2,7 +2,7 @@ const response = require('../response');
 const toolRuns = require('../services/toolRunService');
 const aiConfigs = require('../services/aiConfigService');
 const billing = require('../services/billingService');
-const coze = require('../services/volcengineCoze');
+const turbo22 = require('../services/volcengineTurbo22');
 const { storyBudget } = require('../services/storyGenerationService');
 const runners = { script_analysis: toolRuns.executeAnalysis, script_analysis_stream: toolRuns.executeAnalysis,
   script_writing: toolRuns.executeStory, reverse_prompt: toolRuns.executeReverse };
@@ -10,14 +10,14 @@ const runners = { script_analysis: toolRuns.executeAnalysis, script_analysis_str
 function authorizeTool(db, user, { model: selected, type, tenantId, input, key, dramaId, referenceId }) {
   const scope = tenantId ? { tenant_id: tenantId } : {};
   const config = aiConfigs.listConfigs(db, 'text', scope)
-    .find(c => c.is_active && (selected ? c.model.includes(selected) && !coze.needsApiKey(c, selected) : c.model.length));
+    .find(c => c.is_active && (selected ? c.model.includes(selected) && !turbo22.needsApiKey(c, selected) : c.model.length));
   if (!config) throw new Error('未配置此文本模型或当前项目组无权使用');
   const model = selected || (config.model.includes(config.default_model) ? config.default_model : config.model[0]);
-  if (coze.needsApiKey(config, model)) throw new Error('请先为当前项目组配置火山方舟 API Key');
+  if (turbo22.needsApiKey(config, model)) throw new Error('请先为当前项目组配置火山方舟 API Key');
   const billingKey = config.billing_key || model;
   const meters = billing.activeMeters(db, user, 'text', billingKey, config.provider);
   let maxOutput = 8192;
-  if (coze.isDirect(config, model) && type !== 'reverse_prompt') {
+  if (turbo22.isDirect(config, model) && type !== 'reverse_prompt') {
     const configured = aiConfigs.configuredMaxTokens(config);
     maxOutput = type === 'script_writing'
       ? Math.max(storyBudget(input).minTokensNeeded, configured || 0)
@@ -105,7 +105,7 @@ function routes(db, log) {
         if (!run || (req.auth.role !== 'admin' && run.owner_user_id !== req.auth.id)) return response.notFound(res, '工具运行不存在');
         if (!Number(run.drama_id)) return response.badRequest(res, '历史工具记录未绑定项目，不能续写计费');
         const tenant = require('../services/tenantService').tenantForUser(db, req.auth.id);
-        if (run.model === coze.MODEL_ID && Number(run.tenant_id) !== Number(tenant?.id || 0)) {
+        if (turbo22.isVersion(run.model) && Number(run.tenant_id) !== Number(tenant?.id || 0)) {
           return response.badRequest(res, '项目组已变更，请在当前项目组重新选择模型');
         }
         if (running.has(run.id)) return response.badRequest(res, '工具正在运行，请勿重复续写');

@@ -221,9 +221,9 @@ function quote(db, user, input) {
   const rows = activePriceItems(db, user.id, serviceType, model, input.provider || null);
   // A project may have a different book from the one used to publish the model.
   // Recheck its current meters even for callers submitting a saved model ID.
-  if (serviceType === 'text' && require('./volcengineCoze').isDirect(input, input.provider_model || model)
+  if (serviceType === 'text' && require('./volcengineTurbo22').isDirect(input, input.provider_model || model)
       && !require('./modelCatalogService').priceReady(serviceType, rows)) {
-    throw new Error('当前项目组的 Coze-2.2-Turbo 文本价格不完整，已拒绝调用');
+    throw new Error(`当前项目组的 ${input.provider_model || model} 文本价格不完整，已拒绝调用`);
   }
   const byMeter = new Map(); for (const row of rows) if (!byMeter.has(row.meter)) byMeter.set(row.meter, row);
   let pricingContext = input.pricing_context || {};

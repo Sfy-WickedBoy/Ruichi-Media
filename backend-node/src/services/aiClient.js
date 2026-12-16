@@ -2,7 +2,7 @@ const costTransport = require('./costTransport');
 // 与 Go pkg/ai + application/services/ai_service 对齐：读取 ai_service_configs，调用 OpenAI 兼容的 chat completions
 const aiConfigService = require('./aiConfigService');
 const { applyDeepSeekChatOptions } = require('./deepseekConfig');
-const coze = require('./volcengineCoze');
+const turbo22 = require('./volcengineTurbo22');
 const richbest = require('./richbestProvider');
 const https = require('https');
 const http = require('http');
@@ -298,7 +298,7 @@ function getConfigForModel(db, serviceType, modelName, options = {}) {
   for (const config of configs) {
     if (!config.is_active) continue;
     const models = Array.isArray(config.model) ? config.model : [config.model];
-    if (models.includes(modelName) && !coze.needsApiKey(config, modelName)) return config;
+    if (models.includes(modelName) && !turbo22.needsApiKey(config, modelName)) return config;
   }
   return null;
 }
@@ -486,7 +486,7 @@ async function generateText(db, log, serviceType, userPrompt, systemPrompt, opti
   };
   // Most compatible providers need an explicit request for streamed usage.
   if (options.include_usage !== false) body.stream_options = { include_usage: true };
-  body = coze.chatOptions(config, applyDeepSeekChatOptions(config, body));
+  body = turbo22.chatOptions(config, applyDeepSeekChatOptions(config, body));
   // 中转站会拒绝白名单外的顶层字段（422），内部路由字段更不能出现在请求里。
   if (richbest.isRichbest(config)) {
     const mutated = richbest.mutateChatBody(body);
@@ -598,7 +598,7 @@ async function streamGenerateText(db, log, serviceType, userPrompt, systemPrompt
     ...(json_mode ? { response_format: { type: 'json_object' } } : {}),
   };
   if (options.include_usage !== false) body.stream_options = { include_usage: true };
-  body = coze.chatOptions(config, applyDeepSeekChatOptions(config, body));
+  body = turbo22.chatOptions(config, applyDeepSeekChatOptions(config, body));
   // 中转站会拒绝白名单外的顶层字段（422），内部路由字段更不能出现在请求里。
   if (richbest.isRichbest(config)) {
     const mutated = richbest.mutateChatBody(body);
@@ -739,7 +739,7 @@ async function generateTextWithVision(db, log, serviceType, userPrompt, systemPr
   let config = preferredModel
     ? getConfigForModel(db, serviceType, preferredModel, tenantOptions)
     : getDefaultConfig(db, serviceType, tenantOptions);
-  if (!config) config = preferredModel === coze.MODEL_ID
+  if (!config) config = turbo22.isVersion(preferredModel)
     ? getConfigForModel(db, 'text', preferredModel, tenantOptions)
     : getDefaultConfig(db, 'text', tenantOptions);
   if (!config) throw new Error(`未配置文本模型，请在「AI 配置」中添加 ${serviceType} 类型的配置`);
@@ -769,7 +769,7 @@ async function generateTextWithVision(db, log, serviceType, userPrompt, systemPr
 
   // OpenAI vision 消息格式
   // max_tokens 供旧版/普通模型使用；max_completion_tokens 供推理模型（o1/o3/o4）使用
-  const body = coze.chatOptions(config, {
+  const body = turbo22.chatOptions(config, {
     model,
     messages: [
       ...(systemPrompt && !isReasoningModel ? [{ role: systemRole, content: systemPrompt }] : []),
@@ -788,14 +788,14 @@ async function generateTextWithVision(db, log, serviceType, userPrompt, systemPr
   });
 
   const billingTicket = createAutomaticTextAuthorization(db, config, model, mergedUserText, systemPrompt, maxTok, serviceType);
-  const directCoze = coze.isDirect(config, model);
+  const directTurbo = turbo22.isDirect(config, model);
 
   const startMs = Date.now();
   let res;
   try {
     // 使用非流式请求：视觉分析响应短，且流式对推理模型（o1/o3/o4）和部分代理兼容性差
     res = await costTransport.run(db, { config, model, service_type: 'text', authorization_id: billingTicket?.authorization.authorization_id }, () =>
-      costTransport.submit(() => postJSONNonStream(url, { Authorization: 'Bearer ' + (config.api_key || '') }, body, 120000, !directCoze)));
+      costTransport.submit(() => postJSONNonStream(url, { Authorization: 'Bearer ' + (config.api_key || '') }, body, 120000, !directTurbo)));
   } catch (httpErr) {
     voidAutomaticTextAuthorization(billingTicket, httpErr.message);
     log.error('[Vision] HTTP 请求失败', { model, url: url.slice(0, 80), error: httpErr.message });
@@ -804,7 +804,7 @@ async function generateTextWithVision(db, log, serviceType, userPrompt, systemPr
   const content = res.body;
   if (!content) {
     voidAutomaticTextAuthorization(billingTicket, '视觉模型返回内容为空');
-    if (directCoze) throw new Error('Coze-2.2-Turbo 未返回视觉分析正文');
+    if (directTurbo) throw new Error(`${turbo22.displayName(model)} 未返回视觉分析正文`);
     log.error('[Vision] 返回内容为空', {
       model,
       status: res.status,

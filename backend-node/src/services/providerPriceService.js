@@ -3,7 +3,7 @@
 const crypto = require('crypto');
 const { randomUUID } = require('crypto');
 const { signOpenApiRequest: signedHeaders } = require('./volcengineOpenApiSigning');
-const coze = require('./volcengineCoze');
+const turbo22 = require('./volcengineTurbo22');
 
 const PROVIDER = 'volcengine';
 const RELAY_PROVIDER = 'richbest';
@@ -478,12 +478,12 @@ function compoundSpec(groups, meter, chargeType, charges, rates, defaultRateId) 
 function chargeGroups(item) {
   if (Array.isArray(item.MultiChargeItems) && item.MultiChargeItems.length) return item.MultiChargeItems;
   const model = normalizeName(item.FoundationModelName || item.Name);
-  if ([coze.FOUNDATION, 'doubao-seedream-5-0-pro', 'doubao-seedream-5-0-flash'].includes(model) &&
+  if ((turbo22.foundation(model) || ['doubao-seedream-5-0-pro', 'doubao-seedream-5-0-flash'].includes(model)) &&
       Array.isArray(item.ChargeItems) && item.ChargeItems.length) return [{ ChargeItems: item.ChargeItems }];
   return [];
 }
 
-function cozeSpecs(groups) {
+function turbo22Specs(groups) {
   const group = groups?.[0];
   if (!Array.isArray(groups) || groups.length !== 1 || !Array.isArray(group?.ChargeItems) ||
       Object.keys(group).some(key => !['ChargeItems', 'MaxPromptTokens', 'Name', 'Description'].includes(key)) ||
@@ -516,7 +516,7 @@ function cozeSpecs(groups) {
 
 function verifiedMultiChargeSpecs(item, groups) {
   const model = normalizeName(item.FoundationModelName || item.Name);
-  if (model === coze.FOUNDATION) return cozeSpecs(groups);
+  if (turbo22.foundation(model)) return turbo22Specs(groups);
   let serviceTypes = []; let specs = [];
   if (['doubao-seedream-4-0', 'doubao-seedream-4-5', 'doubao-seedream-5-0'].includes(model)) {
     if (['doubao-seedream-4-0', 'doubao-seedream-4-5'].includes(model) && (groups.length !== 1 ||
