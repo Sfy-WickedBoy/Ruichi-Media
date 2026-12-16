@@ -89,6 +89,12 @@ function validateConfigRequest(body = {}, { mode = 'create', existing = null } =
   if (shouldValidateModel && !MODELLESS_SERVICE_TYPES.has(effective.service_type) && !modelList(effective.model).length) {
     throw new Error('至少配置一个模型');
   }
+  if (shouldValidateModel) {
+    const previous = modelList(existing?.model);
+    for (const id of modelList(effective.model)) {
+      if (!previous.includes(id)) require('./volcengineCoze').assertNewModel(effective, id);
+    }
+  }
   return true;
 }
 const { applyDeepSeekConnectivityOptions } = require('./deepseekConfig');
@@ -167,10 +173,7 @@ function listConfigs(db, serviceType, options = {}) {
 
 // Creators only need model choices. Provider credentials and transport
 // configuration must stay inside the backend.
-function publicConfig(config, displayNames = null) {
-  const names = Object.fromEntries((config.model || [])
-    .filter((model) => displayNames?.[`${config.service_type}\u0000${model}`])
-    .map((model) => [model, displayNames[`${config.service_type}\u0000${model}`]]));
+function publicConfig(config) {
   return {
     id: config.id,
     service_type: config.service_type,
@@ -182,23 +185,18 @@ function publicConfig(config, displayNames = null) {
     is_default: config.is_default,
     is_active: config.is_active,
     // 模型目录里的展示名；提交值仍是 model 里的原 id，二者不得混用。
-    ...(Object.keys(names).length ? { display_names: names } : {}),
+    ...(config.display_names ? { display_names: config.display_names } : {}),
   };
 }
 
-function catalogDisplayNames(db) {
-  try {
-    return Object.fromEntries(db.prepare('SELECT service_type, model, display_name FROM ai_model_catalog')
-      .all().map((row) => [`${row.service_type}\u0000${row.model}`, row.display_name]));
-  } catch (_) {
-    return null;
-  }
+function listPublicConfigs(db, serviceType, options = {}) {
+  return require('./modelCatalogService').filterConfigs(db, listConfigs(db, serviceType, options), options.user_id)
+    .map(publicConfig);
 }
 
-function listPublicConfigs(db, serviceType, options = {}) {
-  const displayNames = catalogDisplayNames(db);
-  return require('./modelCatalogService').filterConfigs(db, listConfigs(db, serviceType, options), options.user_id)
-    .map((config) => publicConfig(config, displayNames));
+function configuredMaxTokens(config) {
+  const value = parseSettings(config.settings).max_tokens;
+  return typeof value === 'number' && value > 0 ? value : null;
 }
 
 function resolveBillingTarget(db, serviceType, model, configId, options = {}) {
@@ -844,6 +842,7 @@ module.exports = {
   listConfigs,
   listOwnedTenantConfigs,
   listPublicConfigs,
+  configuredMaxTokens,
   resolveBillingTarget,
   getConfig,
   createConfig,

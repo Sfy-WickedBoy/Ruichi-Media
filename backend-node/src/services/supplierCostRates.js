@@ -1,5 +1,6 @@
 'use strict';
 const { prorate } = require('./costPriceService');
+const coze = require('./volcengineCoze');
 
 // September 2026 MediaKit bill: CNY per minute, before daily bill rounding.
 const FIXED = Object.freeze({
@@ -7,12 +8,13 @@ const FIXED = Object.freeze({
   'volcengine-video-generative-enhancement': Object.freeze({ price: '2.5', label: '大模型画质增强' }),
 });
 const fixedRate = model => Object.hasOwn(FIXED, model) ? FIXED[model] : null;
-const modelKey = model => String(model || '').toLowerCase().replace(/-\d{6}$/, '');
+const modelKey = model => coze.isModel(model) ? coze.FOUNDATION : String(model || '').toLowerCase().replace(/-\d{6}$/, '');
 
 function decode(item, at) {
   const provider = require('./providerPriceService');
   const source = structuredClone(item);
-  for (const charge of [...(source.ChargeItems || []), ...(source.MultiChargeItems || []).flatMap(g => g.ChargeItems || [])]) {
+  for (const charge of [...(source.ChargeItems || []), ...(source.MultiChargeItems || []).flatMap(g => g?.ChargeItems || [])]) {
+    if (!charge || typeof charge !== 'object') return [];
     if (charge.DiscountPriceStartTime || charge.DiscountPriceEndTime) {
       const from = Date.parse(charge.DiscountPriceStartTime), to = Date.parse(charge.DiscountPriceEndTime);
       if (!Number.isFinite(from) || !Number.isFinite(to)) return [];
@@ -21,8 +23,7 @@ function decode(item, at) {
       delete charge.DiscountPriceEndTime;
     }
   }
-  let groups = source.MultiChargeItems || [];
-  if (!groups.length && ['doubao-seedream-5-0-pro', 'doubao-seedream-5-0-flash'].includes(modelKey(source.FoundationModelName || source.Name))) groups = [{ ChargeItems: source.ChargeItems || [] }];
+  const groups = provider.chargeGroups(source);
   if (groups.length) {
     const decoded = provider.verifiedMultiChargeSpecs(source, groups);
     return decoded?.specs || [];
@@ -44,6 +45,7 @@ function calculate(specs, usage, context = {}) {
   for (const spec of specs) {
     const conditions = spec.conditions || {};
     let quantity = usage[spec.meter];
+    if (quantity == null && spec.meter === 'cache_token' && usage.input_token != null) quantity = 0;
     if (quantity == null && spec.meter === 'input_image' && context.input_image_count != null) quantity = context.input_image_count;
     if (quantity == null && spec.meter === 'second' && usage.millisecond != null) quantity = usage.millisecond / 1000;
     if (quantity == null) return { status: 'missing_usage', reason: `缺少 ${spec.meter} 的实际用量` };

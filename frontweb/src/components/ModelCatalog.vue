@@ -46,7 +46,8 @@
         <p class="pricing-help">仅调整当前模型。各项目组继续使用各自绑定的价目表。</p>
         <p v-if="!publishedBooks.length">尚无已发布价目表，请先在运营工作台初始化价目。</p>
         <el-select v-if="billingKeys.length > 1" v-model="billingKey" class="full" @change="loadPriceItems"><el-option v-for="key in billingKeys" :key="key" :label="key" :value="key" /></el-select>
-        <PriceBookItemsEditor :items="priceItems" :locked="selectedPriceBookLocked" :show-identity="false" :service-type="selected.service_type" />
+        <p v-if="missingLockedPrice" class="pricing-help" role="status">该供应商价目尚未收录此模型。请先在模型目录下方同步供应商价格，或选择可新增计价项的价目表。</p>
+        <PriceBookItemsEditor v-else :items="priceItems" :locked="selectedPriceBookLocked" :show-identity="false" :service-type="selected.service_type" />
         <el-button v-if="!selectedPriceBookLocked" @click="addPriceItem">添加计价项</el-button>
         <el-collapse class="price-history"><el-collapse-item :title="`价格版本（${selected.prices.length}）`" name="versions">
         <p v-if="!selected.prices.length" class="pricing-help">此模型暂无价格版本。保存草稿后可在这里查看。</p>
@@ -60,7 +61,7 @@
         </el-tab-pane>
         </el-tabs>
       </template>
-      <template #footer><el-button @click="showDetail = false">关闭</el-button><el-button v-if="detailTab === 'pricing'" type="primary" :disabled="!bookId" :loading="saving" @click="saveDraft">保存调价草稿</el-button></template>
+      <template #footer><el-button @click="showDetail = false">关闭</el-button><el-button v-if="detailTab === 'pricing'" type="primary" :disabled="!bookId || missingLockedPrice" :loading="saving" @click="saveDraft">保存调价草稿</el-button></template>
     </el-dialog>
 
     <el-dialog class="catalog-dialog" top="5vh" v-model="showPublish" title="审核调价草稿" width="min(680px, 94vw)" append-to-body>
@@ -81,7 +82,7 @@ import request from '@/utils/request'
 import { adminAPI } from '@/api/account'
 import ProviderPriceSyncPanel from './ProviderPriceSyncPanel.vue'
 import PriceBookItemsEditor from './PriceBookItemsEditor.vue'
-import { billingUnitLabel, priceRuleSummary } from '@/utils/providerPricePresentation'
+import { billingUnitLabel, catalogPriceItems, priceRuleSummary } from '@/utils/providerPricePresentation'
 import ModelDiscoveryDialog from './ModelDiscoveryDialog.vue'
 
 const emit = defineEmits(['connection', 'changed'])
@@ -98,7 +99,11 @@ const add = reactive({ config_id: null, model: '', display_name: '' })
 const bookId = ref(null); const billingKey = ref(''); const priceItems = ref([]); const draft = ref(null); const publishReason = ref(''); const notifyUsers = ref(true)
 const filtered = computed(() => rows.value.filter(row => (!typeFilter.value || row.service_type === typeFilter.value) && (!statusFilter.value || row.status === statusFilter.value) && `${row.display_name} ${row.model} ${row.connections.map(c => c.provider).join(' ')}`.toLowerCase().includes(search.value.trim().toLowerCase())))
 const selectedPriceBookLocked = computed(() => !!books.value.find(book => book.id === bookId.value)?.rules_locked)
-const publishedBooks = computed(() => books.value.filter(book => book.status === 'published'))
+const missingLockedPrice = computed(() => selectedPriceBookLocked.value && !priceItems.value.length)
+const publishedBooks = computed(() => {
+  const provider = selected.value?.price_template?.provider
+  return books.value.filter(book => book.status === 'published' && (!provider || !book.provider || book.provider === provider))
+})
 const billingKeys = computed(() => [...new Set((selected.value?.connections || []).map(c => c.billing_key))])
 const draftItems = computed(() => {
   const base = books.value.find(book => book.id === draft.value?.parent_price_book_id)
@@ -126,14 +131,17 @@ async function saveAdd() {
   saving.value = true
   try { await request.post('/admin/model-catalog', { ...add, service_type: config.service_type, status: 'draft' }); showAdd.value = false; await load(); emit('changed'); ElMessage.success('模型已保存，请完成定价后上架') } catch (e) { ElMessage.error(e.message) } finally { saving.value = false }
 }
-function openDetail(row) { selected.value = row; detailTab.value = 'pricing'; billingKey.value = row.connections[0]?.billing_key || row.model; bookId.value = row.prices.find(b => b.status === 'published')?.id || publishedBooks.value[0]?.id || null; loadPriceItems(); showDetail.value = true }
+function openDetail(row) {
+  selected.value = row
+  detailTab.value = 'pricing'
+  billingKey.value = row.connections[0]?.billing_key || row.model
+  const current = row.prices.find(price => publishedBooks.value.some(book => book.id === price.id))
+  bookId.value = current?.id || publishedBooks.value[0]?.id || null
+  loadPriceItems()
+  showDetail.value = true
+}
 function loadPriceItems() {
-  const source = books.value.find(b => b.id === bookId.value)?.items.filter(item => item.service_type === selected.value.service_type && item.model === billingKey.value) || []
-  priceItems.value = source.map(item => ({ ...item, unit_size: Number(item.conditions_json?.unit_size || 1) }))
-  if (!priceItems.value.length) {
-    const defaults = selected.value.service_type === 'text' ? ['input_token', 'output_token'] : selected.value.service_type.includes('image') ? ['image'] : selected.value.service_type === 'tts' ? ['character'] : selected.value.service_type === 'video_postprocess' ? ['millisecond'] : ['second']
-    priceItems.value = defaults.map(meter => ({ meter, unit_price: 0, is_free: false, unit_size: 1, conditions_json: null }))
-  }
+  priceItems.value = catalogPriceItems(selected.value, billingKey.value, books.value.find(b => b.id === bookId.value))
 }
 function addPriceItem() { priceItems.value.push({ meter: 'request', unit_price: 0, is_free: false, unit_size: 1, conditions_json: null }) }
 function reviewDraft(book) { draft.value = books.value.find(item => item.id === book.id); notifyUsers.value = true; publishReason.value = `调整 ${selected.value.display_name} 价格`; showPublish.value = true }
@@ -143,9 +151,10 @@ async function setStatus(status) {
   try { await request.post('/admin/model-catalog', { service_type: selected.value.service_type, model: selected.value.model, display_name: selected.value.display_name, status }); await load(); emit('changed'); ElMessage.success('模型状态已更新') } catch (e) { ElMessage.error(e.message) } finally { saving.value = false }
 }
 async function saveDraft() {
+  if (priceItems.value.some(item => item.unit_price == null && !item.is_free)) return ElMessage.warning('请填写每个计价项的单价，免费项请勾选免费')
   saving.value = true
   try {
-    const items = priceItems.value.map(item => ({ meter: item.meter, unit_price: item.unit_price, is_free: item.is_free, conditions_json: { ...(item.conditions_json || {}), unit_size: Number(item.unit_size || 1) } }))
+    const items = priceItems.value.map(item => ({ meter: item.meter, unit_price: item.unit_price ?? 0, is_free: item.is_free, conditions_json: { ...(item.conditions_json || {}), unit_size: Number(item.unit_size || 1) } }))
     draft.value = await request.post('/admin/model-catalog/price-draft', { service_type: selected.value.service_type, model: selected.value.model, billing_key: billingKey.value, price_book_id: bookId.value, items })
     notifyUsers.value = true; publishReason.value = `调整 ${selected.value.display_name} 价格`; showPublish.value = true; await load()
   } catch (e) { ElMessage.error(e instanceof SyntaxError ? '计价条件必须是有效 JSON' : e.message) } finally { saving.value = false }

@@ -3,6 +3,7 @@
 const crypto = require('crypto');
 const { randomUUID } = require('crypto');
 const { signOpenApiRequest: signedHeaders } = require('./volcengineOpenApiSigning');
+const coze = require('./volcengineCoze');
 
 const PROVIDER = 'volcengine';
 const RELAY_PROVIDER = 'richbest';
@@ -11,7 +12,7 @@ const BILLING_VERSION = '2022-01-01';
 const POINTS_PER_CNY = 100;
 const MICRO_PER_POINT = 10000;
 const LOCK_MS = 10 * 60 * 1000;
-const MAPPING_RULE_VERSION = 'verified-platform-models-v11-seedance25-4k';
+const MAPPING_RULE_VERSION = 'verified-platform-models-v12-coze22';
 
 function now() { return new Date().toISOString(); }
 function parse(value, fallback = {}) { try { return value ? JSON.parse(value) : fallback; } catch (_) { return fallback; } }
@@ -358,7 +359,7 @@ function sourceUnitSize(unitCode, meter) {
 function normalizedPriceMicro(price, sourceSize, meter) {
   const numeric = Number(price);
   if (!Number.isFinite(numeric) || numeric < 0 || !Number.isSafeInteger(sourceSize) || sourceSize <= 0) return null;
-  const targetSize = ['input_token', 'output_token'].includes(meter) ? 1000000 : sourceSize;
+  const targetSize = ['input_token', 'cache_token', 'output_token'].includes(meter) ? 1000000 : sourceSize;
   const micro = Math.round(numeric * (targetSize / sourceSize) * POINTS_PER_CNY * MICRO_PER_POINT);
   return Number.isSafeInteger(micro) ? { micro, unitSize: targetSize } : null;
 }
@@ -472,8 +473,50 @@ function compoundSpec(groups, meter, chargeType, charges, rates, defaultRateId) 
   };
 }
 
+// Ark may return the same single-band tariff in either container. Use one
+// decoder for the sale-price review and the daily supplier cost snapshot.
+function chargeGroups(item) {
+  if (Array.isArray(item.MultiChargeItems) && item.MultiChargeItems.length) return item.MultiChargeItems;
+  const model = normalizeName(item.FoundationModelName || item.Name);
+  if ([coze.FOUNDATION, 'doubao-seedream-5-0-pro', 'doubao-seedream-5-0-flash'].includes(model) &&
+      Array.isArray(item.ChargeItems) && item.ChargeItems.length) return [{ ChargeItems: item.ChargeItems }];
+  return [];
+}
+
+function cozeSpecs(groups) {
+  const group = groups?.[0];
+  if (!Array.isArray(groups) || groups.length !== 1 || !Array.isArray(group?.ChargeItems) ||
+      Object.keys(group).some(key => !['ChargeItems', 'MaxPromptTokens', 'Name', 'Description'].includes(key)) ||
+      (group.MaxPromptTokens != null && group.MaxPromptTokens !== 1048576)) return [];
+  const specs = [];
+  const isPrice = value => (typeof value === 'number' || (typeof value === 'string' && /^\d+(?:\.\d+)?$/.test(value))) &&
+    Number.isFinite(Number(value)) && Number(value) >= 0;
+  // Only standard non-audio inference is submitted by the text adapter.
+  for (const [meter, types] of [
+    ['input_token', ['InferencePrompt']], ['output_token', ['InferenceCompletion']],
+    ['cache_token', ['ContextSessionHit', 'InferenceCacheHit']],
+  ]) {
+    const matches = group.ChargeItems.filter(charge => types.includes(charge?.Type));
+    if (meter === 'cache_token' && !matches.length) continue;
+    const charge = matches[0];
+    if (matches.length !== 1 || typeof charge.UnitCode !== 'string' || !/^(千|百万)\s*tokens$/i.test(charge.UnitCode) ||
+        !isPrice(charge.Price)) return [];
+    if (charge.DiscountPriceStartTime || charge.DiscountPriceEndTime) {
+      if (!(Date.parse(charge.DiscountPriceStartTime) < Date.parse(charge.DiscountPriceEndTime)) ||
+          !isPrice(charge.OriginalPrice)) return [];
+    }
+    const price = normalizedCharge(charge, meter);
+    if (!price?.micro) return [];
+    specs.push({ meter, chargeType: `Verified${charge.Type}`, unitCode: charge.UnitCode,
+      unitSize: price.unitSize, unitPriceMicro: price.micro, providerPrice: String(contractPrice(charge)),
+      conditions: { unit_size: price.unitSize }, raw: groups });
+  }
+  return { serviceTypes: ['text'], specs };
+}
+
 function verifiedMultiChargeSpecs(item, groups) {
   const model = normalizeName(item.FoundationModelName || item.Name);
+  if (model === coze.FOUNDATION) return cozeSpecs(groups);
   let serviceTypes = []; let specs = [];
   if (['doubao-seedream-4-0', 'doubao-seedream-4-5', 'doubao-seedream-5-0'].includes(model)) {
     if (['doubao-seedream-4-0', 'doubao-seedream-4-5'].includes(model) && (groups.length !== 1 ||
@@ -581,9 +624,8 @@ function buildCandidateRows(db, item) {
   const model = String(item.FoundationModelName || item.Name || '').trim();
   const displayName = String(item.DisplayName || model).trim();
   if (require('./supplierCostRates').fixedRate(model) || !providerModelIsConfigured(db, model)) return [];
-  let multi = Array.isArray(item.MultiChargeItems) ? item.MultiChargeItems : [];
+  const multi = chargeGroups(item);
   const charges = Array.isArray(item.ChargeItems) ? item.ChargeItems : [];
-  if (!multi.length && ['doubao-seedream-5-0-pro', 'doubao-seedream-5-0-flash'].includes(normalizeName(model)) && charges.length) multi = [{ ChargeItems: charges }];
   if (multi.length) {
     const verified = verifiedMultiChargeRows(db, item, multi);
     if (verified?.length) return verified;
@@ -1036,7 +1078,7 @@ function startHourlySync(db, log = console) {
 
 module.exports = {
   PROVIDER, RELAY_PROVIDER, sourceMeta, priceSources, currentSystemBook, signedHeaders, callOpenApi, fetchAllActivations, fetchBillDetails, chargeMeter, sourceUnitSize, normalizedPriceMicro, providerBillSummary, platformUsageSummary,
-  contractPrice, verifiedMultiChargeSpecs, verifiedMultiChargeRows, buildCandidateRows,
+  contractPrice, chargeGroups, verifiedMultiChargeSpecs, verifiedMultiChargeRows, buildCandidateRows,
   probe, sourceCheck, sync, syncView, listSyncs, updateCandidate, acceptMappedCandidates, createDraft, publish, rollback,
   activeNotices, listNotices, acknowledgeNotice, archiveNotice, startHourlySync, credentials,
 };

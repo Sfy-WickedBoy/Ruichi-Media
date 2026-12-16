@@ -2,6 +2,7 @@ const costTransport = require('./costTransport');
 // 与 Go pkg/ai + application/services/ai_service 对齐：读取 ai_service_configs，调用 OpenAI 兼容的 chat completions
 const aiConfigService = require('./aiConfigService');
 const { applyDeepSeekChatOptions } = require('./deepseekConfig');
+const coze = require('./volcengineCoze');
 const richbest = require('./richbestProvider');
 const https = require('https');
 const http = require('http');
@@ -76,7 +77,7 @@ function outboundAgentFor(target) {
  * 非流式 POST，发送 JSON body，等待完整 HTTP 响应后返回。
  * 用于视觉分析等短请求，兼容 o-series 推理模型和各种第三方代理。
  */
-function postJSONNonStream(url, headers, body, timeoutMs = 120000) {
+function postJSONNonStream(url, headers, body, timeoutMs = 120000, allowReasoningFallback = true) {
   return new Promise((resolve, reject) => {
     const parsed = new URL(url);
     const mod = parsed.protocol === 'https:' ? https : http;
@@ -107,7 +108,7 @@ function postJSONNonStream(url, headers, body, timeoutMs = 120000) {
           const json = JSON.parse(raw);
           // 兼容标准 OpenAI 格式与推理模型
           const content = json.choices?.[0]?.message?.content
-            || json.choices?.[0]?.message?.reasoning_content
+            || (allowReasoningFallback && json.choices?.[0]?.message?.reasoning_content)
             || null;
           resolve({ status: res.statusCode, body: content, raw, usage: json.usage || null, provider_request_id: json.id || json.request_id || res.headers['x-request-id'] || null });
         } catch (_) {
@@ -233,9 +234,11 @@ function postJSONStream(url, headers, body, silenceTimeoutMs = 60000, onProgress
       let firstToken = true;
       resetSilenceTimer();
 
+      // A TCP chunk can split a multibyte character inside a JSON delta.
+      res.setEncoding('utf8');
       res.on('data', (chunk) => {
         resetSilenceTimer();
-        sseBuffer += chunk.toString('utf-8');
+        sseBuffer += chunk;
         // 按行解析 SSE
         const lines = sseBuffer.split('\n');
         sseBuffer = lines.pop(); // 保留不完整的最后一行
@@ -295,7 +298,7 @@ function getConfigForModel(db, serviceType, modelName, options = {}) {
   for (const config of configs) {
     if (!config.is_active) continue;
     const models = Array.isArray(config.model) ? config.model : [config.model];
-    if (models.includes(modelName)) return config;
+    if (models.includes(modelName) && !coze.needsApiKey(config, modelName)) return config;
   }
   return null;
 }
@@ -433,13 +436,7 @@ async function generateText(db, log, serviceType, userPrompt, systemPrompt, opti
   const url = buildChatUrl(config);
 
   // 解析 settings 里的 max_tokens 上限（用户在 AI 配置里可设置 {"max_tokens": 8192}）
-  let settingsMaxTokens = null;
-  try {
-    if (config.settings) {
-      const s = typeof config.settings === 'string' ? JSON.parse(config.settings) : config.settings;
-      if (s && typeof s.max_tokens === 'number' && s.max_tokens > 0) settingsMaxTokens = s.max_tokens;
-    }
-  } catch (_) {}
+  const settingsMaxTokens = aiConfigService.configuredMaxTokens(config);
 
   // 最终 max_tokens：优先取调用方传入值，但不超过 settings 里的上限；
   // 若调用方未传，则使用 settings 值（有的话）；两者都没有则不传（让模型用自己默认值）。
@@ -487,12 +484,9 @@ async function generateText(db, log, serviceType, userPrompt, systemPrompt, opti
     ...(finalMaxTokens != null ? { max_tokens: finalMaxTokens } : {}),
     ...(json_mode ? { response_format: { type: 'json_object' } } : {}),
   };
-  // OpenAI-compatible providers (including Ark) append exact token usage in
-  // the final SSE event when this option is enabled.  A provider that does not
-  // return it remains usable, but its authorization is released by the caller
-  // instead of charging an estimate.
+  // Most compatible providers need an explicit request for streamed usage.
   if (options.include_usage !== false) body.stream_options = { include_usage: true };
-  body = applyDeepSeekChatOptions(config, body);
+  body = coze.chatOptions(config, applyDeepSeekChatOptions(config, body));
   // 中转站会拒绝白名单外的顶层字段（422），内部路由字段更不能出现在请求里。
   if (richbest.isRichbest(config)) {
     const mutated = richbest.mutateChatBody(body);
@@ -563,13 +557,7 @@ async function streamGenerateText(db, log, serviceType, userPrompt, systemPrompt
   const model = getModelFromConfig(config, effectivePreferredModel);
   const url = buildChatUrl(config);
 
-  let settingsMaxTokens = null;
-  try {
-    if (config.settings) {
-      const s = typeof config.settings === 'string' ? JSON.parse(config.settings) : config.settings;
-      if (s && typeof s.max_tokens === 'number' && s.max_tokens > 0) settingsMaxTokens = s.max_tokens;
-    }
-  } catch (_) {}
+  const settingsMaxTokens = aiConfigService.configuredMaxTokens(config);
 
   let finalMaxTokens = null;
   if (options.max_tokens != null) {
@@ -610,7 +598,7 @@ async function streamGenerateText(db, log, serviceType, userPrompt, systemPrompt
     ...(json_mode ? { response_format: { type: 'json_object' } } : {}),
   };
   if (options.include_usage !== false) body.stream_options = { include_usage: true };
-  body = applyDeepSeekChatOptions(config, body);
+  body = coze.chatOptions(config, applyDeepSeekChatOptions(config, body));
   // 中转站会拒绝白名单外的顶层字段（422），内部路由字段更不能出现在请求里。
   if (richbest.isRichbest(config)) {
     const mutated = richbest.mutateChatBody(body);
@@ -751,7 +739,9 @@ async function generateTextWithVision(db, log, serviceType, userPrompt, systemPr
   let config = preferredModel
     ? getConfigForModel(db, serviceType, preferredModel, tenantOptions)
     : getDefaultConfig(db, serviceType, tenantOptions);
-  if (!config) config = getDefaultConfig(db, 'text', tenantOptions);
+  if (!config) config = preferredModel === coze.MODEL_ID
+    ? getConfigForModel(db, 'text', preferredModel, tenantOptions)
+    : getDefaultConfig(db, 'text', tenantOptions);
   if (!config) throw new Error(`未配置文本模型，请在「AI 配置」中添加 ${serviceType} 类型的配置`);
   const model = getModelFromConfig(config, preferredModel);
   const url = buildChatUrl(config);
@@ -779,7 +769,7 @@ async function generateTextWithVision(db, log, serviceType, userPrompt, systemPr
 
   // OpenAI vision 消息格式
   // max_tokens 供旧版/普通模型使用；max_completion_tokens 供推理模型（o1/o3/o4）使用
-  const body = {
+  const body = coze.chatOptions(config, {
     model,
     messages: [
       ...(systemPrompt && !isReasoningModel ? [{ role: systemRole, content: systemPrompt }] : []),
@@ -795,15 +785,17 @@ async function generateTextWithVision(db, log, serviceType, userPrompt, systemPr
     ...(isReasoningModel ? { max_completion_tokens: maxTok } : { max_tokens: maxTok }),
     // 推理模型不支持 temperature，跳过
     ...(isReasoningModel ? {} : { temperature: Number(temperature) }),
-  };
+  });
 
   const billingTicket = createAutomaticTextAuthorization(db, config, model, mergedUserText, systemPrompt, maxTok, serviceType);
+  const directCoze = coze.isDirect(config, model);
 
   const startMs = Date.now();
   let res;
   try {
     // 使用非流式请求：视觉分析响应短，且流式对推理模型（o1/o3/o4）和部分代理兼容性差
-    res = await costTransport.run(db, { config, model, service_type: 'text', authorization_id: billingTicket?.authorization.authorization_id }, () => costTransport.submit(() => postJSONNonStream(url, { Authorization: 'Bearer ' + (config.api_key || '') }, body, 120000)));
+    res = await costTransport.run(db, { config, model, service_type: 'text', authorization_id: billingTicket?.authorization.authorization_id }, () =>
+      costTransport.submit(() => postJSONNonStream(url, { Authorization: 'Bearer ' + (config.api_key || '') }, body, 120000, !directCoze)));
   } catch (httpErr) {
     voidAutomaticTextAuthorization(billingTicket, httpErr.message);
     log.error('[Vision] HTTP 请求失败', { model, url: url.slice(0, 80), error: httpErr.message });
@@ -812,6 +804,7 @@ async function generateTextWithVision(db, log, serviceType, userPrompt, systemPr
   const content = res.body;
   if (!content) {
     voidAutomaticTextAuthorization(billingTicket, '视觉模型返回内容为空');
+    if (directCoze) throw new Error('Coze-2.2-Turbo 未返回视觉分析正文');
     log.error('[Vision] 返回内容为空', {
       model,
       status: res.status,

@@ -1,4 +1,5 @@
 const aiConfigService = require('../services/aiConfigService');
+const coze = require('../services/volcengineCoze');
 const response = require('../response');
 
 // 回显统一脱敏：只保留前 4 位 + 后 4 位。真实 Key 仅留在后端内部使用。
@@ -202,6 +203,16 @@ function testConnection(db, log) {
       return response.badRequest(res, '缺少 base_url 或 api_key');
     }
     try {
+      const model = Array.isArray(input.model) ? input.model[0] : input.model;
+      if (coze.isArk(input) && coze.isModel(model)) {
+        // The legacy connectivity probe posts an unbilled chat request. Only
+        // check visibility using the key on the saved Ark connection.
+        coze.assertNewModel(input, model);
+        if (!body.config_id) return response.badRequest(res, '请先保存火山方舟连接，再检查模型是否可见');
+        const result = await require('../services/modelDiscoveryService').discover(db, req.auth.id, body.config_id, { source: 'openai' });
+        if (!result.models.some(row => row.id === model)) return response.badRequest(res, `当前火山方舟连接未列出 ${model}，请检查模型权限`);
+        return response.success(res, { message: '已在火山方舟模型列表中找到此版本', provider_request_id: result.provider_request_id });
+      }
       const summary = await aiConfigService.testConnection({
         base_url: input.base_url,
         api_key: input.api_key,

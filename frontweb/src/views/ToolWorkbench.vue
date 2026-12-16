@@ -6,7 +6,7 @@
         <label>运行标题<el-input v-model="title" :placeholder="`${config.title} · ${formatChinaDate(new Date())}`" /></label>
         <label>计费归属项目<el-select v-model="dramaId" filterable placeholder="请选择项目"><el-option v-for="project in projects" :key="project.id" :label="project.title" :value="project.id" /></el-select><small>本次运行、续写与实际积分只归属此项目。</small></label>
         <label>语言<el-select v-model="language"><el-option label="中文" value="zh"/><el-option label="English" value="en"/><el-option v-if="kind === 'reverse_prompt'" label="双语" value="bilingual"/></el-select></label>
-        <label>模型<el-select v-model="model" clearable placeholder="默认（自动选择）"><el-option v-for="item in modelOptions" :key="item" :label="item" :value="item" /></el-select></label>
+        <label>模型<el-select v-model="model" clearable placeholder="默认（自动选择）"><el-option v-for="item in modelOptions" :key="item" :label="modelLabel(modelNames, item)" :value="item" :title="item" /></el-select></label>
         <label v-if="kind === 'script_analysis' || kind === 'script_analysis_stream'">项目资料<el-input v-model="projectInfo" type="textarea" :rows="3" placeholder="题材、受众、已有设定（可选）" /></label>
         <label v-if="kind === 'script_analysis' || kind === 'script_analysis_stream'">剧本资料<el-input v-model="content" type="textarea" :rows="12" placeholder="粘贴剧本文本" /></label>
         <label v-if="kind === 'script_analysis_stream'">导入 TXT（≤2MB）<input type="file" accept="text/plain,.txt" @change="readTxt" /></label>
@@ -14,7 +14,18 @@
         <template v-else-if="kind === 'reverse_prompt'"><ToolAssetSelector v-model="assetId" label="反推素材" /><small>可从素材库选择或本地上传；视频只分析首、中、尾帧，不上传完整视频。</small></template>
         <el-button native-type="submit" type="primary" :loading="running">{{ config.action }}</el-button>
       </form>
-      <aside class="run-history"><div class="panel-kicker"><span>02</span><div><b>运行历史</b><small>{{ runs.length }} 条记录</small></div><el-button text @click="load">刷新</el-button></div><button v-for="runItem in runs" :key="runItem.id" class="run-item" :class="{active:active?.id===runItem.id}" @click="open(runItem)"><span :class="`dot ${runItem.status}`"></span><div><b>{{ runItem.title || `运行 #${runItem.id}` }}</b><small>{{ statusText(runItem.status) }} · {{ formatChinaDateTime(runItem.updated_at) }}</small></div></button><p v-if="!runs.length" class="history-empty">没有运行记录。首次运行后会出现在这里。</p></aside>
+      <aside class="run-history">
+        <div class="panel-kicker"><span>02</span><div><b>运行历史</b><small>{{ runs.length }} 条记录</small></div><el-button text @click="load">刷新</el-button></div>
+        <button v-for="runItem in runs" :key="runItem.id" class="run-item" :class="{active:active?.id===runItem.id}" @click="open(runItem)">
+          <span :class="`dot ${runItem.status}`"></span>
+          <div>
+            <b>{{ runItem.title || `运行 #${runItem.id}` }}</b>
+            <small v-if="runItem.model" :title="runItem.model">{{ modelLabel(modelNames, runItem.model) }}</small>
+            <small>{{ statusText(runItem.status) }} · {{ formatChinaDateTime(runItem.updated_at) }}</small>
+          </div>
+        </button>
+        <p v-if="!runs.length" class="history-empty">没有运行记录。首次运行后会出现在这里。</p>
+      </aside>
       <section class="result"><div class="result-heading"><div class="panel-kicker"><span>03</span><div><b>成果舞台</b><small>{{ active ? '' : '等待一次运行' }}</small></div></div><div v-if="active"><el-button text @click="copy">复制</el-button><el-button text @click="download">下载结果</el-button><el-button v-if="['script_analysis','script_analysis_stream','script_writing'].includes(active.tool_type) && active.status==='completed'" type="primary" plain size="small" @click="importProject">导入短剧项目</el-button><el-button text type="danger" @click="remove">删除</el-button></div></div><div v-if="active" class="status"><span :class="`dot ${active.status}`"></span>{{ statusText(active.status) }}<span v-if="active.status==='processing'" class="saving">输出将持续保存到本地历史</span><el-button v-if="active.status==='failed'" text @click="retry">重新执行</el-button></div><ToolResultRenderer v-if="active" :run="active" /><div v-else class="empty"><span>◌</span><b>从左侧开始一次运行</b><p>每次运行单独保存，可随时复制、删除或导入项目。</p></div></section>
     </section>
   </main>
@@ -29,8 +40,10 @@ import ToolResultRenderer from '@/components/ToolResultRenderer.vue'
 import AccountBalanceBadge from '@/components/AccountBalanceBadge.vue'
 import { formatChinaDate, formatChinaDateTime } from '@/utils/time'
 import { useModelOptions } from '@/composables/useModelOptions'
+import { modelLabel } from '@/utils/modelDisplayNames'
 const props=defineProps({ kind:{type:String,required:true} })
-const modelOptions=useModelOptions('text')
+const modelNames=ref({})
+const modelOptions=useModelOptions('text',modelNames)
 const configs={script_analysis:{symbol:'◎',title:'剧本分析',description:'将剧本拆解为项目、角色、场景、道具与镜头建议。',action:'开始分析'},script_analysis_stream:{symbol:'≋',title:'剧本分析（流式）',description:'持续保存增量输出；断线后可从历史继续查看。',action:'开始流式分析'},script_writing:{symbol:'✦',title:'剧本创作',description:'从创意生成分集短剧正文，可再导入项目。',action:'生成剧本'},reverse_prompt:{symbol:'◌',title:'反推提示词',description:'分析图片的主体、构图、镜头、光影与完整提示词。',action:'开始反推'}}
 const config=computed(()=>configs[props.kind]||configs.script_analysis),runs=ref([]),active=ref(null),running=ref(false),title=ref(''),language=ref('zh'),model=ref(''),projectInfo=ref(''),content=ref(''),genre=ref(''),episodeCount=ref(1),assetId=ref(null),projects=ref([]),dramaId=ref(null)
 const isStreamRun=computed(()=>active.value?.tool_type==='script_analysis_stream')
@@ -100,7 +113,14 @@ onUnmounted(() => {
 }
 .tool-workbench { display:grid; grid-template-rows:auto minmax(0,1fr); row-gap:1rem; width:100%; height:100vh; height:100dvh; min-height:0; padding:1.4rem 1.8rem; overflow:hidden; }
 .tool-layout { width:100%; max-width:1500px; height:100%; min-height:0; margin:0 auto; grid-template-columns:19rem 17rem minmax(0,1fr); overflow:hidden; }.tool-form,.run-history,.result { min-height:0; }.tool-form,.run-history { overflow-y:auto; overscroll-behavior:contain; }.result pre { min-height:0; max-height:none; }
+.workbench-header { width:100%; max-width:1500px; gap:1rem; padding-inline:1rem; }
+.run-item { min-width:0; overflow-wrap:anywhere; }
+.result-heading { flex-wrap:wrap; }
+.result-heading > div:not(.panel-kicker) { display:flex; flex-wrap:wrap; align-items:center; gap:.5rem; }
+.result-heading :deep(.el-button + .el-button) { margin-left:0; }
 @media (max-width: 900px) {
+  .workbench-header { gap:.65rem; padding:1rem; margin-bottom:1rem; }
+  .workbench-title { min-width:0; }
   .tool-workbench {
     display: block;
     height: auto;

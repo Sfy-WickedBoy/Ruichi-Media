@@ -6,6 +6,7 @@ const { signOpenApiRequest } = require('./volcengineOpenApiSigning');
 const capability = require('./modelCapabilityService');
 const providers = require('./providerConnectionService');
 const relayCatalog = require('./richbestProvider');
+const coze = require('./volcengineCoze');
 
 const serviceTypes = new Set(['text', 'image', 'storyboard_image', 'video', 'tts']);
 const sources = new Set(['openai', 'richbest_models', 'volcengine_activations', 'volcengine_versions', 'volcengine_endpoints']);
@@ -78,13 +79,18 @@ function validId(value) {
   return typeof value === 'string' && value.length > 0 && value.length <= 200 && !/[\s,，\x00-\x1f\x7f]/.test(value);
 }
 
+function isVersionedFoundation(id) {
+  return validId(id) && !/-\d{6}$/.test(id) && (id.startsWith('doubao-') || coze.isFoundation(id));
+}
+
 async function discover(db, actorId, configId, input = {}) {
   const config = connection(db, configId);
   const source = input.source || defaultSource(config);
   if (!sources.has(source)) throw new Error('不支持此模型列表来源');
   const versionSource = source === 'volcengine_versions';
-  const foundationModel = String(input.foundation_model || '').trim();
-  if (versionSource && (!validId(foundationModel) || !foundationModel.startsWith('doubao-') || /-\d{6}$/.test(foundationModel))) throw new Error('请选择有效的火山基础型号，再读取版本');
+  const requestedFoundation = String(input.foundation_model || '').trim();
+  const foundationModel = coze.isFoundation(requestedFoundation) ? coze.FOUNDATION : requestedFoundation;
+  if (versionSource && !isVersionedFoundation(foundationModel)) throw new Error('请选择有效的火山基础型号，再读取版本');
   const page = Number(input.page ?? 1);
   // 中转站的 /v1/models 与 OpenAI 兼容列表同样是单页 GET，不接受分页。
   const openaiStyle = source === 'openai' || source === 'richbest_models';
@@ -143,14 +149,15 @@ async function discover(db, actorId, configId, input = {}) {
       const id = versionSource
         ? item?.FoundationModelName === foundationModel && /^\d{6}$/.test(String(item?.ModelVersion || '')) ? `${foundationModel}-${item.ModelVersion}` : null
         : openaiStyle ? item?.id : activations ? item?.FoundationModelName || item?.Name : item?.Id;
-      if (!validId(id)) { ignored++; continue; }
+      if (!validId(id) || (openaiStyle && coze.isArk(config) && coze.isFoundation(id))) { ignored++; continue; }
       // 中转站以 /v1/models 的返回为唯一事实来源：提交值用 id，展示用 display_name。
       const relayEntry = relay ? relayCatalog.parseModelCatalog({ data: [item] })[0] : null;
       const displayName = relay ? relayEntry.display_name
+        : coze.isDirect(config, id) ? coze.DISPLAY_NAME
         : String((source === 'openai' ? item.name : activations ? item.DisplayName : versionSource ? item.Description : item.Name) || id).slice(0, 200);
       models.set(id, {
         id,
-        ...(activations && id.startsWith('doubao-') && !/-\d{6}$/.test(id) ? { importable: false, foundation_model: id } : {}),
+        ...(activations && isVersionedFoundation(id) ? { importable: false, foundation_model: id } : {}),
         ...(versionSource ? { foundation_model: foundationModel } : {}),
         capability: capability.infer(id),
         display_name: displayName,
@@ -173,10 +180,11 @@ async function discover(db, actorId, configId, input = {}) {
 function importModels(db, actorId, configId, input, log) {
   if (!Array.isArray(input.models) || !input.models.length || input.models.length > 200) throw new Error('请选择 1 至 200 个模型');
   const models = [...new Set(input.models)];
-  if (input.source === 'volcengine_activations' && models.some(model => typeof model === 'string' && model.startsWith('doubao-') && !/-\d{6}$/.test(model))) throw new Error('基础型号不是调用 ID，请查看版本并导入带日期的模型 ID');
+  if (input.source === 'volcengine_activations' && models.some(isVersionedFoundation)) throw new Error('基础型号不是调用 ID，请查看版本并导入带日期的模型 ID');
   if (models.some(model => !validId(model))) throw new Error('包含无效模型 ID，未导入任何模型');
   return db.transaction(() => {
     const config = connection(db, configId);
+    for (const id of models) if (!config.model.includes(id)) coze.assertNewModel(config, id);
     if (config.service_type === 'provider') return providers.importModels(db, actorId, config.provider_connection_id, input, log);
     for (const model of models) {
       const selected = input.capabilities?.[model];

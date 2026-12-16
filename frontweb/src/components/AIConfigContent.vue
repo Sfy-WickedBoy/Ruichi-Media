@@ -1,6 +1,6 @@
 <template>
   <div class="ai-config-content">
-    <el-tabs v-model="activeTab" class="config-tabs" @tab-change="onConfigTabChange">
+    <el-tabs v-model="activeTab" class="config-tabs">
       <el-tab-pane v-if="!tenantId && canManageCatalog" label="模型目录" name="catalog"><ModelCatalog class="tab-content" ref="catalogPanel" @connection="openConnection" @changed="loadList" /></el-tab-pane>
       <el-tab-pane v-if="!tenantId && canManageCatalog" label="供应商连接" name="connections"><ProviderConnections class="tab-content" ref="connectionsPanel" :locked="vendorLock.enabled" @changed="loadList" @binding="openConnection" @catalog="activeTab = 'catalog'" /></el-tab-pane>
       <el-tab-pane :label="!tenantId && canManageCatalog ? '专用服务' : '供应商连接'" name="configs">
@@ -1280,7 +1280,14 @@ const activeTab = ref(!tenantId.value && canManageCatalog ? 'catalog' : 'configs
 const catalogPanel = ref(null)
 const connectionsPanel = ref(null)
 const catalogRows = ref([])
-async function onConfigTabChange(name) { if (name === 'connections') await connectionsPanel.value?.load(); if (name === 'catalog') { await catalogPanel.value?.load(); await loadList() } }
+// 连接卡片的「模型目录与价格」直接改写 activeTab，同样需要显示刚导入的型号。
+watch(activeTab, async (name) => {
+  if (name === 'connections') await connectionsPanel.value?.load()
+  if (name === 'catalog') {
+    await catalogPanel.value?.load()
+    await loadList()
+  }
+})
 async function openConnection(id) { if (!id && !tenantId.value && canManageCatalog) { activeTab.value = 'connections'; return }; if (id) { const row = list.value.find(item => item.id === id) || await aiAPI.get(id); activeTab.value = row?.provider_connection_id && !tenantId.value && canManageCatalog ? 'connections' : 'configs'; if (row) openEdit(row) } }
 function catalogModels(type, provider) {
   const providerFamily = value => ['volces', 'volc'].includes(value) ? 'volcengine' : value

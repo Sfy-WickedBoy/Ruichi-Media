@@ -219,6 +219,12 @@ function quote(db, user, input) {
   require('./modelCatalogService').assertAvailable(db, serviceType, input.provider_model || model);
   const usage = normalizeUsage(input.usage);
   const rows = activePriceItems(db, user.id, serviceType, model, input.provider || null);
+  // A project may have a different book from the one used to publish the model.
+  // Recheck its current meters even for callers submitting a saved model ID.
+  if (serviceType === 'text' && require('./volcengineCoze').isDirect(input, input.provider_model || model)
+      && !require('./modelCatalogService').priceReady(serviceType, rows)) {
+    throw new Error('当前项目组的 Coze-2.2-Turbo 文本价格不完整，已拒绝调用');
+  }
   const byMeter = new Map(); for (const row of rows) if (!byMeter.has(row.meter)) byMeter.set(row.meter, row);
   let pricingContext = input.pricing_context || {};
   // 4K is a newly selectable native Seedance 2.5 output. Older published

@@ -20,6 +20,18 @@ export function billingUnitLabel(meter, size = 1) {
   const count = Number(size || 1)
   return `${count === 1000000 ? '100万' : count === 10000 ? '1万' : quantity(count)} ${meterLabels[meter] || '计量单位'}`
 }
+export function catalogPriceItems(row, key, book) {
+  const type = row.service_type
+  const source = book?.items.filter(item => item.service_type === type && item.model === key) || []
+  if (source.length) return source.map(item => ({ ...item, unit_size: Number(item.conditions_json?.unit_size || 1) }))
+  const template = row.price_template
+  if (template?.meters?.length) {
+    if (book?.rules_locked) return []
+    return template.meters.map(meter => ({ meter, unit_price: undefined, is_free: false, unit_size: template.unit_size, conditions_json: null }))
+  }
+  const defaults = type === 'text' ? ['input_token', 'output_token'] : type.includes('image') ? ['image'] : type === 'tts' ? ['character'] : type === 'video_postprocess' ? ['millisecond'] : ['second']
+  return defaults.map(meter => ({ meter, unit_price: 0, is_free: false, unit_size: 1, conditions_json: null }))
+}
 export function chargeItemLabel(row) {
   if (row.meter === 'input_image_token') return '图片输入费'
   if (row.meter === 'output_token' && ['image','storyboard_image'].includes(row.service_type)) return '图片输出费'

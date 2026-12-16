@@ -6,6 +6,12 @@ const dramaService = require('./dramaService');
 const { safeParseAIJSON } = require('../utils/safeJson');
 const loadConfig = require('../config').loadConfig;
 
+// 每集约 800 字，按 2200 token 留出余量，确保工具预授权与请求共用同一最低输出预算。
+function storyBudget(body) {
+  const episodeCount = Math.max(1, Math.floor(Number(body.episode_count) || 1));
+  return { episodeCount, minTokensNeeded: Math.max(2000, episodeCount * 2200) };
+}
+
 async function generateStory(db, log, body) {
   const premise = (body.premise || body.prompt || body.text || '').trim();
   if (!premise) {
@@ -14,21 +20,19 @@ async function generateStory(db, log, body) {
   const cfg = loadConfig();
   const style = body.style || body.genre || null;
   const type = body.type || null;
-  const episodeCount = Math.max(1, Math.floor(Number(body.episode_count) || 1));
+  const { episodeCount, minTokensNeeded } = storyBudget(body);
 
   const systemPrompt = promptI18n.getStoryExpansionSystemPrompt(cfg, episodeCount);
   const userPrompt = promptI18n.buildStoryExpansionUserPrompt(cfg, premise, style, type, episodeCount);
 
-  // 每集约 800 字（中文）≈ 1600 token，多留余量作为最低需求；
-  // 不使用 max_tokens 硬上限，而是用 min_max_tokens 确保即使用户 AI 配置了小上限也能保证基本输出量。
-  const minTokensNeeded = Math.max(2000, episodeCount * 2200);
-
+  // 以登录用户的项目组解析连接，避免由故事表单指定别组的凭据。
+  const request = require('./billingRequestContext').current();
   // 注意：不使用 json_mode=true，因为 response_format:json_object 要求返回 JSON 对象而非数组，
   // 会导致模型将数组包成 {"episodes":[...]} 对象，破坏解析逻辑。依靠 prompt 本身约束格式即可。
   const rawText = await aiClient.generateText(db, log, 'text', userPrompt, systemPrompt, {
     scene_key: 'story_generation',
     model: body.model || undefined,
-    tenant_id: body.tenant_id || undefined,
+    tenant_id: request?.actor?.id ? request.tenant_id : body.tenant_id || undefined,
     temperature: 0.8,
     min_max_tokens: minTokensNeeded,
     // Tool runs pass this callback through so their single project-scoped
@@ -189,6 +193,7 @@ function startStoryGeneration(db, log, req) {
 }
 
 module.exports = {
+  storyBudget,
   generateStory,
   startStoryGeneration,
 };

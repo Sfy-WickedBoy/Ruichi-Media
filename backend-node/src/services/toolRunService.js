@@ -236,9 +236,9 @@ function settleBilling(db, run, actualUsage, providerRequestId, responseUsages =
     const auth = billing.getAuthorization(db, run.billing_authorization_id);
     tokenUsage = billingUsage.textUsage(actualUsage);
     const requestMeter = Object.prototype.hasOwnProperty.call(auth?.snapshot?.usage || {}, 'request');
-    const usage = tokenUsage
-      ? { ...(requestMeter || actualUsage?.request ? { request: 1 } : {}), ...tokenUsage }
-      : (requestMeter || actualUsage?.request ? { request: 1 } : null);
+    // The collector always counts a run. Only charge that count if this
+    // authorization actually reserved a per-request rate.
+    const usage = { ...(requestMeter ? { request: 1 } : {}), ...tokenUsage };
     if (!billingUsage.hasCompleteTextUsage(auth?.snapshot, tokenUsage, responseUsages)) {
       billing.markPendingReconciliation(db, { id: run.owner_user_id, role: 'admin' }, run.billing_authorization_id, {
         provider_request_id: providerRequestId,
@@ -248,7 +248,7 @@ function settleBilling(db, run, actualUsage, providerRequestId, responseUsages =
       return;
     }
     billing.settleAuthorization(db, { id: run.owner_user_id, role: 'admin' }, run.billing_authorization_id, {
-      usage: usage || auth.snapshot.usage, provider_request_id: providerRequestId || `tool-run:${run.id}:${run.continuation_count}`,
+      usage, provider_request_id: providerRequestId || `tool-run:${run.id}:${run.continuation_count}`,
     });
   } catch (error) {
     try {
@@ -371,7 +371,6 @@ async function executeStory(db, log, id) {
 async function executeReverse(db, log, id) {
   const run = get(db, id, true);
   const asset = run.assets[0];
-  if (!asset) throw new Error('请选择要反推的素材');
 
   const cfg = billingRequestContext.current()?.cfg || require('../config').loadConfig();
   const root = path.resolve(process.cwd(), cfg.storage?.local_path || './data/storage');
@@ -410,6 +409,7 @@ async function executeReverse(db, log, id) {
   };
 
   try {
+    if (!asset) throw new Error('请选择要反推的素材');
     abs = asset.local_path ? resolveStorageFile(root, asset.local_path) : null;
     const question = `按${run.language === 'en' ? 'English' : run.language === 'bilingual' ? '中英文双语' : '中文'}输出：主体、构图、镜头、色彩光影、风格、负面约束和完整提示词。`;
     let result;
