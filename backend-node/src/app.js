@@ -34,6 +34,22 @@ function readinessStatus(db, webDist) {
   };
 }
 
+function versionedWebAssets(webDist, log) {
+  // A filename such as site-settings.js can look hashed. Only trust outputs
+  // listed by this build of Vite, including CSS attached to lazy route chunks.
+  try {
+    const manifest = JSON.parse(fs.readFileSync(path.join(webDist, '.vite', 'manifest.json'), 'utf8'));
+    const files = Object.values(manifest).flatMap(chunk => [chunk.file, ...(chunk.css || [])]);
+    return new Set(files
+      .filter(file => /^assets\/[^/\\]+-[\w-]{8}\.(?:js|css)$/.test(file))
+      .map(file => path.resolve(webDist, file)));
+  } catch (error) {
+    // Legacy and custom builds can still use Express's default revalidation.
+    if (error.code !== 'ENOENT') log.warn('无法读取前端构建清单，沿用默认缓存策略', { error: error.message });
+    return new Set();
+  }
+}
+
 function createApp() {
   const config = loadConfig();
   const db = getDb(config.database);
@@ -218,7 +234,12 @@ function createApp() {
   // 前端静态资源；测试或自定义部署可用 WEB_DIST_PATH 覆盖默认目录。
   console.log('webDist', webDist);
   if (fs.existsSync(webDist)) {
-    app.use('/assets', express.static(path.join(webDist, 'assets')));
+    const versioned = versionedWebAssets(webDist, log);
+    app.use('/assets', express.static(path.join(webDist, 'assets'), {
+      setHeaders(res, file) {
+        if (versioned.has(file)) res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
+      },
+    }));
     app.use('/assets', (req, res) => res.set('Cache-Control', 'no-store').status(404).end());
     // 服务 dist 根目录的静态文件（如 wx.jpg、favicon.ico 等）
     app.use(express.static(webDist, { index: false }));
