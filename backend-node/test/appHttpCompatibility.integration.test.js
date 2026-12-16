@@ -8,6 +8,34 @@ const { once } = require('node:events');
 const http = require('node:http');
 const Database = require('better-sqlite3');
 
+const runtime = 'assets/runtime-core.esm-bundler-DNLNut6i.js';
+const style = 'assets/index-POT2GCq7.css';
+const routeChunk = 'assets/FilmCreate-Tm8_z-Y1.js';
+const immutable = 'public, max-age=31536000, immutable';
+
+async function checkAssetCaching(base, previousEtag) {
+  for (const file of [runtime, style, routeChunk]) {
+    const result = await fetch(`${base}/${file}?v=2`);
+    assert.equal(result.status, 200, file);
+    assert.equal(result.headers.get('cache-control'), immutable, file);
+    assert.equal(await result.text(), file);
+  }
+  // Node fetch would otherwise add no-cache, forcing a full 200 in Express.
+  const cached = await fetch(`${base}/${runtime}`, {
+    headers: { 'If-None-Match': previousEtag, 'Cache-Control': 'max-age=0' },
+  });
+  assert.equal(cached.status, 304);
+  assert.equal(cached.headers.get('cache-control'), immutable);
+  for (const url of ['/', '/index.html', '/film/42?episode=7', '/assets/config.js', '/assets/site-settings.js', '/assets/photo-AbCd1234.png']) {
+    const result = await fetch(base + url, { method: 'HEAD' });
+    assert.equal(result.status, 200, url);
+    assert.equal(result.headers.get('cache-control'), 'public, max-age=0', url);
+  }
+  const missing = await fetch(base + '/assets/removed-AbCd1234.js');
+  assert.equal(missing.status, 404);
+  assert.equal(missing.headers.get('cache-control'), 'no-store');
+}
+
 test('application serves SPA routes and preserves cookie sessions and projects after a process restart', { timeout: 30000 }, async () => {
   let received, closed;
   const upstreamReceived = new Promise(resolve => { received = resolve; });
@@ -29,6 +57,10 @@ test('application serves SPA routes and preserves cookie sessions and projects a
   fs.mkdirSync(path.join(web, 'assets'), { recursive: true });
   fs.writeFileSync(path.join(web, 'assets', '.hidden'), 'not public');
   fs.writeFileSync(path.join(web, 'index.html'), '<!doctype html><title>SPA fixture</title>');
+  fs.mkdirSync(path.join(web, 'assets'), { recursive: true });
+  for (const file of [runtime, style, routeChunk, 'assets/config.js', 'assets/site-settings.js', 'assets/photo-AbCd1234.png']) {
+    fs.writeFileSync(path.join(web, file), file);
+  }
   fs.writeFileSync(path.join(root, 'empty.env'), '');
   fs.writeFileSync(path.join(root, 'config.yaml'), JSON.stringify({
     app: { name: 'HTTP fixture', language: 'zh' }, server: {},
@@ -77,6 +109,9 @@ test('application serves SPA routes and preserves cookie sessions and projects a
     const missingAsset = await fetch(base + '/assets/removed-route-chunk.js');
     assert.equal(missingAsset.status, 404);
     assert.equal(missingAsset.headers.get('cache-control'), 'no-store');
+    const previous = await fetch(`${base}/${runtime}`);
+    assert.equal(previous.headers.get('cache-control'), 'public, max-age=0', 'legacy build without a manifest');
+    assert.equal(await previous.text(), runtime);
     assert.equal((await fetch(base + '/api/v1/nonexistent')).status, 401);
     assert.equal((await fetch(base + '/ready')).status, 200);
     assert.equal((await fetch(base + '/api/v1/dramas')).status, 401);
@@ -154,6 +189,7 @@ test('application serves SPA routes and preserves cookie sessions and projects a
       for (const name of ['cold.mp4', 'local.mp4']) {
         const media = await fetch(base + '/static/' + name, { headers: { cookie, Range: 'bytes=2-5' } });
         assert.equal(media.status, 206);
+        assert.match(media.headers.get('cache-control'), /^private,/);
         assert.equal(await media.text(), '2345');
       }
     };
@@ -162,12 +198,22 @@ test('application serves SPA routes and preserves cookie sessions and projects a
     assert.equal(before.status, 200);
     const saved = (await before.json()).data;
     await stop();
+    // Simulate an upgrade with an unchanged runtime already in the browser cache.
+    fs.mkdirSync(path.join(web, '.vite'));
+    fs.writeFileSync(path.join(web, '.vite/manifest.json'), JSON.stringify({
+      'index.html': { file: runtime, css: [style] },
+      'src/views/FilmCreate.vue': { file: routeChunk, isDynamicEntry: true },
+      config: { file: 'assets/config.js' },
+      photo: { file: 'assets/photo-AbCd1234.png' },
+      removed: { file: 'assets/removed-AbCd1234.js' },
+    }));
     await start();
     const deepLink = await fetch(base + `/film/${project.id}?episode=2&stage=storyboard`, { headers: { cookie } });
     assert.equal(deepLink.status, 200);
     assert.match(await deepLink.text(), /SPA fixture/);
     const restored = await fetch(base + `/api/v1/dramas/${project.id}`, { headers: { cookie } });
     assert.equal(restored.status, 200, 'existing cookie remains valid after restart');
+    await checkAssetCaching(base, previous.headers.get('etag'));
     assert.deepEqual((await restored.json()).data, saved);
     await readProjectLists();
     await readMedia();

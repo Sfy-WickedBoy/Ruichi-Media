@@ -13,6 +13,8 @@ export default defineConfig({
     }
   },
   build: {
+    // Express uses the build manifest to distinguish generated chunks from public files.
+    manifest: true,
     // Preserve the browser targets used before the Vite 8 upgrade.
     target: ['es2020', 'edge88', 'firefox78', 'chrome87', 'safari14']
   },

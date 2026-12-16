@@ -6,6 +6,8 @@ import { runInNewContext } from 'node:vm'
 const html = readFileSync(new URL('../index.html', import.meta.url), 'utf8')
 const startupScript = html.match(/<script id="app-startup-recovery">([\s\S]*?)<\/script>/)[1]
 
+test.beforeEach(t => t.mock.timers.enable({ apis: ['setTimeout'] }))
+
 function boot(values = new Map(), { readyState = 'complete', storageBlocked = false } = {}) {
   const window = new EventTarget()
   const document = new EventTarget()
@@ -29,7 +31,7 @@ function boot(values = new Map(), { readyState = 'complete', storageBlocked = fa
     removeItem: key => values.delete(key),
   }
 
-  runInNewContext(startupScript, { window, document, sessionStorage })
+  runInNewContext(startupScript, { window, document, sessionStorage, setTimeout, clearTimeout })
 
   return {
     window, document, button, app, panel, entry,
@@ -69,12 +71,102 @@ test('persistent entry failure offers a manual retry after the panel is parsed',
   second.fail()
   assert.equal(second.reloads, 0)
   assert.equal(second.panel.hidden, true)
-  second.document.dispatchEvent(new Event('DOMContentLoaded'))
+  second.document.readyState = 'interactive'
+  second.document.dispatchEvent(new Event('readystatechange'))
   assert.equal(second.panel.hidden, false)
   assert.equal(second.app.hidden, true)
   assert.equal(second.document.activeElement, second.button)
   second.button.dispatchEvent(new Event('click'))
   assert.equal(second.reloads, 1)
+})
+
+function observeMessages(page) {
+  const title = {}
+  const message = {}
+  const elements = { '#app-startup-error h1': title, '#app-startup-error p': message }
+  page.document.querySelector = selector => elements[selector] || page.entry
+  return { title, message }
+}
+
+test('a stalled dependency retries once before DOMContentLoaded and a late mount restores the app', t => {
+  const values = new Map()
+  const first = boot(values, { readyState: 'interactive' })
+  t.mock.timers.tick(14999)
+  assert.equal(first.reloads, 0)
+  t.mock.timers.tick(1)
+  assert.equal(first.reloads, 1)
+  first.fail()
+  first.window.dispatchEvent(new Event('lmd:app-mounted'))
+  assert.equal(first.reloads, 1)
+  assert.equal(values.size, 1, 'a mount racing the reload must not reset the retry limit')
+
+  const second = boot(values, { readyState: 'interactive' })
+  const { title, message } = observeMessages(second)
+  t.mock.timers.tick(60000)
+  assert.equal(second.reloads, 0)
+  assert.equal(second.panel.hidden, false)
+  assert.equal(second.app.hidden, true)
+  assert.match(title.textContent, /加载较慢/)
+  assert.match(message.textContent, /继续等待/)
+  assert.equal(second.document.activeElement, second.button)
+  second.window.dispatchEvent(new Event('lmd:app-mounted'))
+  assert.equal(second.panel.hidden, true)
+  assert.equal(second.app.hidden, false)
+  assert.equal(values.size, 0)
+})
+
+test('entry errors and stalled requests share one retry and still allow a manual reload', t => {
+  const values = new Map()
+  const first = boot(values)
+  first.fail()
+  const second = boot(values, { readyState: 'interactive' })
+  t.mock.timers.tick(30000)
+  assert.equal(first.reloads, 1)
+  assert.equal(first.panel.hidden, true)
+  assert.equal(second.reloads, 0)
+  assert.equal(second.panel.hidden, false)
+  assert.equal(second.app.hidden, true)
+  assert.equal(second.document.activeElement, second.button)
+  second.button.dispatchEvent(new Event('click'))
+  assert.equal(second.reloads, 1)
+})
+
+test('a late download failure replaces the wait message without another reload or duplicate click handler', t => {
+  const page = boot(new Map(), { storageBlocked: true, readyState: 'interactive' })
+  const { title, message } = observeMessages(page)
+  t.mock.timers.tick(15000)
+  assert.match(message.textContent, /继续等待/)
+  page.fail({})
+  assert.match(message.textContent, /继续等待/)
+  page.fail()
+  assert.match(title.textContent, /加载失败/)
+  assert.doesNotMatch(message.textContent, /继续等待/)
+  assert.equal(page.reloads, 0)
+  page.button.dispatchEvent(new Event('click'))
+  assert.equal(page.reloads, 1)
+})
+
+test('loaded modules, mounted workspaces and departing pages do not time out', t => {
+  const loaded = boot()
+  loaded.document.dispatchEvent(new Event('DOMContentLoaded'))
+  const mounted = boot()
+  mounted.window.dispatchEvent(new Event('lmd:app-mounted'))
+  const leaving = boot()
+  leaving.window.dispatchEvent(new Event('pagehide'))
+  t.mock.timers.tick(60000)
+  for (const page of [loaded, mounted, leaving]) {
+    assert.equal(page.reloads, 0)
+    assert.equal(page.panel.hidden, true)
+  }
+})
+
+test('a timeout without session storage stays recoverable without automatically refreshing', t => {
+  const page = boot(new Map(), { storageBlocked: true, readyState: 'interactive' })
+  t.mock.timers.tick(60000)
+  assert.equal(page.reloads, 0)
+  assert.equal(page.panel.hidden, false)
+  page.button.dispatchEvent(new Event('click'))
+  assert.equal(page.reloads, 1)
 })
 
 test('failed startup still offers a manual retry when session storage is unavailable', () => {

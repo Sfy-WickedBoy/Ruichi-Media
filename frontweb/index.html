@@ -22,8 +22,24 @@
       // The Vue router cannot handle a failed import in the entry module's dependency graph.
       (function () {
         var retryKey = 'lmd_app_startup_retry'
+        var retrying = false
+        var timedOut = false
+        // A pending module holds up DOMContentLoaded without firing an error.
+        var timer = setTimeout(function () { recover(true) }, 15000)
+
+        function stopWatching() {
+          clearTimeout(timer)
+          window.removeEventListener('error', onEntryError, { capture: true })
+          window.removeEventListener('pagehide', stopWatching)
+          document.removeEventListener('DOMContentLoaded', stopWatching)
+        }
 
         function showStartupError() {
+          document.querySelector('#app-startup-error h1').textContent =
+            timedOut ? '工作台加载较慢' : '页面资源加载失败'
+          document.querySelector('#app-startup-error p').textContent =
+            timedOut ? '可以继续等待，或重新加载页面。' : '启动文件暂时无法下载，请检查网络后重试。'
+          if (!document.getElementById('app-startup-error').hidden) return
           var panel = document.getElementById('app-startup-error')
           document.getElementById('app').hidden = true
           panel.hidden = false
@@ -37,24 +53,43 @@
         function onEntryError(event) {
           var entry = document.querySelector('script[type="module"][src]:not([src^="/@vite/"])')
           if (!entry || event.target !== entry) return
-          window.removeEventListener('error', onEntryError, { capture: true })
+          recover(false)
+        }
+
+        function recover(stalled) {
+          // A stalled download can later fail. Keep listening until it settles
+          // so the visible panel never advises waiting after a definitive error.
+          if (!stalled) stopWatching()
           try {
-            if (!sessionStorage.getItem(retryKey)) {
+            if (!timedOut && !sessionStorage.getItem(retryKey)) {
               sessionStorage.setItem(retryKey, '1')
+              retrying = true
+              stopWatching()
               window.location.reload()
               return
             }
           } catch (_) { /* A browser without session storage can still offer a manual retry. */ }
+          timedOut = stalled
           if (document.readyState === 'loading') {
-            document.addEventListener('DOMContentLoaded', showStartupError, { once: true })
+            document.addEventListener('readystatechange', showStartupError, { once: true })
           } else {
             showStartupError()
           }
         }
 
         window.addEventListener('error', onEntryError, { capture: true })
+        window.addEventListener('pagehide', stopWatching)
+        // Once modules have executed, an async mount (e.g. session restore) is independent.
+        document.addEventListener('DOMContentLoaded', stopWatching)
         window.addEventListener('lmd:app-mounted', function () {
-          window.removeEventListener('error', onEntryError, { capture: true })
+          stopWatching()
+          document.removeEventListener('readystatechange', showStartupError)
+          // A slow download can still finish behind the manual retry panel.
+          if (timedOut) {
+            document.getElementById('app-startup-error').hidden = true
+            document.getElementById('app').hidden = false
+          }
+          if (retrying) return
           try { sessionStorage.removeItem(retryKey) } catch (_) {}
         }, { once: true })
       })()
@@ -130,8 +165,8 @@
     <div id="app-startup-error" hidden>
       <div>
         <div role="alert">
-          <h1>页面资源加载失败</h1>
-          <p>启动文件暂时无法下载，请检查网络后重试。</p>
+          <h1></h1>
+          <p></p>
         </div>
         <button type="button">重新加载</button>
       </div>
