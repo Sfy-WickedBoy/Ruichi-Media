@@ -154,35 +154,183 @@ onBeforeUnmount(() => window.removeEventListener('keydown', closeMenusOnEscape, 
 </script>
 
 <style scoped>
-.app-header{position:relative;z-index:var(--ui-z-header);height:var(--ui-header-height);border-bottom:1px solid var(--ui-line-1);background:color-mix(in srgb,var(--ui-surface-1) 92%,transparent);box-shadow:0 1px 0 color-mix(in srgb,var(--ui-text-1) 3%,transparent);backdrop-filter:blur(18px)}
-.app-header__inner{display:grid;grid-template-columns:minmax(15rem,1fr) auto minmax(15rem,1fr);align-items:center;gap:clamp(20px,3vw,54px);width:100%;height:100%;padding:0 clamp(28px,3vw,60px)}
-.app-header__brand{display:flex;align-items:center;gap:11px;min-width:0;padding:5px 0;border:0;background:none;color:var(--ui-text-1);text-align:left;cursor:pointer;transition:opacity var(--ui-motion-fast) var(--ui-ease-standard)}.app-header__brand:hover{opacity:.82}
-.app-header__mark{display:grid;flex:0 0 34px;width:34px;height:34px;place-items:center;overflow:hidden;border-radius:10px;background:color-mix(in srgb,var(--ui-accent) 12%,transparent);box-shadow:inset 0 1px color-mix(in srgb,#fff 18%,transparent)}.app-header__mark img{width:34px;height:34px;object-fit:cover}.app-header__brand span:last-child{display:grid;gap:2px;min-width:0}.app-header__brand b{overflow:hidden;font-size:13px;font-weight:720;letter-spacing:-.02em;line-height:1.15;text-overflow:ellipsis;white-space:nowrap}.app-header__brand small{color:var(--ui-text-3);font-size:10px;font-weight:560;letter-spacing:.06em;line-height:1.15}
-.app-header__nav{display:flex;align-items:center;gap:clamp(14px,1.9vw,32px);padding:0;border:0;background:none;box-shadow:none}
-.app-header__nav>button,.app-header__nav :deep(.el-dropdown>button){position:relative;display:inline-flex;align-items:center;gap:4px;height:auto;padding:7px 0;border:0;border-radius:0;background:transparent;color:var(--ui-text-3);font-size:13px;font-weight:620;letter-spacing:-.01em;white-space:nowrap;cursor:pointer;transition:color var(--ui-motion-fast) var(--ui-ease-standard)}
-.app-header__nav>button::after,.app-header__nav :deep(.el-dropdown>button)::after{content:'';position:absolute;right:0;bottom:2px;left:0;height:2px;background:var(--ui-accent);transform:scaleX(0);transform-origin:center;transition:transform var(--ui-motion-fast) var(--ui-ease-standard)}
-.app-header__nav>button:hover,.app-header__nav>button.active,.app-header__nav :deep(.el-dropdown>button:hover),.app-header__nav :deep(.el-dropdown>button.active){color:var(--ui-text-1)}
-.app-header__nav>button:hover::after,.app-header__nav>button.active::after,.app-header__nav :deep(.el-dropdown>button:hover)::after,.app-header__nav :deep(.el-dropdown>button.active)::after{transform:scaleX(1)}
-.app-header__nav em{color:currentColor;font-size:.6rem;font-style:normal;opacity:.55}
-.app-header__actions{display:flex;align-items:center;justify-content:flex-end;gap:9px;min-width:0}.app-header__actions :deep(.el-button--primary){min-height:36px;padding-inline:14px;border-color:transparent;background:linear-gradient(135deg,var(--ui-accent),#6d5de0);box-shadow:0 8px 18px color-mix(in srgb,var(--ui-accent) 28%,transparent)}.app-header__account{display:grid;width:36px;height:36px;place-items:center;border:1px solid var(--ui-line-2);border-radius:11px;background:color-mix(in srgb,var(--ui-surface-2) 86%,transparent);color:var(--ui-text-2);cursor:pointer;transition:transform var(--ui-motion-fast) var(--ui-ease-out),background-color var(--ui-motion-fast) var(--ui-ease-standard),border-color var(--ui-motion-fast) var(--ui-ease-standard),color var(--ui-motion-fast) var(--ui-ease-standard)}.app-header__account:hover{border-color:var(--ui-accent);background:var(--ui-surface-hover);color:var(--ui-text-1);transform:translateY(-1px)}
-@media(max-width:1180px){.app-header__inner{grid-template-columns:minmax(11rem,1fr) auto minmax(11rem,1fr);gap:14px;padding-inline:24px}.app-header__nav{gap:14px}.app-header__nav>button,.app-header__nav :deep(.el-dropdown>button){font-size:12px}.app-header__actions{gap:6px}}
+.app-header {
+  position: relative;
+  z-index: var(--ui-z-header);
+  min-height: var(--ui-header-height);
+  background: var(--bg-surface);
+  border-bottom: 1px solid var(--border-subtle);
+}
+.app-header__inner {
+  display: grid;
+  grid-template-columns: minmax(max-content, 1fr) auto minmax(max-content, 1fr);
+  align-items: center;
+  gap: clamp(16px, 2vw, 40px);
+  min-height: calc(var(--ui-header-height) - 1px);
+  padding: 0 var(--ui-page-gutter);
+}
+.app-header__brand {
+  display: flex;
+  align-items: center;
+  justify-self: start;
+  min-width: 0;
+  gap: 10px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--text-primary);
+  text-align: left;
+  cursor: pointer;
+}
+.app-header__mark {
+  width: 34px;
+  height: 34px;
+  flex: none;
+  overflow: hidden;
+}
+.app-header__mark img { display: block; width: 100%; }
+.app-header__brand span:last-child { display: grid; min-width: 0; gap: 2px; }
+.app-header__brand b {
+  overflow: hidden;
+  font-size: 15px;
+  font-weight: 650;
+  line-height: 20px;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.app-header__brand small { font-size: 12px; line-height: 16px; color: var(--text-muted); }
+.app-header__nav {
+  display: flex;
+  align-items: center;
+  gap: clamp(12px, 1.6vw, 32px);
+}
+.app-header__nav > button,
+.app-header__nav :deep(.el-dropdown > button) {
+  display: inline-flex;
+  position: relative;
+  align-items: center;
+  gap: 5px;
+  height: 42px;
+  padding: 0 4px;
+  border: 0;
+  background: none;
+  color: var(--text-muted);
+  font-size: var(--ui-body);
+  font-weight: 500;
+  line-height: 20px;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: color var(--ui-motion-fast) var(--ui-ease-standard);
+}
+.app-header__nav button:is(:hover, .active, [aria-expanded="true"]) { color: var(--text-primary); }
+.app-header__nav button.active { font-weight: 600; }
+.app-header__nav button::after {
+  content: '';
+  position: absolute;
+  inset: auto 4px 0;
+  height: 2px;
+  border-radius: 2px;
+  background: var(--accent);
+  transform: scaleX(0);
+  transition: transform var(--ui-motion-fast) var(--ui-ease-standard);
+}
+.app-header__nav button.active::after { transform: scaleX(1); }
+.app-header__nav em {
+  color: currentColor;
+  font-size: 12px;
+  line-height: 1;
+  font-style: normal;
+  transition: transform var(--ui-motion-fast) var(--ui-ease-standard);
+}
+.app-header__nav button[aria-expanded="true"] em { transform: rotate(180deg); }
+.app-header__actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  min-width: 0;
+  gap: 10px;
+}
+.app-header__actions :deep(.account-balance) {
+  align-items: center;
+  min-height: var(--ui-control-height);
+  padding: 4px 12px;
+  border-color: var(--border-subtle);
+  background: var(--bg-raised);
+  box-shadow: none;
+}
+.app-header__actions :deep(.el-button--primary) {
+  height: var(--ui-control-height);
+  min-height: var(--ui-control-height);
+  padding-inline: 14px;
+}
+.app-header__actions :deep(.el-button .el-icon) { margin-inline-end: 5px; }
+.app-header__account {
+  display: grid;
+  width: var(--ui-control-height);
+  height: var(--ui-control-height);
+  place-items: center;
+  border: 1px solid var(--border-color);
+  border-radius: var(--ui-radius-control);
+  background: var(--bg-raised);
+  color: var(--text-regular);
+  cursor: pointer;
+  transition: background-color var(--ui-motion-fast), border-color var(--ui-motion-fast);
+}
+.app-header__account:hover, .app-header__actions :deep(.account-balance:hover) {
+  border-color: var(--border-strong);
+  background: var(--bg-hover);
+}
+@media (max-width: 1120px) {
+  .app-header__inner { gap: 12px; padding-inline: 18px; }
+  .app-header__nav { gap: 10px; }
+  .app-header__actions { gap: 6px; }
+  .app-header__actions :deep(.account-balance) { flex-wrap: wrap; justify-content: center; gap: 0 6px; max-width: 208px; }
+}
+@media (max-width: 960px) {
+  .app-header__inner {
+    grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-areas: "brand actions" "nav nav";
+    gap: 4px 8px;
+    padding-block: 8px 6px;
+  }
+  .app-header__brand { grid-area: brand; }
+  .app-header__actions { grid-area: actions; }
+  .app-header__nav { grid-area: nav; gap: 18px; }
+  .app-header__nav > button, .app-header__nav :deep(.el-dropdown > button) { height: 32px; }
+}
 @media(max-width:720px){
-  .app-header{height:auto;min-height:var(--ui-header-height)}
-  .app-header__inner{grid-template-columns:minmax(0,1fr) auto;grid-template-rows:34px 26px;grid-template-areas:"brand actions" "nav nav";gap:2px 8px;height:auto;min-height:var(--ui-header-height);padding:1px 12px}
-  .app-header__brand{grid-area:brand;min-width:0}
-  .app-header__nav{grid-area:nav;justify-self:stretch;width:100%;min-width:0;height:26px;gap:16px;padding:2px 0;overflow-x:auto;scrollbar-width:none}
-  .app-header__nav::-webkit-scrollbar{display:none}
-  .app-header__nav>button,.app-header__nav :deep(.el-dropdown>button){flex:0 0 auto;height:20px;padding:0;font-size:12px}
-  .app-header__actions{grid-area:actions;gap:4px;min-width:0}
+  .app-header__inner{grid-template-rows:34px 26px;grid-template-areas:"brand actions" "nav nav";gap:8px;padding-inline:12px}
+  .app-header__brand { gap: 7px; }
+  .app-header__brand b { font-size: 13px; line-height: 16px; }
+  .app-header__brand small { line-height: 16px; }
+  .app-header__mark { width: 30px; height: 30px; }
+  .app-header__nav{min-width:0;gap:16px;overflow-x:auto;scrollbar-width:none;}
+  .app-header__nav::-webkit-scrollbar { display: none; }
+  .app-header__nav > button, .app-header__nav :deep(.el-dropdown > button) {
+    flex: none;
+    height: 26px;
+    padding: 0;
+    font-size: var(--ui-caption);
+    outline-offset: -2px;
+  }
+  .app-header__nav button::after { inset-inline: 0; }
+  .app-header__actions{gap:5px;min-width:0;--ui-control-height:34px}
   .app-header__actions :deep(.el-dropdown){flex:0 0 auto}
-  .app-header__actions :deep(.account-balance){max-width:7rem;min-width:0;padding-inline:8px;overflow:hidden}
-  .app-header__actions :deep(.el-button--primary){min-height:34px;padding-inline:9px}
-  .app-header__account{width:34px;height:34px}
+  .app-header__actions :deep(.account-balance) { padding-inline: 6px; }
+  .app-header__actions :deep(.account-balance strong) { font-size: 13px; }
+  .app-header__actions :deep(.el-button--primary) { padding-inline: 8px; }
+}
+@media (max-width: 360px) {
+  .app-header__brand span:last-child { display: none; }
+  .app-header__nav { gap: 10px; }
 }
 </style>
 
 <!-- 下拉浮层被 teleport 到 body，作用域样式选不中，只能按 popper-class 生效。 -->
 <style>
 .app-header__menu .el-dropdown-menu__item{display:flex;align-items:center;justify-content:space-between;gap:1.8rem;min-width:11.5rem}
-.app-header__menu .el-dropdown-menu__item small{padding-left:.6rem;color:var(--ui-text-3);font-size:11px}
+.app-header__menu .el-dropdown-menu__item small{padding-left:.6rem;color:var(--ui-text-3);font-size:var(--ui-caption)}
+@media (max-height: 520px) {
+  .app-header__menu .el-scrollbar__wrap { max-height: calc(100dvh - 112px); }
+}
 </style>

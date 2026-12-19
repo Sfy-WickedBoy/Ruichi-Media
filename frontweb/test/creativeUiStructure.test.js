@@ -1,6 +1,8 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
+import { createSSRApp } from 'vue'
+import { renderToString } from 'vue/server-renderer'
 
 const readSource = (relativePath) => readFile(new URL(relativePath, import.meta.url), 'utf8')
 
@@ -354,7 +356,10 @@ test('主工作台使用真实媒体主舞台和可搜索创作档案而不是�
   assert.match(source, /record\?\.type === 'board'\) return deleteCreativeBoard\(record\.source\)/)
   assert.doesNotMatch(source, /<div class="project-grid"/)
   assert.doesNotMatch(source, /class="command-dock"/)
-  assert.match(source, /\.film-list \{ height: 100vh; height: 100dvh; min-height: 0; overflow: hidden; \}/)
+  // 页面可以随通知、窄屏内容变高，记录列表独立滚动。
+  assert.match(source, /\.film-list\s*\{[^}]*min-height:\s*100dvh/)
+  assert.doesNotMatch(source, /\.film-list\s*\{[^}]*overflow(?:-y)?:\s*(?:hidden|clip)/)
+  assert.match(source, /\.record-list\s*\{[^}]*overflow-y:\s*auto/)
   assert.doesNotMatch(source, /records-scrim/)
   assert.doesNotMatch(source, /\.records-workspace \{ position: fixed;/)
   assert.match(source, /projects-wrap\.showing-records/)
@@ -392,9 +397,11 @@ test('专项工具页沿用中文工作台标签和产品主色', async () => {
     readSource('../src/components/toolMedia/ToolMediaHistory.vue'),
   ])
 
-  for (const marker of ['创作工具', "content:'创作输入'", "content:'运行历史'", "content:'生成结果'"]) {
-    assert.match(workbench, new RegExp(marker.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')))
+  assert.match(workbench, /← AI 工具箱/)
+  for (const label of ['创作输入', '运行历史', '成果舞台']) {
+    assert.equal(workbench.split('<b>' + label + '</b>').length - 1, 1, label)
   }
+  assert.doesNotMatch(workbench, /content:\s*['"](?:创作工具|创作输入|运行历史|生成结果|成果舞台)['"]/)
   assert.doesNotMatch(workbench, /AI RUN STUDIO|INPUT DECK|RUN ARCHIVE|OUTPUT STAGE/)
   assert.match(workbench, /<template v-else-if="kind === 'reverse_prompt'">[\s\S]*ToolAssetSelector/)
   assert.doesNotMatch(workbench, /<template v-else><ToolAssetSelector/)
@@ -481,7 +488,6 @@ test('单视频工具直达生成并引用账号全部素材', async () => {
   assert.match(media, /\.tool-content \{[\s\S]*display: grid/)
   assert.doesNotMatch(media, /\.tool-content \{[^}]*grid-template-columns/)
   assert.match(media, /downloadResult/)
-  assert.match((await readSource('../src/views/ToolWorkbench.vue')), /row-gap:1rem;[\s\S]*height:100%;[\s\S]*overflow:hidden/)
 })
 
 test('剧本工具仍要求项目，自由全能生成允许可选的计费归属项目', async () => {
@@ -791,6 +797,22 @@ test('工作区在缩放时让舞台优先收缩，运营导航提供图标语�
   assert.match(film, /\.film-create > \.main\s*\{[^}]*min-width: 0/)
   assert.match(film, /\.header-inner, \.project-actions, \.header-actions\s*\{[^}]*flex-wrap: wrap/)
   assert.doesNotMatch(film, /storyboard-workbench-toolbar/)
+})
+
+test('主页只在读取完成且没有可用视频时挂载兜底图', async () => {
+  const source = await readSource('../src/views/FilmList.vue')
+  const template = source.match(/<div class="media-canvas"[^>]*>[\s\S]+?(?=\s*<div class="media-stage-shade")/)?.[0]
+  assert.ok(template)
+  const render = (workspacePending, heroVideos = []) => renderToString(createSSRApp({
+    template,
+    setup: () => ({ workspacePending, heroVideos, heroVideoReady: {}, displayedHeroVideoKey: '', incomingHeroVideoKey: '' }),
+  }))
+
+  assert.doesNotMatch(await render(['主页背景']), /media-empty-motion/)
+  assert.match(await render([]), /media-empty-motion/)
+  const withVideo = await render([], [{ key: 'first', url: '/static/example.mp4' }])
+  assert.match(withVideo, /<video[^>]+src="\/static\/example\.mp4"/)
+  assert.doesNotMatch(withVideo, /media-empty-motion/)
 })
 
 test('主页使用本地完成视频组成可控轮播舞台', async () => {

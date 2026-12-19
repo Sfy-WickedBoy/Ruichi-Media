@@ -47,6 +47,12 @@ html.light {
 
 :root {
   --ui-header-height: 64px;
+  --ui-page-gutter: clamp(20px, 3vw, 56px);
+  --ui-page-title: clamp(1.625rem, 2.2vw, 2rem);
+  --ui-section-title: 1.125rem;
+  --ui-body: .875rem;
+  --ui-caption: .8125rem;
+  --ui-control-height: 36px;
   --ui-rail-width: 240px;
   --ui-inspector-width: 336px;
   --ui-space-1: 4px;

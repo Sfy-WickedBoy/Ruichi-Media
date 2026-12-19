@@ -4,7 +4,7 @@
       <div class="header-inner">
         <h1 class="logo" @click="router.push('/')">
           <span class="richi-brand-mark" aria-hidden="true"><img src="/brand/richi-logo-color.png" alt="" /></span>
-          <span class="richi-brand-copy"><span class="logo-main">瑞池传媒短剧平台</span><span class="logo-sub">创作工作台</span></span>
+          <span class="richi-brand-copy"><span class="project-brand-title">瑞池传媒短剧平台</span><span class="logo-sub">创作工作台</span></span>
         </h1>
         <span class="breadcrumb-sep">›</span>
         <span class="page-title">{{ drama?.title || '剧集管理' }}</span>
@@ -127,10 +127,12 @@
         <div class="section-header">
           <div class="section-title">分集列表</div>
           <span class="section-count">共 {{ episodes.length }} 集</span>
-          <EpisodeBatchImportDialog v-if="drama?.permissions?.can_edit !== false" ref="episodeBatchImportDialogRef" :start-episode-number="nextEpisodeNumber" :import-episodes="onBatchImportEpisodes" style="margin-left: auto" />
-          <el-button size="small" type="primary" :disabled="drama?.permissions?.can_edit === false" :loading="addingEpisode" @click="onAddEpisode">
-            <el-icon><Plus /></el-icon>新增一集
-          </el-button>
+          <div class="episode-list-actions">
+            <EpisodeBatchImportDialog v-if="drama?.permissions?.can_edit !== false" ref="episodeBatchImportDialogRef" :start-episode-number="nextEpisodeNumber" :import-episodes="onBatchImportEpisodes" />
+            <el-button size="small" type="primary" :disabled="drama?.permissions?.can_edit === false" :loading="addingEpisode" @click="onAddEpisode">
+              <el-icon><Plus /></el-icon>新增一集
+            </el-button>
+          </div>
         </div>
         <div v-if="episodes.length === 0" class="empty-tip">暂无分集</div>
         <div v-else class="episode-stage">
@@ -153,10 +155,13 @@
                 </span>
                 <span v-if="ep.status" class="ep-stat ep-stat--status" :class="'ep-status--' + ep.status">{{ epStatusLabel(ep.status) }}</span>
               </div>
-              <div class="episode-actions"><div class="episode-enter">
-                <el-icon class="episode-enter-icon"><VideoPlay /></el-icon>
-                进入制作
-              </div><button type="button" class="episode-delete" :aria-label="`删除第 ${ep.episode_number ?? ep.number ?? '?'} 集`" :disabled="drama?.permissions?.can_edit === false || deletingEpisodeId === ep.id" @click.stop="onDeleteEpisode(ep)"><el-icon><Delete /></el-icon>{{ deletingEpisodeId === ep.id ? '删除中' : '删除' }}</button></div>
+              <div class="episode-actions">
+                <button type="button" class="episode-enter">
+                  <el-icon class="episode-enter-icon"><VideoPlay /></el-icon>
+                  进入制作
+                </button>
+                <button type="button" class="episode-delete" :aria-label="`删除第 ${ep.episode_number ?? ep.number ?? '?'} 集`" :disabled="drama?.permissions?.can_edit === false || deletingEpisodeId === ep.id" @click.stop="onDeleteEpisode(ep)"><el-icon><Delete /></el-icon>{{ deletingEpisodeId === ep.id ? '删除中' : '删除' }}</button>
+              </div>
             </div>
           </div>
         </div>
@@ -916,195 +921,220 @@ onBeforeUnmount(() => {
 
 <style scoped>
 .drama-detail {
+  --project-padding: clamp(16px, 1.8vw, 24px);
   min-height: 100vh;
-  background: #0f0f12;
-  background-image:
-    radial-gradient(ellipse 80% 50% at 20% -20%, rgba(120, 60, 220, 0.18) 0%, transparent 60%),
-    radial-gradient(ellipse 60% 40% at 80% 110%, rgba(60, 100, 220, 0.12) 0%, transparent 60%);
-  color: #e4e4e7;
+  min-height: 100dvh;
+  background: var(--bg-page);
+  color: var(--text-primary);
+  font-size: var(--ui-body);
 }
 .header {
-  background: rgba(18, 18, 22, 0.82);
-  backdrop-filter: blur(16px);
-  -webkit-backdrop-filter: blur(16px);
-  border-bottom: 1px solid rgba(139, 92, 246, 0.18);
-  padding: 12px 24px;
-  position: sticky;
-  top: 0;
-  z-index: 100;
-  box-shadow: 0 2px 20px rgba(0, 0, 0, 0.4);
-}
-html.light .drama-detail {
-  background: #f5f3ff;
-  background-image:
-    radial-gradient(ellipse 80% 50% at 20% -20%, rgba(139, 92, 246, 0.12) 0%, transparent 60%),
-    radial-gradient(ellipse 60% 40% at 80% 110%, rgba(99, 102, 241, 0.08) 0%, transparent 60%);
-}
-html.light .drama-detail .header {
-  background: rgba(255, 255, 255, 0.85) !important;
-  border-bottom-color: rgba(139, 92, 246, 0.2) !important;
-  box-shadow: 0 2px 16px rgba(139, 92, 246, 0.08) !important;
-}
-.logo {
-  margin: 0;
-  cursor: pointer;
-  display: flex;
-  flex-direction: column;
-  gap: 1px;
-  line-height: 1;
-  transition: filter 0.3s;
-}
-.logo:hover { filter: drop-shadow(0 0 10px rgba(139, 92, 246, 0.5)); }
-.logo-main {
-  font-size: 1.1rem;
-  font-weight: 700;
-  background: linear-gradient(135deg, #c4b5fd 0%, #818cf8 50%, #a78bfa 100%);
-  -webkit-background-clip: text;
-  -webkit-text-fill-color: transparent;
-  background-clip: text;
-}
-.logo-sub {
-  font-size: 0.68rem;
-  font-weight: 400;
-  letter-spacing: 0.02em;
-  color: #6d6d7a;
-  -webkit-text-fill-color: #6d6d7a;
-}
-html.light .drama-detail .logo-main {
-  color: #3479ae;
-  -webkit-text-fill-color: #3479ae;
-}
-html.light .drama-detail .logo-sub {
-  color: #9ca3af;
-  -webkit-text-fill-color: #9ca3af;
-}
-.header-inner { max-width: min(1200px, 96vw); margin: 0 auto; display: flex; align-items: center; gap: 16px; }
-.breadcrumb-sep {
-  color: #3f3f46;
-  font-size: 1rem;
-  font-weight: 300;
-  flex-shrink: 0;
-  user-select: none;
-}
-html.light .breadcrumb-sep { color: #d1d5db; }
-.page-title {
-  font-size: 0.88rem;
-  font-weight: 500;
-  color: #a1a1aa;
-  background: rgba(255, 255, 255, 0.06);
-  border: 1px solid rgba(255, 255, 255, 0.1);
-  border-radius: 6px;
-  padding: 3px 10px;
-  max-width: 220px;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-html.light .page-title {
-  color: #6b7280;
-  background: rgba(99, 102, 241, 0.06);
-  border-color: rgba(99, 102, 241, 0.15);
-}
-.btn-back-list {
-  flex-shrink: 0;
-}
-.header-actions { margin-left: auto; display: flex; gap: 8px; flex-shrink: 0; }
-.main { max-width: min(1200px, 96vw); margin: 0 auto; padding: 24px 16px 48px; display: flex; flex-direction: column; gap: 20px; }
-.section.card {
-  background: rgba(24, 24, 27, 0.75);
-  backdrop-filter: blur(12px);
-  -webkit-backdrop-filter: blur(12px);
-  border: 1px solid rgba(63, 63, 70, 0.7);
-  border-radius: 16px;
-  padding: 20px 24px;
-  box-shadow: 0 4px 24px rgba(0, 0, 0, 0.25);
-  transition: box-shadow 0.3s, border-color 0.3s;
-}
-.section.card:hover {
-  border-color: rgba(139, 92, 246, 0.25);
-  box-shadow: 0 6px 32px rgba(0, 0, 0, 0.3), 0 0 0 1px rgba(139, 92, 246, 0.08);
-}
-html.light .section.card {
-  background: rgba(255, 255, 255, 0.88);
-  border-color: rgba(139, 92, 246, 0.15);
-  box-shadow: 0 4px 20px rgba(139, 92, 246, 0.06);
-}
-html.light .section.card:hover {
-  border-color: rgba(139, 92, 246, 0.3);
-  box-shadow: 0 6px 28px rgba(139, 92, 246, 0.1);
-}
-.section-title { font-size: 1rem; font-weight: 600; color: #fafafa; margin-bottom: 16px; }
-html.light .section-title { color: #18181b; }
-.section-header { display: flex; align-items: center; gap: 12px; margin-bottom: 16px; }
-.section-header .section-title { margin-bottom: 0; }
-.section-count { color: #71717a; font-size: 0.85rem; }
-.info-form { max-width: 100%; }
-.empty-tip { color: #71717a; text-align: center; padding: 32px; }
-
-/* 分集卡片 */
-.episode-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); gap: 12px; }
-.episode-card {
-  background: rgba(28, 28, 30, 0.8);
-  border: 1px solid rgba(63, 63, 70, 0.6);
-  border-radius: 12px;
-  padding: 16px;
-  cursor: pointer;
-  transition: border-color 0.25s, transform 0.2s, box-shadow 0.25s, background 0.2s;
-  display: flex;
-  flex-direction: column;
   position: relative;
-  overflow: hidden;
+  z-index: var(--ui-z-header);
+  background: var(--bg-surface);
+  border-bottom: 1px solid var(--border-subtle);
 }
-.episode-card::before {
-  content: '';
-  position: absolute;
-  inset: 0;
-  background: linear-gradient(135deg, rgba(139, 92, 246, 0.06), transparent 60%);
-  opacity: 0;
-  transition: opacity 0.25s;
+.header-inner, .main {
+  box-sizing: border-box;
+  width: calc(100% - 2 * var(--ui-page-gutter));
+  max-width: 1340px;
+  margin-inline: auto;
 }
-.episode-card:hover {
-  border-color: rgba(139, 92, 246, 0.5);
-  background: rgba(35, 35, 38, 0.9);
-  transform: translateY(-3px);
-  box-shadow: 0 8px 28px rgba(0, 0, 0, 0.4), 0 0 0 1px rgba(139, 92, 246, 0.15);
-}
-.episode-card:hover::before { opacity: 1; }
-.episode-card:hover .episode-enter {
-  color: var(--el-color-primary);
-  opacity: 1;
-}
-.episode-card:hover .episode-enter-icon {
-  transform: translateX(3px);
-}
-.episode-enter {
-  margin-top: 10px;
-  padding-top: 8px;
-  border-top: 1px solid #27272a;
-  font-size: 0.78rem;
-  color: #52525b;
+.header-inner, .header-actions, .episode-list-actions, .section-header {
   display: flex;
   align-items: center;
+  gap: 12px;
+}
+.header-inner { min-height: calc(var(--ui-header-height) - 1px); padding-block: 9px; }
+.logo { display: flex; align-items: center; flex: none; margin: 0; cursor: pointer; line-height: 1.4; }
+.richi-brand-mark img { width: 100%; }
+.project-brand-title { font-size: 15px; font-weight: 650; }
+.logo-sub { font-size: 12px; font-weight: 400; }
+.breadcrumb-sep { color: var(--text-muted); user-select: none; }
+.page-title {
+  min-width: 0;
+  max-width: 18rem;
+  overflow: hidden;
+  font-size: var(--ui-body);
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.btn-back-list, .header-actions { flex: none; }
+.header-actions, .episode-list-actions { margin-left: auto; gap: 10px; }
+.header-inner .el-button, .episode-list-actions :deep(.el-button) {
+  min-height: var(--ui-control-height);
+  height: auto;
+  padding: 8px 14px;
+  font-size: var(--ui-body);
+}
+.header-actions .el-button + .el-button { margin-left: 0; }
+.header-inner :deep(.el-icon), .episode-list-actions :deep(.el-icon) { margin-right: 5px; }
+.main { padding-block: clamp(22px, 2.3vw, 32px) 48px; }
+.project-summary { margin-bottom: 16px; }
+.project-title-row, .project-synopsis { display: flex; align-items: center; gap: 14px; }
+.project-summary h2 {
+  margin: 0;
+  font-size: var(--ui-page-title);
+  font-weight: 650;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+.project-episode-count {
+  flex: none;
+  padding: 3px 9px;
+  border: 1px solid var(--border-color);
+  border-radius: var(--ui-radius-control);
+  color: var(--text-regular);
+  font-size: var(--ui-caption);
+}
+.project-synopsis { align-items: flex-start; margin-top: 10px; gap: 20px; }
+.project-summary p {
+  display: -webkit-box;
+  flex: 1;
+  margin: 0;
+  color: var(--text-muted);
+  line-height: 1.75;
+  overflow-wrap: anywhere;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.synopsis-toggle {
+  flex: none;
+  min-height: 26px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--accent);
+  font: inherit;
+  cursor: pointer;
+}
+.synopsis-toggle:hover { text-decoration: underline; }
+.full-synopsis { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.85; color: var(--text-primary); }
+.project-workspace-tabs {
+  display: flex;
+  gap: clamp(16px, 2.2vw, 36px);
+  border-bottom: 1px solid var(--border-subtle);
+}
+.project-workspace-tabs button {
+  position: relative;
+  padding: 12px 4px;
+  border: 0;
+  background: transparent;
+  color: var(--text-muted);
+  font: inherit;
+  font-size: 15px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.project-workspace-tabs button::after {
+  content: '';
+  position: absolute;
+  inset: auto 0 -1px;
+  height: 2px;
+  background: var(--accent);
+  transform: scaleX(0);
+  transition: transform var(--ui-motion-fast) var(--ui-ease-out);
+}
+.project-workspace-tabs button:is(:hover, .active) { color: var(--text-primary); }
+.project-workspace-tabs button.active { font-weight: 600; }
+.project-workspace-tabs button.active::after { transform: scaleX(1); }
+.project-workspace-tabs button:focus-visible, .synopsis-toggle:focus-visible,
+.episode-actions button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+.section.card {
+  padding: var(--project-padding);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--ui-radius-panel);
+  background: var(--bg-surface);
+}
+.main > .section.card { margin-top: 20px; }
+.section-header { flex-wrap: wrap; padding-bottom: 16px; border-bottom: 1px solid var(--border-subtle); }
+.section-title { margin: 0; color: var(--text-primary); font-size: var(--ui-section-title); font-weight: 600; }
+.section-count { color: var(--text-muted); font-size: var(--ui-caption); }
+.empty-tip { padding: 36px 0; color: var(--text-muted); text-align: center; }
+.project-settings-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1.5fr) minmax(340px, 1fr);
+  align-items: start;
+  gap: 20px;
+  margin-top: 20px;
+}
+.project-settings-layout .section { min-width: 0; }
+.info-form { max-width: 100%; margin-top: 16px; }
+.info-form :deep(.el-form-item__label) { margin-bottom: 8px; font-size: var(--ui-body); font-weight: 500; }
+.info-form :deep(.el-row > .el-col:last-child .el-form-item) { margin-bottom: 0; }
+.project-settings-layout :deep(.members-heading h2) { margin: 0; }
+.project-settings-layout :deep(.project-members > p) { margin: 16px 0; font-size: var(--ui-caption); }
+
+.episode-card {
+  display: grid;
+  grid-template-columns: 4.25rem minmax(0, 1fr) minmax(9rem, 14%) 7.5rem 6rem;
+  align-items: center;
+  gap: 6px clamp(12px, 1.5vw, 24px);
+  min-height: 96px;
+  padding: 14px 10px;
+  cursor: pointer;
+  transition: background-color var(--ui-motion-fast) var(--ui-ease-standard);
+}
+.episode-card + .episode-card { border-top: 1px solid var(--border-subtle); }
+.episode-card:is(:hover, :focus-within) { background: var(--bg-raised); }
+.episode-card-header { grid-column: 1; grid-row: 1 / 3; font-variant-numeric: tabular-nums; }
+.episode-title { grid-column: 2; grid-row: 1; align-self: end; font-size: 1rem; font-weight: 600; overflow-wrap: anywhere; }
+.episode-preview {
+  grid-column: 2;
+  grid-row: 2;
+  align-self: start;
+  display: -webkit-box;
+  color: var(--text-muted);
+  overflow-wrap: anywhere;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+}
+.episode-assignee { grid-column: 3; grid-row: 1 / 3; min-width: 0; }
+.episode-assignee :deep(.el-select__wrapper) { min-height: 34px; font-size: var(--ui-caption); }
+.episode-stats {
+  grid-column: 4;
+  grid-row: 1 / 3;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  color: var(--text-muted);
+  font-size: var(--ui-caption);
+  font-variant-numeric: tabular-nums;
+}
+.ep-stat-num { color: var(--text-primary); font-weight: 600; }
+.ep-stat--status { padding: 2px 8px; border-radius: 6px; color: var(--text-regular); background: var(--bg-hover); overflow-wrap: anywhere; }
+.ep-status--processing { background: var(--status-warning-bg); color: var(--status-warning); }
+.ep-status--completed { background: var(--status-success-bg); color: var(--status-success); }
+.ep-status--failed { background: var(--status-danger-bg); color: var(--status-danger); }
+.episode-actions {
+  grid-column: 5;
+  grid-row: 1 / 3;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
   gap: 4px;
-  opacity: 0.7;
-  transition: color 0.2s, opacity 0.2s;
 }
-.episode-enter-icon {
-  font-size: 0.85rem;
-  transition: transform 0.2s;
+.episode-actions button {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-height: 32px;
+  padding: 4px 6px;
+  border: 0;
+  border-radius: var(--ui-radius-control);
+  background: transparent;
+  font: inherit;
+  cursor: pointer;
 }
-.episode-card-header { display: flex; align-items: center; justify-content: space-between; margin-bottom: 4px; }
-.episode-num { font-size: 0.8rem; color: #71717a; }
-.episode-title { font-weight: 500; color: #fafafa; margin-bottom: 6px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.episode-preview { font-size: 0.78rem; color: #71717a; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; margin-bottom: 8px; }
-.episode-stats { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
-.ep-stat { font-size: 0.72rem; color: #71717a; }
-.ep-stat-num { color: #38bdf8; font-weight: 600; }
-.ep-stat--status { padding: 1px 7px; border-radius: 99px; font-size: 0.7rem; }
-.ep-status--draft { background: rgba(113,113,122,0.15); color: #a1a1aa; }
-.ep-status--processing { background: rgba(234,179,8,0.12); color: #fcd34d; }
-.ep-status--completed { background: rgba(34,197,94,0.12); color: #4ade80; }
-.ep-status--failed { background: rgba(239,68,68,0.12); color: #f87171; }
+.episode-actions .episode-enter { color: var(--accent); font-weight: 600; }
+.episode-enter:hover { background: var(--bg-active); }
+.episode-actions .episode-delete { color: var(--status-danger); font-size: var(--ui-caption); }
+.episode-delete:hover:not(:disabled) { background: var(--status-danger-bg); }
+.episode-delete:disabled { opacity: .45; cursor: not-allowed; }
 
 /* 资源库 */
 .library-toolbar { margin-bottom: 12px; display: flex; align-items: center; gap: 10px; }
@@ -1180,18 +1210,6 @@ html.light .section-title { color: #18181b; }
 .res-tab--drama.active { color: #a78bfa; font-size: 14px; font-weight: 600; }
 .res-tab--drama.active::after { background: #a78bfa; }
 
-html.light .episode-card { background: rgba(255, 255, 255, 0.85); border-color: rgba(139, 92, 246, 0.12); }
-html.light .episode-card:hover { background: rgba(245, 243, 255, 0.95); border-color: rgba(139, 92, 246, 0.4); box-shadow: 0 8px 24px rgba(139, 92, 246, 0.12); }
-html.light .episode-card::before { background: linear-gradient(135deg, rgba(139, 92, 246, 0.05), transparent 60%); }
-html.light .episode-enter { border-top-color: #e4e4e7; color: #a1a1aa; }
-html.light .episode-card:hover .episode-enter { color: var(--el-color-primary); }
-html.light .episode-title { color: #18181b; }
-html.light .res-tab:hover { background: rgba(0,0,0,0.04); }
-html.light .res-tab--lib.active { color: #2563eb; }
-html.light .res-tab--lib.active::after { background: #2563eb; }
-html.light .res-tab--drama.active { color: #3479ae; }
-html.light .res-tab--drama.active::after { background: #3479ae; }
-
 /* 本剧制作资源列表 */
 .drama-res-list { display: flex; flex-wrap: wrap; gap: 12px; padding: 4px 0 8px; }
 .drama-res-item { display: flex; gap: 12px; width: calc(50% - 6px); background: var(--bg-inner, #1c1c1e); border: 1px solid var(--border-color, #27272a); border-radius: 8px; padding: 10px; box-sizing: border-box; }
@@ -1214,109 +1232,20 @@ html.light .res-tab--drama.active::after { background: #3479ae; }
 .image-preview-overlay { position: fixed; inset: 0; background: rgba(0,0,0,.85); display: flex; align-items: center; justify-content: center; z-index: 9999; cursor: zoom-out; }
 .image-preview-img { max-width: 90vw; max-height: 90vh; border-radius: 8px; object-fit: contain; }
 
-/* 主题切换按钮 */
-.btn-theme {
-  --el-button-bg-color: rgba(148, 163, 184, 0.1);
-  --el-button-border-color: rgba(148, 163, 184, 0.3);
-  --el-button-text-color: #94a3b8;
-  --el-button-hover-bg-color: rgba(148, 163, 184, 0.2);
-  --el-button-hover-border-color: rgba(148, 163, 184, 0.5);
-  --el-button-hover-text-color: #cbd5e1;
-  transition: all 0.2s;
-}
-html.light .btn-theme {
-  --el-button-bg-color: rgba(99, 102, 241, 0.08);
-  --el-button-border-color: rgba(99, 102, 241, 0.3);
-  --el-button-text-color: #6366f1;
-  --el-button-hover-bg-color: rgba(99, 102, 241, 0.15);
-  --el-button-hover-border-color: rgba(99, 102, 241, 0.5);
-  --el-button-hover-text-color: #4f46e5;
-}
-.drama-detail { background: var(--bg-page); background-image: none; color: var(--text-primary); }
-/* UI refactor: project detail uses the shared creative-workspace language. */
-.drama-detail{background:var(--bg-page);background-image:radial-gradient(56% 38% at 7% -8%,color-mix(in srgb,var(--accent) 14%,transparent),transparent 72%),radial-gradient(42% 32% at 96% 12%,color-mix(in srgb,var(--accent-teal) 8%,transparent),transparent 70%)}
-.header{padding:10px 20px;background:color-mix(in srgb,var(--bg-surface) 88%,transparent)!important;border-bottom-color:var(--border-subtle)!important;box-shadow:var(--shadow-sm)!important}.header-inner,.main{width:100%;max-width:1200px;box-sizing:border-box}.header-inner{gap:12px}.logo{flex-direction:row;align-items:center;gap:8px}.logo-main{background:none;color:var(--text-primary);-webkit-text-fill-color:var(--text-primary)}.logo-sub{color:var(--text-muted);-webkit-text-fill-color:var(--text-muted)}.page-title{color:var(--text-regular);border-color:var(--border-subtle);border-radius:9px;background:color-mix(in srgb,var(--bg-raised) 76%,transparent)}
-.main{padding:clamp(1rem,2.7vw,2.5rem) 0 4rem;gap:16px}.section.card{border-color:var(--border-subtle);border-radius:var(--radius-lg);background:color-mix(in srgb,var(--bg-surface) 93%,transparent);box-shadow:var(--shadow-sm)}.section.card:hover{border-color:color-mix(in srgb,var(--accent) 43%,var(--border-color));box-shadow:var(--shadow-md)}.section-title{color:var(--text-primary);font-size:1.05rem;letter-spacing:-.015em}.section-count,.empty-tip,.import-tip,.library-placeholder,.library-empty{color:var(--text-muted)}
-.episode-grid{gap:14px}.episode-card{border-color:var(--border-subtle);border-radius:12px;background:var(--bg-raised);box-shadow:none}.episode-card::before{background:linear-gradient(135deg,color-mix(in srgb,var(--accent) 12%,transparent),transparent 62%)}.episode-card:hover{border-color:color-mix(in srgb,var(--accent) 56%,var(--border-color));background:color-mix(in srgb,var(--accent) 7%,var(--bg-raised));box-shadow:var(--shadow-sm)}.episode-title,.library-item-name{color:var(--text-primary)}.episode-num,.episode-preview,.ep-stat,.library-item-desc{color:var(--text-muted)}.ep-stat-num{color:var(--accent-teal)}.episode-enter{border-color:var(--border-subtle);color:var(--text-faint)}
-.library-item,.drama-res-item{border-color:var(--border-subtle);border-radius:10px;background:var(--bg-raised)}.res-tabbar{border-color:var(--border-subtle)}.res-tab{color:var(--text-muted)}.res-tab:hover{color:var(--text-primary);background:color-mix(in srgb,var(--bg-raised) 76%,transparent)}.res-tab--lib.active,.res-tab--drama.active{color:var(--accent)}.res-tab--lib.active::after,.res-tab--drama.active::after{background:var(--accent)}
-@media(max-width:760px){.header{padding:9px 12px}.header-inner{gap:7px}.logo{min-width:30px}.richi-brand-copy,.breadcrumb-sep,.btn-back-list{display:none}.richi-brand-mark{width:30px;height:30px;flex:0 0 30px}.page-title{min-width:0;flex:1;padding:0;border:0;background:transparent}.header-actions{margin-left:0;gap:4px}.header-actions :deep(.account-balance){display:none}.header-actions .el-button{height:34px;padding-inline:9px;font-size:0}.header-actions .el-icon{font-size:15px}.main{padding:18px 12px 40px}.section.card{padding:16px;border-radius:14px}.section-header{align-items:flex-start;flex-wrap:wrap;gap:8px}.section-header .section-count{margin-right:auto}.episode-grid{grid-template-columns:1fr}.episode-card{min-height:132px}.drama-res-item{width:100%}.res-tabbar{margin-inline:-16px;padding-left:16px}:deep(.info-form .el-col){width:100%;max-width:100%;flex:0 0 100%}:deep(.info-form .el-form-item){margin-bottom:16px}:deep(.info-form .el-form-item__label){font-size:13px}}
-@media(min-width:900px){
-  .drama-detail{background-image:radial-gradient(52% 42% at 7% -8%,color-mix(in srgb,var(--accent) 22%,transparent),transparent 72%),radial-gradient(38% 36% at 94% 18%,color-mix(in srgb,var(--accent-teal) 13%,transparent),transparent 70%),linear-gradient(180deg,color-mix(in srgb,var(--bg-page) 82%,#05070b),var(--bg-page) 36%)}
-  .header{padding-block:13px}.header-inner{max-width:1340px}.main{max-width:1340px;padding-top:42px;gap:22px}.section.card{position:relative;overflow:hidden;padding:28px 30px;border-radius:20px}.section.card::after{content:'';position:absolute;inset:0;pointer-events:none;background:linear-gradient(120deg,color-mix(in srgb,var(--text-primary) 4%,transparent),transparent 34%);opacity:.6}.section.card>*{position:relative;z-index:1}
-  .main > .section.card:first-child{min-height:276px;padding:34px 36px;border-color:color-mix(in srgb,var(--accent) 44%,var(--border-color));background:radial-gradient(circle at 92% 10%,color-mix(in srgb,var(--accent-teal) 24%,transparent),transparent 25%),radial-gradient(circle at 76% 105%,color-mix(in srgb,var(--accent) 24%,transparent),transparent 39%),linear-gradient(140deg,color-mix(in srgb,var(--accent) 16%,var(--bg-surface)),var(--bg-surface) 54%,color-mix(in srgb,var(--accent-teal) 7%,var(--bg-surface)))}
-  .main > .section.card:first-child::before{content:'';position:absolute;right:-90px;top:-152px;width:420px;height:420px;border:1px solid color-mix(in srgb,var(--accent) 34%,transparent);border-radius:50%;box-shadow:0 0 0 36px color-mix(in srgb,var(--accent) 6%,transparent),0 0 0 74px color-mix(in srgb,var(--accent) 4%,transparent);pointer-events:none}
-  .section-title{display:flex;align-items:center;gap:10px;margin-bottom:24px;font-size:1.25rem;font-weight:740}.main > .section.card:first-child .section-title::before,.main > .section.card:nth-child(2) .section-title::before,.main > .section.card:nth-child(3) .section-title::before{font-size:10px;font-weight:800;letter-spacing:.12em;color:var(--accent);white-space:nowrap}.main > .section.card:first-child .section-title::before{content:'项目'}.main > .section.card:nth-child(2) .section-title::before{content:'分集'}.main > .section.card:nth-child(3) .section-title::before{content:'素材'}
-  .info-form{max-width:1020px}.info-form :deep(.el-input__wrapper),.info-form :deep(.el-select__wrapper),.info-form :deep(.el-textarea__inner){background:color-mix(in srgb,var(--bg-page) 46%,transparent);box-shadow:0 0 0 1px color-mix(in srgb,var(--text-primary) 10%,transparent) inset!important}.info-form :deep(.el-input__wrapper:hover),.info-form :deep(.el-select__wrapper:hover),.info-form :deep(.el-textarea__inner:hover){box-shadow:0 0 0 1px color-mix(in srgb,var(--accent) 58%,var(--border-color)) inset!important}.info-form :deep(.el-form-item__label){font-size:12px;font-weight:700;letter-spacing:.04em;color:var(--text-muted)}
-  .section-header{padding-bottom:16px;border-bottom:1px solid var(--border-subtle)}.episode-grid{grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:16px}.episode-card{min-height:178px;padding:18px}.episode-card::after{content:'';position:absolute;right:14px;bottom:15px;width:32px;height:32px;border-right:1px solid color-mix(in srgb,var(--accent) 58%,transparent);border-bottom:1px solid color-mix(in srgb,var(--accent) 58%,transparent);opacity:.55}.episode-card:hover{transform:translateY(-5px) scale(1.01)}.episode-title{font-size:1rem}.episode-preview{line-height:1.55;white-space:normal;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical}.episode-enter{margin-top:auto}
-  .res-section{padding-top:22px!important}.res-tabbar{margin-inline:-30px;padding-left:30px;background:color-mix(in srgb,var(--bg-page) 26%,transparent)}.res-tab{padding:13px 18px}.drama-res-list{gap:16px}.drama-res-item{padding:14px;border-radius:12px;transition:transform .18s ease,border-color .18s ease}.drama-res-item:hover{transform:translateY(-2px);border-color:color-mix(in srgb,var(--accent) 48%,var(--border-color))}
-}
-
-
-.drama-detail { display:flex; height:100dvh; min-height:0; flex-direction:column; overflow-y:auto; overflow-x:clip; }
-.drama-detail > .header { position:relative; flex:0 0 auto; }
-.drama-detail > .main { display:block; flex:0 0 auto; min-height:0; width:100%; max-width:min(1340px,calc(100vw - 64px)); padding:28px 0 48px; overflow:visible; }
-.drama-detail .header-inner { max-width:1340px; }
-.project-summary { margin:8px 0 24px; }
-.project-title-row { display:flex; align-items:center; gap:14px; }
-.project-summary h2 { margin:0; font-size:28px; font-weight:650; letter-spacing:-.02em; line-height:1.4; overflow-wrap:anywhere; }
-.project-episode-count { flex-shrink:0; padding:4px 9px; border:1px solid var(--border-subtle); border-radius:6px; color:var(--text-muted); font-size:12px; }
-.project-synopsis { display:flex; align-items:flex-start; gap:20px; margin-top:12px; }
-.project-summary p { flex:1; margin:0; color:var(--text-muted); font-size:14px; font-weight:400; line-height:1.8; overflow-wrap:anywhere; display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; overflow:hidden; }
-.synopsis-toggle { flex-shrink:0; padding:3px 0; border:0; background:none; color:var(--accent); font:inherit; font-size:13px; cursor:pointer; }
-.synopsis-toggle:hover { text-decoration:underline; }
-.full-synopsis { margin:0; white-space:pre-wrap; overflow-wrap:anywhere; font-size:14px; line-height:1.9; color:var(--text-primary); }
-.project-workspace-tabs { display:flex; gap:24px; width:100%; border-bottom:1px solid var(--border-subtle); }
-.project-workspace-tabs button { position:relative; padding:14px 4px; border:0; background:transparent; color:var(--text-muted); font:inherit; font-size:14px; cursor:pointer; }
-.project-workspace-tabs button:hover { color:var(--text-primary); }
-.project-workspace-tabs button.active { color:var(--text-primary); font-weight:600; }
-.project-workspace-tabs button.active::after { content:''; position:absolute; inset:auto 0 -1px; height:2px; background:var(--accent); }
-.project-workspace-tabs button:focus-visible,.synopsis-toggle:focus-visible { outline:2px solid var(--accent); outline-offset:3px; }
-.project-settings-layout { display:grid; grid-template-columns:minmax(0,1.5fr) minmax(340px,1fr); align-items:start; gap:20px; margin-top:24px; }
-.project-settings-layout > .section.card { min-width:0; padding:24px; border-radius:12px; overflow:visible; }
-.project-settings-layout .section-title { margin:0; font-size:17px; }
-.project-settings-layout .section-count { font-size:12px; }
-.project-settings-layout .info-form :deep(.el-form-item__label) { margin-bottom:8px; font-weight:500; }
-.project-settings-layout .info-form :deep(.el-row > .el-col:last-child .el-form-item) { margin-bottom:0; }
-.project-settings-layout :deep(.members-heading h2) { margin:0; }
-.project-settings-layout :deep(.project-members > p) { margin:16px 0; font-size:13px; }
-.drama-detail .main > .section.card { margin-top:20px; padding:24px; overflow:visible; border-radius:16px; }
-.drama-detail .section-title::before { content:none!important; }
-.drama-detail .episodes-section .episode-grid { display:flex; flex-direction:column; gap:0; }
-.drama-detail .episodes-section .episode-stage { display:block; height:auto; }
-.drama-detail .episodes-section .episode-card { display:grid; grid-template-columns:65px minmax(160px,1fr) 170px 100px 100px; grid-template-rows:auto auto; align-items:center; gap:8px 20px; width:100%; min-height:110px; height:auto; padding:18px 8px; border:0; border-bottom:1px solid var(--border-subtle); border-radius:0; background:transparent; box-shadow:none; box-sizing:border-box; }
-.drama-detail .episodes-section .episode-card:hover { transform:none; background:var(--bg-raised); }
-.drama-detail .episode-card::before,.drama-detail .episode-card::after { display:none; }
-.drama-detail .episode-card-header { grid-column:1; grid-row:1/3; display:flex; flex-direction:column; align-items:flex-start; justify-content:space-between; gap:12px; }
-.drama-detail .episode-title { grid-column:2; grid-row:1; margin:0; font-size:16px; line-height:1.4; }
-.drama-detail .episode-preview { grid-column:2; grid-row:2; margin:0; line-height:1.5; }
-.drama-detail .episode-assignee { grid-column:3; grid-row:1/3; min-width:0; }
-.drama-detail .episode-stats { grid-column:4; grid-row:1/3; }
-.drama-detail .episode-enter { grid-column:5; grid-row:1/3; margin:0; padding:0; border:0; font-size:13px; color:var(--accent); opacity:1; }
-.episode-next-step { display:none; }
+.import-tip, .library-placeholder, .library-empty, .library-item-desc { color: var(--text-muted); }
+.library-item-name { color: var(--text-primary); }
+.library-item, .drama-res-item { border-color: var(--border-subtle); border-radius: 10px; background: var(--bg-raised); }
+.res-tabbar { border-color: var(--border-subtle); }
+.res-tab { color: var(--text-muted); padding: 12px 16px; font-size: var(--ui-body); }
+.res-tab:hover { color: var(--text-primary); background: var(--bg-raised); }
+.res-tab--lib.active { color: var(--accent); }
+.res-tab--lib.active::after { background: var(--accent); }
 .resources-workspace .drama-res-list { display:grid; grid-template-columns:repeat(auto-fill,minmax(min(100%,300px),1fr)); }
 .resources-workspace .drama-res-item { width:auto; min-width:0; box-sizing:border-box; }
 .resources-workspace .res-section .library-list { display:grid; grid-template-columns:repeat(auto-fill,minmax(min(100%,300px),1fr)); max-height:none; overflow:visible; }
 .resources-workspace .res-section .library-empty { grid-column:1/-1; }
 .resources-workspace .res-tabbar { margin-inline:0; padding-inline:0; }
-@media(max-width:900px) {
-  .project-settings-layout { grid-template-columns:minmax(0,1fr); }
-  .project-summary h2 { font-size:24px; }
-  .project-synopsis { display:block; }
-  .synopsis-toggle { margin-top:8px; }
-  .drama-detail > .main { max-width:calc(100vw - 24px); }
-  .drama-detail .main > .section.card { padding:16px; }
-  .drama-detail .episodes-section .episode-card { grid-template-columns:54px minmax(0,1fr) 80px; gap:8px 12px; }
-  .drama-detail .episode-assignee { grid-column:2; grid-row:3; width:170px; max-width:100%; }
-  .drama-detail .episode-stats { grid-column:2; grid-row:4; }
-  .drama-detail .episode-enter { grid-column:3; grid-row:1/4; }
-  .project-workspace-tabs { width:100%; gap:4px; box-sizing:border-box; }
-  .project-workspace-tabs button { flex:1; padding:12px 4px; white-space:nowrap; font-size:13px; }
-}
-.drama-detail .episode-actions { grid-column:5; grid-row:1/3; display:flex; flex-direction:column; align-items:flex-end; gap:14px; }
-.drama-detail .episode-actions .episode-enter { display:flex; align-items:center; gap:5px; }
-.episode-delete { display:inline-flex; align-items:center; gap:5px; margin:0; padding:0; border:0; background:none; color:var(--el-color-danger); font:inherit; font-size:13px; cursor:pointer; }
-.episode-delete:disabled { opacity:.4; cursor:not-allowed; }
-.episode-delete:focus-visible,.drama-res-item:focus-visible,.import-choice:focus-visible { outline:2px solid var(--accent); outline-offset:3px; }
+.drama-res-item:focus-visible, .import-choice:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
 .drama-res-item[role="button"] { cursor:pointer; }
 .drama-res-item[aria-disabled="true"] { cursor:default; }
 .drama-res-item[role="button"]:hover { border-color:var(--accent); }
@@ -1328,5 +1257,51 @@ html.light .btn-theme {
 .selected .import-check { background:var(--accent); border-color:var(--accent); }
 .import-existing { color:var(--text-muted); }
 .import-selection-count { margin-right:16px; font-size:13px; color:var(--text-muted); }
-@media(max-width:900px) { .drama-detail .episode-actions { grid-column:3; grid-row:1/5; } }
+
+@media (max-width: 1000px) {
+  .richi-brand-copy, .breadcrumb-sep { display: none; }
+  .header-inner { gap: 8px; }
+  .project-settings-layout { grid-template-columns: minmax(0, 1fr); }
+  .episode-card { grid-template-columns: 3.75rem minmax(0, 1fr) 8.5rem 6.5rem 6rem; padding-inline: 0; }
+}
+@media (max-width: 800px) {
+  .header-inner, .main { width: calc(100% - 24px); }
+  .header-inner { min-height: 54px; }
+  .richi-brand-mark { width: 30px; height: 30px; flex-basis: 30px; }
+  .header-actions :deep(.account-balance) { display: none; }
+  .project-synopsis { display: block; }
+  .synopsis-toggle { margin-top: 6px; }
+  .episode-card { grid-template-columns: 3.75rem minmax(0, 1fr) 6rem; gap: 8px; }
+  .episode-assignee { grid-column: 2; grid-row: 3; width: min(100%, 12rem); }
+  .episode-stats { grid-column: 2; grid-row: 4; }
+  .episode-actions { grid-column: 3; grid-row: 1 / 5; }
+  .info-form :deep(.el-col) { width: 100%; max-width: 100%; flex: 0 0 100%; }
+}
+@media (max-width: 560px) {
+  .btn-back-list { display: none; }
+  .header-actions { gap: 6px; }
+  .header-actions .el-button { padding-inline: 8px; font-size: var(--ui-caption); }
+  .project-summary h2 { font-size: 1.5rem; }
+  .project-workspace-tabs { justify-content: space-between; gap: 6px; }
+  .project-workspace-tabs button { padding-inline: 0; font-size: var(--ui-caption); }
+  .episode-list-actions { flex: 1 0 100%; flex-wrap: wrap; margin: 0; }
+  .episode-list-actions :deep(.el-button) { padding-inline: 10px; font-size: var(--ui-caption); }
+  .episode-card { grid-template-columns: minmax(0, 1fr) auto; gap: 8px 12px; }
+  .episode-card-header { grid-column: 1; grid-row: 1; }
+  .episode-title { grid-column: 1 / -1; grid-row: 2; }
+  .episode-preview { grid-column: 1 / -1; grid-row: 3; }
+  .episode-stats { grid-column: 2; grid-row: 1; justify-self: end; }
+  .episode-assignee { grid-column: 1; grid-row: 4; }
+  .episode-actions { grid-column: 2; grid-row: 4; flex-direction: row; }
+  .episode-actions button { font-size: var(--ui-caption); padding-inline: 4px; }
+  .res-tabbar { justify-content: space-between; }
+  .res-tab { padding-inline: 6px; }
+  .resource-toolbar > .el-input { width: 100%; }
+}
+@media (max-width: 380px) {
+  .header-actions .el-icon { display: none; }
+  .episode-assignee { grid-column: 1 / -1; grid-row: 4; }
+  .episode-actions { grid-column: 1 / -1; grid-row: 5; justify-self: end; }
+}
+
 </style>

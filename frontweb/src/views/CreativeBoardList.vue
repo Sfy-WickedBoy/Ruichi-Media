@@ -18,7 +18,7 @@
       <div v-else-if="boards.length" class="board-grid">
         <article v-for="board in boards" :key="board.id" class="board-card">
           <button type="button" class="board-card__open" @click="openBoard(board)">
-            <span class="board-card__mark" aria-hidden="true">画</span>
+            <span class="board-card__mark" aria-hidden="true"><el-icon><Grid /></el-icon></span>
             <span class="board-card__copy"><b :title="board.name">{{ board.name }}</b><em>更新于 {{ formatChinaDate(board.updated_at) }}</em></span>
             <span class="board-card__arrow" aria-hidden="true">→</span>
           </button>
@@ -38,7 +38,7 @@
 import { computed, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { Delete, Plus } from '@element-plus/icons-vue'
+import { Delete, Grid, Plus } from '@element-plus/icons-vue'
 import AppHeader from '@/components/ui/AppHeader.vue'
 import { creativeBoardAPI } from '@/api/creativeBoards'
 import { readAuthUser } from '@/utils/authUser'
@@ -84,31 +84,111 @@ onMounted(loadBoards)
 </script>
 
 <style scoped>
-.board-list-page { min-height: 100dvh; background: var(--ui-canvas); color: var(--ui-text-1); }
-.board-list-main { max-width: 1520px; margin: 0 auto; padding: clamp(1.6rem,4vw,3rem) clamp(1.2rem,4vw,3.5rem) 4rem; }
-.board-list-heading { display: flex; align-items: flex-end; justify-content: space-between; gap: 2rem; flex-wrap: wrap; padding-bottom: 1.6rem; border-bottom: 1px solid var(--ui-line-1); }
-.board-list-eyebrow { margin: 0 0 .55rem; color: var(--ui-accent); font-size: .62rem; font-weight: 750; letter-spacing: .12em; }
-.board-list-heading h1 { margin: 0; font-size: clamp(2rem,3.2vw,3.1rem); letter-spacing: -.045em; }
-.board-list-lede { max-width: 34rem; margin: .8rem 0 0; color: var(--ui-text-3); font-size: .82rem; line-height: 1.7; }
-.board-list-error { margin: 1.4rem 0 0; color: #f2a5a5; font-size: .82rem; }
-.board-list-state { display: grid; min-height: 16rem; place-content: center; gap: .6rem; text-align: center; color: var(--ui-text-3); font-size: .85rem; }
-.board-list-empty b { color: var(--ui-text-1); font-size: 1.05rem; }
-.board-list-empty .el-button { justify-self: center; margin-top: 1rem; }
-.board-grid { display: grid; grid-template-columns: repeat(auto-fill,minmax(17rem,1fr)); gap: 1rem; padding-top: 1.6rem; }
-.board-card { position: relative; display: flex; border: 1px solid var(--ui-line-1); border-radius: 14px; background: color-mix(in srgb,var(--ui-surface-1) 88%,transparent); transition: border-color var(--ui-motion-fast) var(--ui-ease-standard), transform var(--ui-motion-fast) var(--ui-ease-out), box-shadow var(--ui-motion-fast) var(--ui-ease-standard); }
-.board-card:hover, .board-card:focus-within { border-color: color-mix(in srgb,var(--ui-accent) 58%,var(--ui-line-2)); box-shadow: 0 12px 30px rgba(0,0,0,.18); transform: translateY(-2px); }
-.board-card__open { display: grid; grid-template-columns: 2.6rem minmax(0,1fr) 1.2rem; align-items: center; gap: .9rem; width: 100%; padding: 1.1rem 3.4rem 1.1rem 1.1rem; border: 0; border-radius: 14px; background: transparent; color: inherit; font: inherit; text-align: left; cursor: pointer; }
-.board-card__mark { display: grid; width: 2.6rem; height: 2.6rem; place-items: center; border: 1px solid var(--ui-line-2); border-radius: 10px; background: color-mix(in srgb,var(--ui-accent) 12%,transparent); color: var(--ui-text-2); font-size: .9rem; }
-.board-card__copy { display: grid; gap: .35rem; min-width: 0; }
-.board-card__copy b { overflow: hidden; font-size: 1rem; text-overflow: ellipsis; white-space: nowrap; }
-.board-card__copy em { color: var(--ui-text-3); font-size: .68rem; font-style: normal; }
-.board-card__arrow { color: var(--ui-text-3); transition: transform var(--ui-motion-fast) var(--ui-ease-standard); }
-.board-card:hover .board-card__arrow { transform: translateX(.25rem); }
-.board-card__delete { position: absolute; right: .9rem; top: 50%; transform: translateY(-50%); opacity: 0; transition: opacity var(--ui-motion-fast) var(--ui-ease-standard); }
-.board-card:hover .board-card__delete, .board-card:focus-within .board-card__delete { opacity: 1; }
+.board-list-page { min-height: 100vh; min-height: 100dvh; background: var(--bg-page); color: var(--text-primary); }
+.board-list-main {
+  max-width: 1600px;
+  margin: 0 auto;
+  padding: clamp(28px, 4vh, 48px) var(--ui-page-gutter) 48px;
+}
+.board-list-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 20px;
+  padding-bottom: 24px;
+  border-bottom: 1px solid var(--border-color);
+}
+.board-list-eyebrow {
+  margin: 0 0 4px;
+  font-size: var(--ui-caption);
+  color: var(--accent);
+  font-weight: 600;
+}
+.board-list-heading h1 { margin: 0; font-size: var(--ui-page-title); }
+.board-list-lede, .board-list-error, .board-list-state {
+  color: var(--text-muted);
+  font-size: var(--ui-body);
+  line-height: 1.6;
+}
+.board-list-lede { margin: 10px 0 0; }
+.board-list-heading .el-icon { margin-inline-end: 6px; }
+.board-list-error { margin: 20px 0 0; color: var(--status-danger); }
+.board-list-state { display: grid; min-height: 16rem; place-content: center; gap: 8px; text-align: center; }
+.board-list-empty b { color: var(--text-primary); font-size: var(--ui-section-title); }
+.board-list-empty .el-button { justify-self: center; margin-top: 16px; }
+.board-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 17.75rem), 1fr));
+  gap: 16px;
+  padding-top: 24px;
+}
+.board-card {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  border: 1px solid var(--border-color);
+  border-radius: var(--ui-radius-panel);
+  background: var(--bg-surface);
+  transition: border-color var(--ui-motion-fast), box-shadow var(--ui-motion-fast);
+}
+.board-card:is(:hover, :focus-within) {
+  border-color: color-mix(in srgb, var(--accent) 60%, var(--border-color));
+  box-shadow: var(--shadow-sm);
+}
+.board-card__open {
+  display: grid;
+  grid-template-columns: 42px minmax(0, 1fr) auto;
+  align-self: stretch;
+  align-items: center;
+  gap: 12px;
+  padding: 20px 10px 20px 16px;
+  border: 0;
+  border-radius: inherit;
+  background: none;
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.board-card__mark {
+  display: grid;
+  place-items: center;
+  height: 42px;
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--accent) 12%, var(--bg-surface));
+  color: var(--accent);
+  font-size: 20px;
+}
+.board-card__copy { display: grid; gap: 5px; min-width: 0; }
+.board-card__copy b {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+  font-size: 1rem;
+  font-weight: 600;
+  line-height: 1.45;
+}
+.board-card__copy em { color: var(--text-muted); font-size: var(--ui-caption); font-style: normal; font-variant-numeric: tabular-nums; }
+.board-card__arrow { color: var(--text-muted); }
+.board-card__delete {
+  width: 32px;
+  height: 32px;
+  min-height: 32px;
+  margin-right: 12px;
+  padding: 0;
+}
+@media (hover: hover) and (min-width: 52rem) {
+  .board-card__delete { opacity: 0; }
+  .board-card:is(:hover, :focus-within) .board-card__delete { opacity: 1; }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .board-card__arrow { transition: transform var(--ui-motion-fast) var(--ui-ease-out); }
+  .board-card__open:hover .board-card__arrow { transform: translateX(3px); }
+}
 @media (max-width: 52rem) {
-  .board-list-heading { align-items: flex-start; }
-  .board-grid { grid-template-columns: 1fr; }
-  .board-card__delete { opacity: 1; }
+  .board-list-heading { align-items: flex-start; flex-wrap: wrap; gap: 14px; padding-bottom: 16px; }
+  .board-grid { gap: 12px; padding-top: 16px; }
+  .board-card__open { padding-block: 16px; }
 }
 </style>
