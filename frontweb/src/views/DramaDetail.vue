@@ -428,6 +428,8 @@ import { sceneLibraryAPI } from '@/api/sceneLibrary'
 import { propLibraryAPI } from '@/api/propLibrary'
 import { uploadAPI } from '@/api/upload'
 import { taskAPI } from '@/api/task'
+import { monitorTask } from '@/utils/taskMonitor'
+import { isTransient } from '@/utils/networkPolicy'
 import { characterAPI } from '@/api/characters'
 import { sceneAPI } from '@/api/scenes'
 import { propAPI } from '@/api/props'
@@ -511,22 +513,16 @@ async function uploadDramaCharImg(event) {
 }
 async function generateDramaCharImg() {
   const form = editDramaCharForm.value
-  if (!form?.id) return
+  if (!form?.id || form.imgGenerating) return
   form.imgGenerating = true
   try {
     const res = await characterAPI.generateImage(form.id, null, null)
     const data = res?.data ?? res
     const taskId = data?.task_id
     if (!taskId) throw new Error('未返回任务ID')
-    let task = null
-    for (let i = 0; i < 300; i++) {
-      await new Promise(r => setTimeout(r, 1500))
-      const tr = await taskAPI.get(taskId)
-      task = tr?.data ?? tr
-      if (task.status === 'completed') break
-      if (task.status === 'failed') throw new Error(task.error || '生成失败')
-    }
-    if (!task || task.status !== 'completed') throw new Error('生成超时')
+    const task = await monitorTask(taskId, taskAPI.get, { maxAttempts: 300, interval: 1500, signal: viewRequests.signal })
+    if (task.status === 'stopped') return
+    if (task.status !== 'completed') throw new Error(task.error)
     form.image_url = task.result?.image_url || ''
     form.local_path = task.result?.local_path ?? null
     loadDrama()
@@ -591,15 +587,9 @@ async function generateDramaSceneImg() {
     const data = res?.data ?? res
     const taskId = data?.task_id
     if (!taskId) throw new Error('未返回任务ID')
-    let task = null
-    for (let i = 0; i < 300; i++) {
-      await new Promise(r => setTimeout(r, 1500))
-      const tr = await taskAPI.get(taskId)
-      task = tr?.data ?? tr
-      if (task.status === 'completed') break
-      if (task.status === 'failed') throw new Error(task.error || '生成失败')
-    }
-    if (!task || task.status !== 'completed') throw new Error('生成超时')
+    const task = await monitorTask(taskId, taskAPI.get, { maxAttempts: 300, interval: 1500, signal: viewRequests.signal })
+    if (task.status === 'stopped') return
+    if (task.status !== 'completed') throw new Error(task.error)
     form.image_url = task.result?.image_url || ''
     form.local_path = task.result?.local_path ?? null
     loadDrama()
@@ -655,22 +645,16 @@ async function uploadDramaPropImg(event) {
 }
 async function generateDramaPropImg() {
   const form = editDramaPropForm.value
-  if (!form?.id) return
+  if (!form?.id || form.imgGenerating) return
   form.imgGenerating = true
   try {
     const res = await propAPI.generateImage(form.id, null, null)
     const data = res?.data ?? res
     const taskId = data?.task_id
     if (!taskId) throw new Error('未返回任务ID')
-    let task = null
-    for (let i = 0; i < 300; i++) {
-      await new Promise(r => setTimeout(r, 1500))
-      const tr = await taskAPI.get(taskId)
-      task = tr?.data ?? tr
-      if (task.status === 'completed') break
-      if (task.status === 'failed') throw new Error(task.error || '生成失败')
-    }
-    if (!task || task.status !== 'completed') throw new Error('生成超时')
+    const task = await monitorTask(taskId, taskAPI.get, { maxAttempts: 300, interval: 1500, signal: viewRequests.signal })
+    if (task.status === 'stopped') return
+    if (task.status !== 'completed') throw new Error(task.error)
     form.image_url = task.result?.image_url || ''
     form.local_path = task.result?.local_path ?? null
     loadDrama()
@@ -681,6 +665,8 @@ async function generateDramaPropImg() {
 
 const loading = ref(false)
 const loadError = ref('')
+const viewRequests = new AbortController()
+let recoverInitialRead = false
 let loadVersion = 0
 const drama = ref(null)
 const episodes = ref([])
@@ -704,10 +690,11 @@ async function assignEpisode(id, userId) {
 }
 async function loadDrama() {
   const version = ++loadVersion
+  recoverInitialRead = false
   loadError.value = ''
   loading.value = !drama.value
   try {
-    const d = await dramaAPI.get(dramaId, { timeout: 15000, errorHandledLocally: true })
+    const d = await dramaAPI.get(dramaId, { timeout: 15000, errorHandledLocally: true, signal: viewRequests.signal })
     if (version !== loadVersion) return
     void backfillDramaStylePromptMetadataIfNeeded(dramaAPI, dramaId, d)
     drama.value = d
@@ -720,7 +707,8 @@ async function loadDrama() {
   } catch (e) {
     if (version !== loadVersion) return
     loadError.value = e.message || '项目加载失败'
-    if (drama.value) ElMessage.error(loadError.value)
+    recoverInitialRead = !drama.value && isTransient(e)
+    if (drama.value && !isTransient(e)) ElMessage.error(loadError.value)
   } finally {
     if (version === loadVersion) loading.value = false
   }
@@ -903,7 +891,12 @@ async function importSelectedResources() {
 }
 
 let importBatchTimer = null
+function recoverDetail() {
+  // A loaded form may contain unsaved changes. Only retry a failed first read.
+  if (recoverInitialRead && !drama.value) void loadDrama()
+}
 onMounted(() => {
+  window.addEventListener('lmd:network-restored', recoverDetail)
   loadDrama()
   if (route.query.importBatch) {
     importBatchTimer = setTimeout(() => {
@@ -913,6 +906,8 @@ onMounted(() => {
 })
 onBeforeUnmount(() => {
   loadVersion++
+  viewRequests.abort()
+  window.removeEventListener('lmd:network-restored', recoverDetail)
   clearTimeout(importBatchTimer)
   clearTimeout(infoSaveTimer)
   clearTimeout(importKwTimer)

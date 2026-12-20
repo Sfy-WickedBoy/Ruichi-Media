@@ -94,7 +94,7 @@ function list(db, actor, before) {
   return { items: rows.slice(0, 20).map(publicJob), next: rows.length > 20 ? rows[19].id : null };
 }
 
-async function importVideo(db, cfg, actor, file, originalName) {
+async function importVideo(db, cfg, actor, file, originalName, register = create => create()) {
   if (!file) throw new Error('请选择要超分的视频');
   const ext = path.extname(file.originalname).toLowerCase();
   if (!['.mp4', '.mov'].includes(ext)) throw new Error('请选择 MP4 或 MOV 视频');
@@ -114,15 +114,20 @@ async function importVideo(db, cfg, actor, file, originalName) {
   const name = String(originalName || file.originalname).split(/[/\\]/).pop().replace(/[\u0000-\u001f]/g, '').slice(0, 200) || `视频${ext}`;
   const at = now();
   fs.mkdirSync(path.dirname(absolute), { recursive: true });
-  fs.renameSync(file.path, absolute);
+  // Probe the resumable source before allocating a second large file. Keep
+  // the original until its registration and readable path have been verified.
+  if (file.resumable) await fs.promises.copyFile(file.path, absolute, fs.constants.COPYFILE_EXCL | fs.constants.COPYFILE_FICLONE);
+  else fs.renameSync(file.path, absolute);
   try {
-    db.prepare(`INSERT INTO ${TABLE}(id, owner_user_id, original_name, source_path, source_media_json, status, created_at, updated_at)
-      VALUES (?, ?, ?, ?, ?, 'ready', ?, ?)`).run(id, actor.id, name, relative, JSON.stringify(media), at, at);
+    return register(() => {
+      db.prepare(`INSERT INTO ${TABLE}(id, owner_user_id, original_name, source_path, source_media_json, status, created_at, updated_at)
+        VALUES (?, ?, ?, ?, ?, 'ready', ?, ?)`).run(id, actor.id, name, relative, JSON.stringify(media), at, at);
+      return publicJob(owned(db, actor, id));
+    });
   } catch (error) {
     fs.rmSync(absolute, { force: true });
     throw error;
   }
-  return publicJob(owned(db, actor, id));
 }
 
 function providerConfig(db, actor, id) {

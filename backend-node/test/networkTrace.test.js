@@ -1,0 +1,68 @@
+'use strict';
+
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const { once } = require('node:events');
+const http = require('node:http');
+const express = require('express');
+const requestTrace = require('../src/middleware/requestTrace');
+const { render } = require('../../deploy/render-https-ingress.cjs');
+const fs = require('node:fs');
+const path = require('node:path');
+
+test('trace correlates retries and disconnects without logging URLs, headers, private paths or request bodies', { timeout: 10000 }, async t => {
+  const app = express();
+  const logs = [];
+  const disconnected = Promise.withResolvers();
+  app.use(requestTrace({
+    info: (message, data) => logs.push(data),
+    warn: (message, data) => { logs.push(data); disconnected.resolve(data); },
+  }));
+  app.use(express.json());
+  app.post('/api/v1/dramas/:id', (req, res) => res.json({ ok: true }));
+  app.get('/static/:name', (req, res) => res.write('partial'));
+  app.use((_req, res) => res.sendStatus(404));
+  const server = app.listen(0, '127.0.0.1');
+  t.after(() => { server.closeAllConnections(); server.close(); });
+  await once(server, 'listening');
+  const base = 'http://127.0.0.1:' + server.address().port;
+  const r = await fetch(base + '/api/v1/dramas/private-id?text=secret', {
+    method: 'POST', body: JSON.stringify({prompt:'private-prompt'}),
+    headers: { 'Content-Type': 'application/json', 'X-Request-ID':'trace_12345', 'X-Client-Operation':'operation_12345',
+      'X-Read-Retry': '1', 'X-LMD-Session':'secret-token', Cookie:'secret-cookie' },
+  });
+  await r.text();
+  assert.equal(r.headers.get('x-request-id'), 'trace_12345');
+  assert.equal(logs[0].request_id, 'trace_12345');
+  assert.equal(logs[0].operation_id, 'operation_12345');
+  assert.equal(logs[0].status_code, 200);
+  assert.equal(logs[0].read_retry, true);
+  assert.equal(logs[0].route, '/api/v1/dramas/:id');
+  assert.ok(logs[0].duration_ms >= 0);
+  const invalid = await fetch(base + '/private-link?secret', { headers:{ 'X-Request-ID':'bad id!' } });
+  await invalid.text();
+  assert.match(invalid.headers.get('x-request-id'), /^[\w-]{36}$/);
+  assert.equal(logs[1].path, '/page');
+  const req = http.get(base + '/static/private-name.mp4?signature=secret', res => res.once('data', () => res.destroy()));
+  req.on('error', () => {});
+  const interrupted = await disconnected.promise;
+  assert.equal(interrupted.path, '/static/*');
+  assert.equal(logs.length, 3);
+  assert.doesNotMatch(JSON.stringify(logs), /private|signature|secret|bad id/);
+});
+
+test('ingress keeps HTTP available by default and only redirects with explicit TLS options', () => {
+  const source = fs.readFileSync(path.join(__dirname, '../../deploy/nginx-drama-richbest.conf'), 'utf8');
+  const options = [source, '/etc/certs/fullchain.pem', '/etc/certs/key.pem'];
+  const dual = render(...options);
+  assert.doesNotMatch(source, /listen 443|return 308/);
+  assert.match(dual, /listen 80;\s+listen 443 ssl http2;/);
+  assert.doesNotMatch(dual, /return 308|\$request_uri|\$http_cookie|\$args\b/);
+  assert.match(dual, /proxy_next_upstream off;/);
+  assert.match(dual, /upstream_header_time/);
+  const redirect = render(...options, true);
+  assert.match(redirect, /return 308 https:\/\/drama\.richbest\.cn\$request_uri/);
+  assert.match(redirect, /location ~ \^\/\(health\|ready\)\$/);
+  assert.throws(() => render(source, '/etc/../file', '/key'));
+  assert.throws(() => render(source, '/cert; return 502', '/key'));
+});

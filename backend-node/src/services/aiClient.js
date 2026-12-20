@@ -102,7 +102,7 @@ function postJSONNonStream(url, headers, body, timeoutMs = 120000, allowReasonin
       res.on('end', () => {
         const raw = Buffer.concat(chunks).toString('utf-8');
         if (res.statusCode < 200 || res.statusCode >= 300) {
-          return reject(Object.assign(new Error(`HTTP ${res.statusCode}: ${raw.slice(0, 500)}`), { cost_evidence: { status: res.statusCode, raw } }));
+          return reject(Object.assign(new Error(`HTTP ${res.statusCode}: ${raw.slice(0, 500)}`), { cost_evidence: { status: res.statusCode, raw, headers: res.headers } }));
         }
         try {
           const json = JSON.parse(raw);
@@ -112,7 +112,7 @@ function postJSONNonStream(url, headers, body, timeoutMs = 120000, allowReasonin
             || null;
           resolve({ status: res.statusCode, body: content, raw, usage: json.usage || null, provider_request_id: json.id || json.request_id || res.headers['x-request-id'] || null });
         } catch (_) {
-          resolve({ status: res.statusCode, body: null, raw, usage: null, provider_request_id: res.headers['x-request-id'] || null });
+          resolve({ status: res.statusCode, body: null, raw, usage: null, ambiguous: true, provider_request_id: res.headers['x-request-id'] || null });
         }
       });
       res.on('error', reject);
@@ -184,6 +184,7 @@ function postJSONWithTimeout(url, headers, body, timeoutMs = 600000) {
  * silenceTimeoutMs：连续多少毫秒无任何数据才判定超时（默认 60 秒）。
  */
 function postJSONStream(url, headers, body, silenceTimeoutMs = 60000, onProgress = null) {
+  const requireCompletion = !!require('./billingRequestContext').current()?.submission_key;
   return new Promise((resolve, reject) => {
     const parsed = new URL(url);
     const mod = parsed.protocol === 'https:' ? https : http;
@@ -222,8 +223,9 @@ function postJSONStream(url, headers, body, silenceTimeoutMs = 60000, onProgress
         res.on('end', () => {
           clearTimeout(silenceTimer);
           const raw = Buffer.concat(errChunks).toString('utf-8');
-          reject(Object.assign(new Error(`HTTP ${statusCode}: ${raw.slice(0, 500)}`), { cost_evidence: { status: statusCode, raw } }));
+          reject(Object.assign(new Error(`HTTP ${statusCode}: ${raw.slice(0, 500)}`), { cost_evidence: { status: statusCode, raw, headers: res.headers } }));
         });
+        res.on('error', (error) => { clearTimeout(silenceTimer); reject(error); });
         return;
       }
 
@@ -231,6 +233,7 @@ function postJSONStream(url, headers, body, silenceTimeoutMs = 60000, onProgress
       let sseBuffer = '';
       let providerUsage = null;
       let providerRequestId = res.headers['x-request-id'] || res.headers['request-id'] || null;
+      let finished = false;
       let firstToken = true;
       resetSilenceTimer();
 
@@ -246,9 +249,10 @@ function postJSONStream(url, headers, body, silenceTimeoutMs = 60000, onProgress
           const trimmed = line.trim();
           if (!trimmed.startsWith('data:')) continue;
           const data = trimmed.slice(5).trim();
-          if (data === '[DONE]') continue;
+          if (data === '[DONE]') { finished = true; continue; }
           try {
             const evt = JSON.parse(data);
+            if (evt.choices?.[0]?.finish_reason) finished = true;
             if (evt.usage && typeof evt.usage === 'object') providerUsage = evt.usage;
             providerRequestId = evt.id || evt.request_id || providerRequestId;
             const delta = evt.choices?.[0]?.delta?.content;
@@ -266,6 +270,14 @@ function postJSONStream(url, headers, body, silenceTimeoutMs = 60000, onProgress
 
       res.on('end', () => {
         clearTimeout(silenceTimer);
+        // Some proxies terminate SSE with a clean HTTP 200 before the final
+        // event. Never feed that prefix into the next paid generation stage.
+        const ended = finished || providerUsage || sseBuffer.trim() === 'data: [DONE]';
+        if (requireCompletion && (!ended || !accumulated)) {
+          return reject(Object.assign(new Error('文本响应不完整，已停止后续生成'), {
+            cost_evidence: { status: statusCode, provider_request_id: providerRequestId, usage: providerUsage, ambiguous: true },
+          }));
+        }
         resolve({ status: statusCode, body: accumulated, usage: providerUsage, provider_request_id: providerRequestId });
       });
       res.on('error', (e) => { clearTimeout(silenceTimer); reject(e); });
@@ -332,7 +344,7 @@ function createAutomaticTextAuthorization(db, config, model, userPrompt, systemP
   if (meters.includes('output_token')) usage.output_token = reserve.output_token;
   if (!Object.keys(usage).length) throw new Error(`文本模型 ${target.billing_key} 未配置可用计费项，已拒绝调用`);
   const authorization = billing.createAuthorization(db, context.actor, {
-    idempotency_key: `text:${context.actor.id}:${require('crypto').randomUUID()}`,
+    idempotency_key: `text:${context.actor.id}:${context.resource_image_task || require('crypto').randomUUID()}`,
     service_type: billingServiceType, model: target.billing_key, provider_model: target.provider_model, provider: target.provider, usage, reference_type: 'text_generation',
     // Project-scoped text flows place this data in the request context before
     // their asynchronous work starts. The authorization snapshot is then the
@@ -375,6 +387,7 @@ function settleAutomaticTextAuthorization(ticket, providerUsage, providerRequest
 
 function voidAutomaticTextAuthorization(ticket, reason) {
   if (!ticket) return;
+  if (require('./submissionDispatch').awaitingConfirmation(ticket.db, ticket.authorization.authorization_id)) return;
   try { ticket.billing.voidAuthorization(ticket.db, ticket.actor, ticket.authorization.authorization_id, reason || '文本模型调用失败'); } catch (_) {}
 }
 

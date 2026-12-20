@@ -19,10 +19,12 @@ import './styles/overlays.css'
 import './styles/workspaces.css'
 import zhCn from 'element-plus/dist/locale/zh-cn.mjs'
 import { restoreMediaSession } from './utils/mediaSession'
+import { installMediaRecovery } from './utils/mediaRecovery'
 import { readSessionToken } from './utils/authUser'
 import App from './App.vue'
 import router from './router'
 import request from './utils/request'
+import { installNetworkTransport } from './utils/networkTransport'
 import projectText from './directives/projectText'
 import { installProjectRequestSync } from './utils/projectRequestSync'
 import { warnBeforeProjectUnload } from './utils/projectNavigation'
@@ -46,6 +48,7 @@ const app = createApp({
 })
 const pinia = createPinia()
 app.directive('project-text', projectText)
+installNetworkTransport(request)
 installProjectRequestSync(request)
 window.addEventListener('beforeunload', warnBeforeProjectUnload)
 
@@ -62,5 +65,7 @@ app.use(ElLoading)
 app.use(pinia)
 app.use(router)
 void restoreMediaSession(request, readSessionToken)
+// The cookie refresh listener gets the first chance to handle startup races.
+installMediaRecovery()
 app.mount('#app')
 window.dispatchEvent(new Event('lmd:app-mounted'))

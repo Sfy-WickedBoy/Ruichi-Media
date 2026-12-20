@@ -45,7 +45,7 @@
     <!-- 上传进度 -->
     <div v-if="uploading" class="upload-progress">
       <el-icon class="is-loading"><Loading /></el-icon>
-      <span>正在上传 {{ uploadProgress.current }}/{{ uploadProgress.total }}...</span>
+      <span>正在上传 {{ uploadProgress.current }}/{{ uploadProgress.total }} · {{ uploadPhase || '传输中…' }}</span>
       <el-progress :percentage="uploadPercent" :stroke-width="8" :show-text="false" />
     </div>
     <div v-if="failedUploads.length" class="upload-progress"><span>失败 {{ failedUploads.length }} 个</span><el-button :disabled="projectReadOnly" size="small" @click="retryFailedUploads">重新上传失败项</el-button></div>
@@ -201,6 +201,7 @@ const loadError = ref('')
 let mediaRequest
 let disposed = false
 const uploading = ref(false)
+const uploadPhase = ref('')
 const uploadProgress = ref({ current: 0, total: 0 })
 const mediaItems = ref([])
 const mediaType = ref('all')
@@ -262,7 +263,14 @@ async function onUpload(e) {
       if (!type) throw new Error('仅支持图片、视频或音频文件')
       // 报价/限制接口不可用时仍交给上传接口校验，不能把网络故障伪装成文件超限。
       if (maxMb > 0 && file.size > maxMb * 1024 * 1024) throw new Error(`文件超过 ${maxMb}MB 限制`)
-      const item = await omniVideoAPI.upload(file, projectDramaId.value ? { drama_id: projectDramaId.value } : {})
+      uploadPhase.value = ''
+      const item = await omniVideoAPI.upload(file, {
+        ...(projectDramaId.value ? { drama_id: projectDramaId.value } : {}),
+        onUploadProgress: ({ phase, progress }) => {
+          uploadPhase.value = ({ checking: '正在核对续传位置…', paused: '连接中断，等待续传。也可重新选择同一视频。', completing: '正在校验视频…' })[phase]
+            || '本文件已上传 ' + Math.round(progress * 100) + '%'
+        },
+      })
       uploadProgress.value.current++
       uploadedCount++
       if (item?.deduplicated) ElMessage.info(`${file.name} 已存在，已复用素材记录`)
@@ -631,8 +639,15 @@ async function clearLibrary() {
   }
 }
 
-onMounted(loadMedia)
+function recoverLibrary() {
+  if (loadError.value && !mediaRequest) void loadMedia()
+}
+onMounted(() => {
+  window.addEventListener('lmd:network-restored', recoverLibrary)
+  loadMedia()
+})
 onBeforeUnmount(() => {
+  window.removeEventListener('lmd:network-restored', recoverLibrary)
   disposed = true
   mediaRequest?.abort()
   window.clearTimeout(keywordTimer)

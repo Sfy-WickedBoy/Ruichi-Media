@@ -1,4 +1,5 @@
 import { taskAPI } from '@/api/task'
+import { monitorTask, submittedTaskId, requireCompleted, needsConfirmation } from '@/utils/taskMonitor'
 import { imagesAPI } from '@/api/images'
 import { videosAPI } from '@/api/videos'
 import { omniVideoAPI } from '@/api/omniVideo'
@@ -18,23 +19,8 @@ import {
   storyboardOmniSelection,
 } from '@/utils/storyboardMedia'
 
-async function pollTaskSimple(taskId, options = {}) {
-  if (!taskId) return { status: 'failed', error: '缺少 task_id' }
-  const maxAttempts = options.maxAttempts ?? 450
-  const interval = options.interval ?? 2000
-  for (let i = 0; i < maxAttempts; i++) {
-    await new Promise((r) => setTimeout(r, interval))
-    try {
-      const t = await taskAPI.get(taskId)
-      if (t.status === 'completed') return { status: 'completed', result: t.result }
-      if (t.status === 'failed') {
-        return { status: 'failed', error: t.error?.message || t.error || '任务失败' }
-      }
-    } catch (e) {
-      if (i === maxAttempts - 1) return { status: 'failed', error: e.message || '轮询失败' }
-    }
-  }
-  return { status: 'timeout', error: '任务超时' }
+async function confirmGeneration(response, signal) {
+  requireCompleted(await monitorTask(submittedTaskId(response), taskAPI.get, { signal }))
 }
 
 export async function runImageStep(drama, sb, genOpts) {
@@ -47,10 +33,7 @@ export async function runImageStep(drama, sb, genOpts) {
     style: genOpts.style || undefined,
     aspect_ratio: genOpts.aspectRatio,
   })
-  if (res?.task_id) {
-    const polled = await pollTaskSimple(res.task_id)
-    if (polled.status !== 'completed') throw new Error(polled.error || '分镜图生成失败')
-  }
+  await confirmGeneration(res, genOpts.signal)
 }
 
 function resolveVideoStepInput(drama, sb, genOpts) {
@@ -172,10 +155,7 @@ export async function runVideoStep(drama, sb, genOpts) {
       first_frame_url: absoluteFirst || undefined,
       last_frame_url: absoluteLast,
     })
-  if (res?.task_id) {
-    const polled = await pollTaskSimple(res.task_id)
-    if (polled.status !== 'completed') throw new Error(polled.error || '视频生成失败')
-  }
+  await confirmGeneration(res, genOpts.signal)
 }
 
 export async function runAudioStep(sb) {
@@ -205,6 +185,7 @@ export async function runStoryboardPipeline(drama, storyboardId, pipeline, hooks
   const results = []
 
   for (const step of steps) {
+    genOpts.signal?.throwIfAborted()
     hooks.onStepStart?.({ storyboardId, step, sb })
     try {
       if (step === 'image') {
@@ -243,6 +224,7 @@ export async function runWorkflowGroup(drama, group, hooks = {}) {
       summary.ok.push(sbId)
       hooks.onStoryboardComplete?.({ group, storyboardId: sbId })
     } catch (err) {
+      if (needsConfirmation(err) || hooks.generationOptions?.signal?.aborted) throw err
       summary.failed.push({ storyboardId: sbId, error: err.message || String(err) })
       hooks.onStoryboardError?.({ group, storyboardId: sbId, error: err })
       if (hooks.stopOnError) break

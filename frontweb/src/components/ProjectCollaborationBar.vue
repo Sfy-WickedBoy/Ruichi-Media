@@ -43,12 +43,26 @@ const refresh = () => {
   emit('refresh-workbench')
   refreshPage()
 }
-watch(() => props.dramaId, async id => {
+let retryOpen = false
+async function startSession(id) {
+  retryOpen = false
   if (!id) return
   try { await openProjectSession(id, refresh, props.snapshotRevision) }
-  catch (error) { projectSession.error = error.message }
-}, { immediate: true })
-onBeforeUnmount(() => { clearTimeout(deferred); closeProjectSession() })
+  catch (error) {
+    projectSession.error = error.message
+    retryOpen = !error.response || [502, 503, 504].includes(error.response.status)
+  }
+}
+function recoverSession() {
+  if (retryOpen && !hasUnsavedProjectText()) void startSession(props.dramaId)
+}
+watch(() => props.dramaId, startSession, { immediate: true })
+window.addEventListener('lmd:network-restored', recoverSession)
+onBeforeUnmount(() => {
+  window.removeEventListener('lmd:network-restored', recoverSession)
+  clearTimeout(deferred)
+  closeProjectSession()
+})
 </script>
 
 <style scoped>

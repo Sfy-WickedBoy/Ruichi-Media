@@ -30,6 +30,16 @@ function getTaskStatus(db, log) {
 
 function getResourceTasks(db, log) {
   return (req, res) => {
+    // Only active resource-image bindings. This replaces one HTTP request
+    // per character, scene and prop when an editor reconnects.
+    if (req.query.resource_ids !== undefined) {
+      const ids = String(req.query.resource_ids).split(',');
+      if (ids.length > 64 || ids.some(id => !/^(?:character_|scene_)?[1-9]\d{0,15}$/.test(id))) {
+        return response.badRequest(res, '资源编号列表格式错误');
+      }
+      const tasks = taskService.activeImageTasks(db, [...new Set(ids)], req.auth.id);
+      return response.success(res, tasks);
+    }
     const resourceId = req.query.resource_id;
     if (!resourceId) return response.badRequest(res, '缺少resource_id参数');
     try {

@@ -377,6 +377,7 @@ async function generateSceneFourViewImage(db, log, cfg, sceneId, modelName, styl
     imagePrompt = buildSceneFourViewImagePrompt(fourViewDescription, styleEn, styleZh);
 
     // 顺带保存，供下次复用
+    require('./billingRequestContext').current()?.check_resource_access?.();
     try {
       db.prepare('UPDATE scenes SET polished_prompt = ?, updated_at = ? WHERE id = ?').run(
         imagePrompt, new Date().toISOString(), Number(sceneId)
@@ -454,6 +455,7 @@ async function generateSceneSingleImage(db, log, cfg, sceneId, modelName, style)
     const styleZh = (mergedCfg.style.default_style_zh || '').trim();
     imagePrompt = buildSceneSingleImagePrompt(singleViewDescription, styleEn, styleZh);
 
+    require('./billingRequestContext').current()?.check_resource_access?.();
     try {
       db.prepare('UPDATE scenes SET polished_prompt_single = ?, updated_at = ? WHERE id = ?').run(
         imagePrompt, new Date().toISOString(), Number(sceneId)

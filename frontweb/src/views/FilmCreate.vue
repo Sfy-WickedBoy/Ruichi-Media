@@ -64,6 +64,14 @@
         <el-button v-if="readError" @click="loadDrama">重新加载</el-button>
       </div>
       <template v-else>
+      <div v-if="mediaIncomplete || batchHoldMessage" ref="historyNotice" class="task-query" role="status">
+        <span>{{ batchHoldMessage || '部分分镜历史尚未更新，已保留上次读取的内容。' }}</span>
+        <el-button size="small" @click="refreshMediaHistory">刷新分镜历史</el-button>
+      </div>
+      <div v-if="pendingQueries.length" class="task-query" role="status">
+        <span>{{ pendingQueries.length }} 个任务等待确认，将保留原任务编号。</span>
+        <el-button size="small" @click="queryOriginalTasks">查询原任务</el-button>
+      </div>
       <ProjectCollaborationBar v-if="dramaId && !firstRead && !readError" :drama-id="dramaId" :snapshot-revision="store.drama?.revision" quiet @refresh="loadDrama" @refresh-workbench="freeCreateRef?.refreshCollaboration()" />
       <!-- 角色/道具/场景上传图片用，单例放在外层避免 v-for 导致 ref 为数组 -->
       <input
@@ -83,15 +91,28 @@
       />
 
       <!-- 剧本工作台：单卡片 + 选项卡（创作 / 选择） -->
+      <section v-if="workflowStage === 'script' && drafts.length" class="draft-summary" aria-label="本地草稿">
+        <span role="status">{{ draftConflict ? '有其他版本，请核对后再保存。' : drafts.some(item => item.volatile) ? '浏览器存储不可用，修改仅保留在本页。' : '修改已暂存到本机。' }}</span>
+        <details v-for="item in drafts" :key="item.field">
+          <summary>{{ item.label }}{{ item.conflict ? ' · 对比版本' : ' · 查看草稿' }}</summary>
+          <div class="draft-comparison">
+            <label>本机草稿<textarea readonly :value="item.value" /></label>
+            <label>服务器版本<textarea readonly :value="item.server" /></label>
+          </div>
+          <p v-if="item.shared">协作内容会自动同步。需要合并时，请复制要保留的片段到编辑框。</p>
+          <el-button v-if="item.conflict && !item.shared" size="small" @click="scriptDrafts.choose(item, true)">采用本机内容，稍后保存</el-button>
+          <el-button size="small" @click="scriptDrafts.choose(item, false)">{{ item.shared ? '移除本机备份' : '放弃草稿，保留服务器版本' }}</el-button>
+        </details>
+      </section>
       <section v-show="workflowStage === 'script'" class="section card script-workbench-unified">
         <el-tabs v-model="scriptWorkbenchMode" class="script-workbench-tabs">
           <el-tab-pane label="创作剧本" name="create">
-            <div class="script-pane-inner">
+            <div class="script-pane-inner" @input.capture="recordScriptInput">
               <div class="script-sub-block script-story-block">
                 <h2 class="section-title">故事生成</h2>
                 <p class="section-desc">输入故事梗概生成剧本，或导入小说章节</p>
                 <el-input
- :disabled="projectSession.enabled && !projectSession.canEdit"                  v-project-text="{ kind: 'dramas', id: dramaId, field: 'description' }" v-model="storyInput"
+ :disabled="projectSession.enabled && !projectSession.canEdit"                  v-project-text="{ kind: 'dramas', id: dramaId, field: 'description' }" data-draft="description" :readonly="draftLocked('description')" v-model="storyInput"
                   type="textarea"
                   :rows="4"
                   placeholder="例如：一个少女在森林里遇见会说话的狐狸，一起寻找失落的宝石..."
@@ -147,13 +168,13 @@
                       :value="ep.id"
                     />
                   </el-select>
-                  <el-input :disabled="projectSession.enabled && !projectSession.canEdit" v-model="scriptTitle" placeholder="集标题" style="width: 150px" />
+                  <el-input :disabled="projectSession.enabled && !projectSession.canEdit" data-draft="title" :readonly="draftLocked('title')" v-model="scriptTitle" placeholder="集标题" style="width: 150px" />
                   <el-button :disabled="projectSession.enabled && !projectSession.canEdit" v-if="dramaId" style="margin-left: auto" @click="onAddEpisode">
                     <el-icon><Plus /></el-icon>添加一集
                   </el-button>
                 </div>
                 <el-input
- :disabled="projectSession.enabled && !projectSession.canEdit"                  v-project-text="{ kind: 'episodes', id: currentEpisodeId, field: 'script_content' }" v-model="scriptContent"
+ :disabled="projectSession.enabled && !projectSession.canEdit"                  v-project-text="{ kind: 'episodes', id: currentEpisodeId, field: 'script_content' }" data-draft="script_content" :readonly="draftLocked('script_content')" v-model="scriptContent"
                   type="textarea"
                   :rows="8"
                   placeholder="剧本内容将显示在这里，可直接编辑..."
@@ -162,7 +183,7 @@
                 <div class="row gap" style="margin-top: 8px; flex-wrap: wrap;">
                   <el-button
                     :loading="scriptGenerating"
-                    :disabled="(projectSession.enabled && !projectSession.canEdit) || (!!dramaId && (store.drama?.episodes?.length > 0) && !currentEpisodeId)"
+                    :disabled="draftConflict || (projectSession.enabled && !projectSession.canEdit) || (!!dramaId && (store.drama?.episodes?.length > 0) && !currentEpisodeId)"
                     @click="onGenerateScript"
                   >
                     {{ dramaId ? '保存当前集' : '保存剧本' }}
@@ -1239,8 +1260,9 @@
 
 <script setup>
 import { projectSession } from '@/composables/useProjectCollaboration'
+import { useScriptDrafts } from '@/composables/useScriptDrafts'
 import ProjectCollaborationBar from '@/components/ProjectCollaborationBar.vue'
-import { ref, computed, onMounted, onBeforeUnmount, watch, reactive } from 'vue'
+import { ref, computed, onMounted, onBeforeUnmount, watch, reactive, nextTick } from 'vue'
 import { episodeFromRoute, requestedEpisode, resolveEpisode, storyboardTarget } from '@/utils/routePolicy'
 import { useRoute, useRouter } from 'vue-router'
 import { storeToRefs } from 'pinia'
@@ -1259,7 +1281,10 @@ import { generationAPI } from '@/api/generation'
 import { characterAPI } from '@/api/characters'
 import { propAPI } from '@/api/props'
 import { sceneAPI } from '@/api/scenes'
-import { taskAPI } from '@/api/task'
+import { isTransient, offline } from '@/utils/networkPolicy'
+import { submittedTaskId, requireCompleted, needsConfirmation } from '@/utils/taskMonitor'
+import { checkBatchHistory, professionalFramePrompt } from '@/utils/storyboardGeneration'
+import { useCanvasStoryboardMedia } from '@/composables/useCanvasStoryboardMedia'
 import { imagesAPI } from '@/api/images'
 import { videosAPI } from '@/api/videos'
 import { omniVideoAPI } from '@/api/omniVideo'
@@ -1274,7 +1299,7 @@ import { formatChinaTime } from '@/utils/time'
 
 import StylePickerButton from '@/components/StylePickerButton.vue'
 import AIConfigContent from '@/components/LazyAIConfig'
-import { readAuthUser } from '@/utils/authUser'
+import { readAuthUser, readSessionToken } from '@/utils/authUser'
 
 import ProjectAssetLibraryDialog from '@/components/ProjectAssetLibraryDialog.vue'
 import FreeCreate from '@/views/FreeCreate.vue'
@@ -1299,8 +1324,32 @@ const firstRead = ref(Boolean(routeProjectId))
 const readError = ref('')
 let loadVersion = 0
 let disposed = false
-onBeforeUnmount(() => { disposed = true; loadVersion++ })
+onBeforeUnmount(() => {
+  disposed = true
+  loadVersion++
+  genStore.detachProject(store.dramaId)
+})
 const genStore = useGenerationTaskStore()
+genStore.resetSession()
+const pendingQueries = computed(() => genStore.getRunningForEpisode(dramaId.value, currentEpisodeId.value)
+  .filter(t => t.taskId && t.queryPending))
+function queryOriginalTasks(manual = true) {
+  if (manual) window.dispatchEvent(new Event('lmd:query-now'))
+  for (const task of pendingQueries.value) void genStore.attachPollIfNeeded(task.taskId, task, () => loadDrama())
+  if (manual) void genStore.reconcileRunningTasks({ dramaId: dramaId.value, episodeId: currentEpisodeId.value })
+}
+let refreshNeeded = false
+function recoverProject(event) {
+  if (!store.dramaId || disposed) return
+  if (event.type === 'lmd:submission-found' && Number(event.detail?.dramaId) !== Number(store.dramaId)) return
+  queryOriginalTasks(false)
+  if (mediaIncomplete.value && workflowStage.value !== 'merge') void refreshMediaHistory()
+  if (readError.value || refreshNeeded || event.type === 'lmd:submission-found') void loadDrama()
+  else if (!firstRead.value) {
+    if (mediaIncomplete.value && workflowStage.value === 'merge') void refreshMediaHistory()
+    void recoverAndSyncEpisodeTasks(currentEpisodeId.value)
+  }
+}
 const { isDark, toggle: toggleTheme } = useTheme()
 const { videoResolution: storeVideoResolution } = storeToRefs(store)
 const isAdmin = computed(() => readAuthUser()?.console_access === true)
@@ -1451,6 +1500,19 @@ const scriptContent = computed({
   get: () => store.scriptContent,
   set: (v) => store.setScriptContent(v)
 })
+const scriptDrafts = useScriptDrafts(
+  { description: storyInput, title: scriptTitle, script_content: scriptContent },
+  () => store.drama?.permissions?.can_edit !== false && (!projectSession.enabled || projectSession.canEdit)
+)
+const { drafts, conflicts: draftConflict } = scriptDrafts
+function draftLocked(field) {
+  return drafts.value.some(item => item.field === field && item.conflict && !item.shared)
+}
+function recordScriptInput(event) {
+  if (!event.isTrusted) return
+  const field = event.target.closest('[data-draft]')?.dataset.draft
+  if (field) scriptDrafts.record(field, event.target.value)
+}
 const videoResolution = storeVideoResolution
 const videoSubtitle = ref(false)
 /** 合成整集时把各镜对白 TTS（audio_local_path）按分镜时长对齐并混入成片 */
@@ -1638,7 +1700,8 @@ const pipelineCurrentStep = ref('')
 const pipelineStepIndex = ref(0)    // 当前步骤序号（1-based）
 /** 全流程 10 步；仅文本框架为前 4 步 */
 const pipelineStepTotal = ref(10)
-let pipelineResolveResume = null
+const pipelineResumeListeners = new Set()
+let pipelineSession, pipelineEpisode
 // 倒计时（两个生成阶段之间的确认窗口）
 const pipelineCountdown = ref(0)      // 剩余秒数，0 表示不在倒计时
 const pipelineCountdownMsg = ref('')  // 倒计时说明文字
@@ -1664,21 +1727,21 @@ async function loadPipelineConcurrency() {
  */
 async function runConcurrently(items, concurrency, fn, options = {}) {
   let index = 0
-  let anyPaused = false
+  let failure
   const getLabel = options.getLabel || (() => null)
 
   async function worker() {
-    while (index < items.length) {
+    while (!failure && index < items.length) {
       const i = index++
       const item = items[i]
       const label = getLabel(item)
       if (label) pipelineActiveTasks.add(label)
       try {
-        const result = await fn(item, i)
-        if (result && typeof result === 'object' && result.paused) {
-          anyPaused = true
-          return
-        }
+        await fn(item, i)
+      } catch (error) {
+        failure ||= error
+        pipelineAbortRequested.value = true
+        onPipelineResume()
       } finally {
         if (label) pipelineActiveTasks.delete(label)
       }
@@ -1687,7 +1750,7 @@ async function runConcurrently(items, concurrency, fn, options = {}) {
 
   const workers = Array.from({ length: Math.min(concurrency, items.length) }, () => worker())
   await Promise.allSettled(workers)
-  return { paused: anyPaused }
+  if (failure) throw failure
 }
 // ── Composable: Characters ────────────────────────────
 const {
@@ -1709,7 +1772,7 @@ const {
   openEditCharLibrary, submitEditCharLibrary,
   onDeleteCharLibrary, onAddCharacterToLibrary, onAddCharacterToMaterialLibrary,
   onAddCharFromLibrary, onAddDramaCharToEpisode,
-} = useCharacters({ store, dramaId, currentEpisodeId, getSelectedStyle, loadDrama, pollTask, pollUntilResourceHasImage, hasAssetImage })
+} = useCharacters({ store, dramaId, currentEpisodeId, getSelectedStyle, loadDrama, pollTask, hasAssetImage })
 
 // ── Composable: Props ──────────────────────────────────
 const {
@@ -1732,7 +1795,7 @@ const {
   onDeletePropLibrary, onAddPropToLibrary, onAddPropToMaterialLibrary,
   onAddPropFromLibrary, onAddDramaPropToEpisode,
   doExtractFromRef2,
-} = usePropsComposable({ store, dramaId, currentEpisodeId, getSelectedStyle, loadDrama, pollTask, pollUntilResourceHasImage, hasAssetImage })
+} = usePropsComposable({ store, dramaId, currentEpisodeId, getSelectedStyle, loadDrama, pollTask, hasAssetImage })
 
 // ── Composable: Scenes ─────────────────────────────────
 const {
@@ -1753,7 +1816,7 @@ const {
   openEditSceneLibrary, submitEditSceneLibrary,
   onDeleteSceneLibrary, onAddSceneToLibrary, onAddSceneToMaterialLibrary,
   onAddSceneFromLibrary, onAddDramaSceneToEpisode,
-} = useScenes({ store, dramaId, currentEpisodeId, getSelectedStyle, scriptLanguage, loadDrama, pollTask, pollUntilResourceHasImage, hasAssetImage, dramaAPI })
+} = useScenes({ store, dramaId, currentEpisodeId, getSelectedStyle, scriptLanguage, loadDrama, pollTask, hasAssetImage, dramaAPI })
 
 const sceneUseQuadGrid = ref(false)
 const propUseQuadGrid = ref(false)  // 道具四视图（与场景四宫格同级选项）
@@ -1807,8 +1870,19 @@ const sbOmniFirstFrameAssetId = ref({})
 const sbOmniLastFrameAssetId = ref({})
 const sbOmniAssetUsage = ref({})
 // 分镜图片/视频列表（由 /images?storyboard_id=xx 和 /videos?storyboard_id=xx 拉取）
-const sbImages = ref({})
-const sbVideos = ref({})
+const {
+  imagesBySbId: sbImages, videosBySbId: sbVideos, mediaIncomplete, loadForStoryboards, cancel: cancelMediaReads,
+} = useCanvasStoryboardMedia()
+onBeforeUnmount(cancelMediaReads)
+watch(currentEpisodeId, cancelMediaReads)
+const historyNotice = ref(null)
+const batchHoldMessage = ref('')
+watch([currentEpisodeId, workflowStage], () => { batchHoldMessage.value = '' })
+function showBatchHold(error, episode) {
+  if (disposed || episode !== currentEpisodeId.value || workflowStage.value !== 'storyboard') return
+  batchHoldMessage.value = error.message || '分镜结果尚未确认，请刷新历史后继续'
+  nextTick(() => historyNotice.value?.scrollIntoView({ block: 'nearest' }))
+}
 const generatingSbImageIds = reactive(new Set())
 const generatingSbVideoIds = reactive(new Set())
 const generatingUniversalSegmentIds = reactive(new Set())
@@ -2213,42 +2287,30 @@ async function loadMergeMedia() {
   const request = ++mergeMediaRequest
   mergeMediaLoading.value = true
   try {
-    await loadStoryboardMedia({ includeImages: false })
+    await loadStoryboardMedia({ includeImages: false, required: false })
   } finally {
     if (request === mergeMediaRequest) mergeMediaLoading.value = false
   }
 }
 
-async function loadStoryboardMedia({ includeImages = true } = {}) {
+async function loadStoryboardMedia({ includeImages = true, required = true } = {}) {
   const episodeId = currentEpisodeId.value
-  const boards = store.storyboards || []
-  if (boards.length === 0) {
-    sbImages.value = {}
-    sbVideos.value = {}
+  const ok = await loadForStoryboards(store.storyboards, { includeImages, includeAssets: false })
+  if (!ok || disposed || episodeId !== currentEpisodeId.value) {
+    if (required) throw Object.assign(new Error('分镜历史未查全，已暂停生成，请先核对结果'), { code: 'TASK_QUERY_PENDING' })
     return
   }
-  const nextImages = {}
-  const nextVideos = {}
-  await Promise.all(
-    boards.map(async (sb) => {
-      try {
-        const [imgRes, vidRes] = await Promise.all([
-          includeImages ? imagesAPI.list({ storyboard_id: sb.id, page: 1, page_size: 100 }) : null,
-          videosAPI.list({ storyboard_id: sb.id, page: 1, page_size: 50 })
-        ])
-        nextImages[sb.id] = (imgRes && imgRes.items) ? imgRes.items : []
-        nextVideos[sb.id] = (vidRes && vidRes.items) ? vidRes.items : []
-      } catch (_) {
-        nextImages[sb.id] = []
-        nextVideos[sb.id] = []
-      }
-    })
-  )
-  if (episodeId !== currentEpisodeId.value) return
-  if (includeImages) sbImages.value = { ...sbImages.value, ...nextImages }
-  sbVideos.value = { ...sbVideos.value, ...nextVideos }
-  // 从后端恢复主图选择
   restoreSelectionsFromBackend()
+}
+
+async function refreshMediaHistory() {
+  const episode = currentEpisodeId.value
+  await loadStoryboardMedia({ required: false })
+  if (episode !== currentEpisodeId.value || disposed || mediaIncomplete.value) return
+  if (batchHoldMessage.value) {
+    batchHoldMessage.value = ''
+    await recoverAndSyncEpisodeTasks(episode)
+  }
 }
 
 function getGeneratingSetsBag() {
@@ -2282,10 +2344,11 @@ function buildSbGenMeta(sb, resourceType, labelPrefix) {
 async function recoverAndSyncEpisodeTasks(epId) {
   const did = dramaId.value
   const eid = epId ?? currentEpisodeId.value
-  if (!did || !eid) return
+  if (!did || disposed) return
   const ctx = buildEpisodeContext(store, did, eid)
   await genStore.recoverPendingForEpisode({
     ...ctx,
+    stopped: () => disposed || did !== dramaId.value || eid !== currentEpisodeId.value,
     ElMessage,
     callbacks: {
       onStoryboardMedia: (sbId) => loadSingleStoryboardMedia(sbId),
@@ -2312,24 +2375,20 @@ async function recoverAndSyncEpisodeTasks(epId) {
 
 /** 只刷新单条分镜的图片/视频，避免每次单图操作都全量请求所有分镜 */
 async function loadSingleStoryboardMedia(sbId) {
-  if (!sbId) return
-  try {
-    const [imgRes, vidRes] = await Promise.all([
-      imagesAPI.list({ storyboard_id: sbId, page: 1, page_size: 100 }),
-      videosAPI.list({ storyboard_id: sbId, page: 1, page_size: 50 })
-    ])
-    sbImages.value = {
-      ...sbImages.value,
-      [sbId]: (imgRes && imgRes.items) ? imgRes.items : []
-    }
-    sbVideos.value = {
-      ...sbVideos.value,
-      [sbId]: (vidRes && vidRes.items) ? vidRes.items : []
-    }
-    restoreSelectionsFromBackend()
-  } catch (_) {
-    // 静默忽略，不影响其他分镜的显示
+  if (!sbId || disposed) return
+  const episodeId = currentEpisodeId.value
+  const [images, videos] = await Promise.allSettled([
+    imagesAPI.list({ storyboard_id: sbId, page: 1, page_size: 100 }),
+    videosAPI.list({ storyboard_id: sbId, page: 1, page_size: 50 }),
+  ])
+  if (disposed || episodeId !== currentEpisodeId.value) return
+  if (Array.isArray(images.value?.items)) sbImages.value[sbId] = images.value.items
+  if (Array.isArray(videos.value?.items)) sbVideos.value[sbId] = videos.value.items
+  if (!Array.isArray(images.value?.items) || !Array.isArray(videos.value?.items)) {
+    mediaIncomplete.value = true
+    throw Object.assign(new Error('任务已完成，分镜历史待刷新'), { code: 'TASK_QUERY_PENDING' })
   }
+  restoreSelectionsFromBackend()
 }
 
 // ── 主图选择 ─────────────────────────────────────────────────────────
@@ -2408,52 +2467,47 @@ function buildLastFrameImagePrompt(sbId) {
   return parts.join('，')
 }
 
-/** 从 frame_prompts 表读取已生成的专业帧提示词 */
-async function getCachedFramePromptFromDb(sbId, slot) {
-  const frameType = slot === 'last' ? 'last' : 'first'
-  try {
-    const res = await storyboardsAPI.getFramePrompts(sbId)
-    const row = (res?.frame_prompts || []).find((r) => r.frame_type === frameType)
-    return row?.prompt?.trim() || ''
-  } catch (_) {
-    return ''
-  }
-}
-
-/**
- * 首尾帧模式：优先走 framePromptService（专用系统提示词 + 文本 AI），失败则回退字段拼接。
- */
-async function ensureProfessionalFramePrompt(sb, slot, { forceRegenerate = false } = {}) {
-  const frameType = slot === 'last' ? 'last' : 'first'
-  if (!forceRegenerate) {
-    const cached = await getCachedFramePromptFromDb(sb.id, slot)
-    if (cached) return cached
-  }
-  try {
-    const genRes = await storyboardsAPI.generateFramePrompt(sb.id, {
-      frame_type: frameType,
-      model: getSbTextModel(sb),
-    })
-    if (!genRes?.task_id) throw new Error('帧提示词任务未创建')
-    const pollRes = await pollTask(genRes.task_id)
-    if (pollRes?.status !== 'completed') {
-      throw new Error(pollRes?.error || '帧提示词生成失败')
+function generationCheck(stopped = () => false) {
+  const session = readSessionToken()
+  const project = dramaId.value
+  const episode = currentEpisodeId.value
+  return () => {
+    if (disposed || session !== readSessionToken() || project !== dramaId.value || episode !== currentEpisodeId.value ||
+        offline() || stopped() || (projectSession.enabled && !projectSession.canEdit)) {
+      throw Object.assign(new Error('已暂停提交，请核对当前剧集、网络和任务进度'), { code: 'TASK_QUERY_PENDING' })
     }
-    const fromTask = pollRes.result?.response?.single_frame?.prompt
-    if (fromTask && String(fromTask).trim()) return String(fromTask).trim()
-    const cached2 = await getCachedFramePromptFromDb(sb.id, slot)
-    if (cached2) return cached2
-  } catch (e) {
-    console.warn('[首尾帧] 专业帧提示词生成失败，使用拼接回退', e?.message)
   }
-  return slot === 'last' ? buildLastFrameImagePrompt(sb.id) : buildFirstFrameImagePrompt(sb)
 }
 
-// 兼容旧调用
+function checkShotHistory(boards, video = false) {
+  const types = video ? [GEN_RESOURCE.SB_VIDEO] :
+    [GEN_RESOURCE.SB_FRAME_PROMPT, GEN_RESOURCE.SB_IMAGE, GEN_RESOURCE.SB_FIRST_IMAGE, GEN_RESOURCE.SB_LAST_IMAGE]
+  checkBatchHistory(boards, video ? sbVideos.value : sbImages.value,
+    sb => types.some(type => genStore.isRunning(buildSbGenMeta(sb, type, '分镜'))))
+}
+
+async function ensureProfessionalFramePrompt(sb, slot, check) {
+  const meta = buildSbGenMeta(sb, GEN_RESOURCE.SB_FRAME_PROMPT, '帧提示词')
+  const frameType = slot === 'last' ? 'last' : 'first'
+  if (genStore.isRunning(meta)) throw Object.assign(new Error('帧提示词任务尚未结束，请先查询原任务'), { code: 'TASK_QUERY_PENDING' })
+  genStore.markRunning(meta)
+  try {
+    return await professionalFramePrompt({
+      frameType, check,
+      read: () => storyboardsAPI.getFramePrompts(sb.id),
+      submit: () => storyboardsAPI.generateFramePrompt(sb.id, { frame_type: frameType, model: getSbTextModel(sb) }),
+      poll: id => pollTask(id, undefined, meta),
+      fallback: () => slot === 'last' ? buildLastFrameImagePrompt(sb.id) : buildFirstFrameImagePrompt(sb),
+    })
+  } finally {
+    genStore.releaseSubmitting(meta)
+  }
+}
 
 async function onGenerateSbFrameImage(sb, slot) {
   if (!dramaId.value || !sb?.id) return
   const isLast = slot === 'last'
+  const check = generationCheck()
   const loadingSet = isLast ? generatingSbLastImageIds : generatingSbFirstImageIds
   const meta = buildSbGenMeta(
     sb,
@@ -2478,12 +2532,13 @@ async function onGenerateSbFrameImage(sb, slot) {
     let prompt = ''
     if (storyboardUseFirstLastFrame.value) {
       // 须在 update(character_ids) 之前读取缓存：后端在角色未变时保留 frame_prompts，但先读可避免旧版误删
-      prompt = await ensureProfessionalFramePrompt(sbRow, isLast ? 'last' : 'first')
+      prompt = await ensureProfessionalFramePrompt(sbRow, isLast ? 'last' : 'first', check)
     } else if (isLast) {
       prompt = buildLastFrameImagePrompt(sb.id) || sbRow?.image_prompt || sbRow?.description || ''
     } else {
       prompt = sbRow?.polished_prompt || sbRow?.image_prompt || sbRow?.description || ''
     }
+    check()
     try {
       await storyboardsAPI.update(sb.id, { character_ids: Array.isArray(idsToSave) ? idsToSave : [] })
     } catch (e) {
@@ -2502,6 +2557,7 @@ async function onGenerateSbFrameImage(sb, slot) {
         }
       }
     }
+    check()
     const res = await imagesAPI.create({
       storyboard_id: sb.id,
       drama_id: dramaId.value,
@@ -2513,43 +2569,29 @@ async function onGenerateSbFrameImage(sb, slot) {
       reference_images: refImagesForCreate,
       use_first_frame_layout_lock: isLast ? !!lastFrameUseFirstLayoutLock.value : undefined,
     })
-    ElMessage.success(isLast ? '尾帧生成任务已提交' : '首帧生成任务已提交')
-    if (res?.task_id) {
-      const pollRes = await pollTask(res.task_id, () => loadSingleStoryboardMedia(sb.id), meta)
-      if (pollRes?.status === 'failed') {
-        sb.errorMsg = pollRes.error || '生成失败'
-      } else {
-        await loadDrama()
-        restoreSelectionsFromBackend()
-
-        // 关键修复：专用首/尾帧生成成功后，立即清除手动选择残留
-        // 让 getSbLastImage / getSbFirstImage 严格走服务器已更新的 sb.last_frame_image_id（避免新图跑到历史列表）
-        if (storyboardUseFirstLastFrame.value) {
-          if (isLast) {
-            delete sbSelectedLastImgId.value[sb.id]
-          } else {
-            delete sbSelectedImgId.value[sb.id]
-          }
-        }
-      }
-    } else {
-      await loadSingleStoryboardMedia(sb.id)
-      restoreSelectionsFromBackend()
-
-      if (storyboardUseFirstLastFrame.value) {
-        if (isLast) {
-          delete sbSelectedLastImgId.value[sb.id]
-        } else {
-          delete sbSelectedImgId.value[sb.id]
-        }
-      }
+    const taskId = submittedTaskId(res)
+    ElMessage.info(isLast ? '尾帧生成任务已提交' : '首帧生成任务已提交')
+    const pollRes = await pollTask(taskId, () => loadSingleStoryboardMedia(sb.id), meta)
+    if (pollRes?.status !== 'completed') {
+      sb.errorMsg = pollRes.error || '任务结果待确认'
+      return
+    }
+    if (pollRes.refreshPending || disposed) return
+    await loadDrama()
+    if (refreshNeeded || disposed) return
+    restoreSelectionsFromBackend()
+    if (storyboardUseFirstLastFrame.value) {
+      if (isLast) delete sbSelectedLastImgId.value[sb.id]
+      else delete sbSelectedImgId.value[sb.id]
     }
   } catch (e) {
+    if (disposed) return
     sb.errorMsg = e.message || '生成失败'
-    ElMessage.error(e.message || '生成失败')
+    if (needsConfirmation(e)) ElMessage.warning(sb.errorMsg)
+    else ElMessage.error(sb.errorMsg)
   } finally {
     loadingSet.delete(sb.id)
-    genStore.markDone(meta)
+    genStore.releaseSubmitting(meta)
   }
 }
 
@@ -2695,6 +2737,7 @@ function applyEpisode(epId) {
     store.setCurrentEpisode(null)
     store.setScriptContent('')
     scriptTitle.value = ''
+    scriptDrafts.open(store.drama, null)
     syncStoryboardStateFromEpisode(null)
     return
   }
@@ -2704,6 +2747,7 @@ function applyEpisode(epId) {
   store.setCurrentEpisode(ep)
   store.setScriptContent(ep.script_content || '')
   scriptTitle.value = ep.title || '第' + (ep.episode_number || 0) + '集'
+  scriptDrafts.open(store.drama, ep)
   syncStoryboardStateFromEpisode(ep)
   if (workflowStage.value === 'merge') void loadMergeMedia()
   recoverAndSyncEpisodeTasks(epId)
@@ -2719,6 +2763,7 @@ async function loadDrama() {
     const d = await dramaAPI.getStoryboardSummaryProject(id)
     if (!active()) return
     void backfillDramaStylePromptMetadataIfNeeded(dramaAPI, id, d)
+    refreshNeeded = false
     store.setDrama(d)
     // 恢复「故事生成」框的梗概（项目 description 存的是故事梗概）
     storyInput.value = (d.description || '').toString().trim()
@@ -2760,6 +2805,7 @@ async function loadDrama() {
       scriptTitle.value = ''
       selectedEpisodeId.value = null
     }
+    scriptDrafts.open(d, ep)
     syncStoryboardStateFromEpisode(ep)
     firstRead.value = false
     await Promise.all([
@@ -2772,7 +2818,10 @@ async function loadDrama() {
     if (firstRead.value) {
       readError.value = e.message || '项目加载失败'
       firstRead.value = false
-    } else ElMessage.error(e.message || '加载失败')
+    } else if (e.code !== 'ERR_CANCELED') {
+      refreshNeeded = true
+      if (!isTransient(e)) ElMessage.error(e.message || '加载失败')
+    }
   }
 }
 
@@ -2780,6 +2829,9 @@ async function loadDrama() {
 async function saveScriptToBackend(content) {
   const trimmed = (content ?? '').toString().trim()
   if (!trimmed) return
+  const pendingDrafts = [...drafts.value]
+  const title = scriptTitle.value
+  const summary = storyInput.value?.trim() || ''
   const parsed = parseScriptIntoEpisodes(trimmed)
   const multiFromMarkers = parsed.split && parsed.episodes.length >= 2
   const toPayload = (list) =>
@@ -2793,10 +2845,10 @@ async function saveScriptToBackend(content) {
 
   let dramaId = store.dramaId
   const curEp = store.currentEpisode
-  if (!dramaId) {
-    const drama = await dramaAPI.create({
-      title: scriptTitle.value || '新故事',
-      description: storyInput.value?.trim() || trimmed.slice(0, 200),
+  if (!dramaId || (!curEp && !store.drama?.episodes?.length)) {
+    const drama = dramaId ? store.drama : await dramaAPI.create({
+      title: title || '新故事',
+      description: summary || trimmed.slice(0, 200),
       genre: storyType.value || undefined,
       style: generationStyle.value || undefined,
       metadata: {
@@ -2805,7 +2857,12 @@ async function saveScriptToBackend(content) {
         aspect_ratio: projectAspectRatio.value || '16:9',
       },
     })
-    store.setDrama(drama)
+    if (disposed) return
+    if (!dramaId) {
+      store.setDrama(drama)
+      scriptDrafts.moveToProject(drama)
+      if (route.params.id === 'new') await router.replace('/film/' + drama.id)
+    }
     dramaId = drama.id
     savedCurrentEpisodeNumber.value = 1
     const first = parsed.episodes[0] || { title: '', script_content: trimmed }
@@ -2814,15 +2871,13 @@ async function saveScriptToBackend(content) {
       : [
           {
             episode_number: 1,
-            title: scriptTitle.value || first.title || '第1集',
+            title: title || first.title || '第1集',
             script_content: first.script_content || trimmed,
           },
         ]
     await dramaAPI.appendEpisodes(dramaId, episodes)
+    scriptDrafts.acknowledge(pendingDrafts)
     await loadDrama()
-    if (route.params.id === 'new') {
-      router.replace('/film/' + dramaId)
-    }
     if (multiFromMarkers) {
       ElMessage.success(`已按「第N集/章/节」拆分为 ${episodes.length} 集`)
     }
@@ -2830,13 +2885,16 @@ async function saveScriptToBackend(content) {
   }
   if (!curEp) throw new Error('请先选择要保存的集数')
   savedCurrentEpisodeNumber.value = curEp.episode_number
+  const expectedDescription = store.drama?.description ?? null
   await dramaAPI.updateEpisode(dramaId, curEp, {
-    title: scriptTitle.value || curEp.title,
+    title: title || curEp.title,
     script_content: trimmed,
   })
-  if (storyInput.value?.trim()) {
+  scriptDrafts.acknowledge(pendingDrafts.filter(item => item.field !== 'description'))
+  if (summary || pendingDrafts.some(item => item.field === 'description')) {
     await dramaAPI.saveOutline(dramaId, {
-      summary: storyInput.value.trim(),
+      summary,
+      ...(projectSession.enabled ? {} : { expected_description: expectedDescription }),
       genre: storyType.value || undefined,
       style: generationStyle.value || undefined,
       metadata: {
@@ -2844,7 +2902,8 @@ async function saveScriptToBackend(content) {
         story_style: storyStyle.value || undefined,
         aspect_ratio: projectAspectRatio.value || '16:9',
       },
-    }).catch(() => {})
+    })
+    scriptDrafts.acknowledge(pendingDrafts.filter(item => item.field === 'description'))
   }
   await loadDrama()
   return { created: false }
@@ -2881,7 +2940,7 @@ async function saveProjectSettings(includeGenerationStyle = false) {
 }
 
 async function onGenerateStory() {
-
+  if (isStoryGenRunning.value || draftConflict.value) return
   await runGenerateStoryFromPremise({
     premise: storyInput.value,
     storyStyle: storyStyle.value,
@@ -2897,10 +2956,12 @@ async function onGenerateStory() {
     savedCurrentEpisodeNumber,
     selectedEpisodeId,
     onEpisodeSelect: applyEpisode,
-  storyGenerating,
-  scriptGenerating,
-  pollTask,
-  replaceRouteWhenNew: true,
+    onProjectCreated: scriptDrafts.moveToProject,
+    stopped: () => disposed,
+    storyGenerating,
+    scriptGenerating,
+    pollTask,
+    replaceRouteWhenNew: true,
     skipPostLoad: false,
 
   })
@@ -3113,7 +3174,7 @@ async function onImportNovel() {
 }
 
 async function onGenerateScript() {
-  if (scriptGenerating.value) return
+  if (scriptGenerating.value || draftConflict.value) return
 
   const content = (scriptContent.value ?? store.scriptContent ?? '').toString().trim()
   if (!content) {
@@ -3130,7 +3191,13 @@ async function onGenerateScript() {
     }
 
   } catch (e) {
-    ElMessage.error(e.message || '保存失败')
+    if (isTransient(e) || e.code === 'SUBMISSION_UNCONFIRMED') {
+      refreshNeeded = true
+      ElMessage.warning('保存结果待确认，请保留草稿，恢复网络后核对。')
+    } else {
+      if (e.response?.status === 409) await loadDrama()
+      ElMessage.error(e.message || '保存失败')
+    }
   } finally {
     scriptGenerating.value = false
   }
@@ -4066,11 +4133,6 @@ async function refreshStoryboardsForEpisode(episodeId) {
   } catch (_) { /* 静默忽略，不影响主流程 */ }
 }
 
-/** @deprecated 使用 refreshStoryboardsForEpisode */
-async function refreshStoryboardsOnly() {
-  return refreshStoryboardsForEpisode(currentEpisodeId.value)
-}
-
 async function onGenerateStoryboard() {
 
   const epId = currentEpisodeId.value
@@ -4078,7 +4140,7 @@ async function onGenerateStoryboard() {
   const meta = buildExtractTaskMeta(store, dramaId.value, epId, GEN_RESOURCE.GENERATE_STORYBOARD, 'AI生成分镜')
   if (genStore.isRunning(meta)) return
   genStore.markRunning(meta)
-  // 生成期间每 2 秒刷新该集分镜列表，让已解析的分镜逐步出现（切集后仍更新原集缓存）
+  // 只在原任务确认仍在生成时刷新分镜，网络异常时与进度查询一起退避。
   // 分镜工作台(FreeCreate)自持镜头状态,不会响应 store 变化:
   // 生成期间用轻量刷新(仅分镜+生成合同)让新镜头实时渲染,结束时全量刷新(含视频)
   let fcRefreshInFlight = false
@@ -4089,10 +4151,10 @@ async function onGenerateStoryboard() {
     fcRefreshInFlight = true
     try { await fc.refreshProjectShots(undefined, { light }) } catch (_) {} finally { fcRefreshInFlight = false }
   }
-  const refreshTimer = setInterval(() => {
-    refreshStoryboardsForEpisode(epId)
-    if (Number(currentEpisodeId.value) === Number(epId)) refreshEmbeddedWorkbench(true)
-  }, 2000)
+  const refreshProgress = async () => {
+    await refreshStoryboardsForEpisode(epId)
+    if (!disposed && Number(currentEpisodeId.value) === Number(epId)) await refreshEmbeddedWorkbench(true)
+  }
   try {
     const res = await dramaAPI.generateStoryboard(epId, {
       model: undefined,
@@ -4103,17 +4165,12 @@ async function onGenerateStoryboard() {
       include_narration: !!storyboardIncludeNarration.value,
       universal_omni_storyboard: !!storyboardUniversalOmni.value,
     })
-    const taskId = res?.task_id ?? (typeof res === 'string' ? res : null)
-    if (taskId) {
-      const pollRes = await pollTask(taskId, () => loadDrama(), meta)
-      // failed / timeout：pollTask 内已展示对应提示，直接返回，不显示「完成」
-      if (pollRes?.status !== 'completed') return
-      if (pollRes?.result?.truncated) {
-        sbTruncatedWarning.value = true
-        sbTruncatedDismissed.value = false
-      }
+    const pollRes = await pollTask(submittedTaskId(res), () => loadDrama(), meta, refreshProgress)
+    if (pollRes?.status !== 'completed' || disposed || refreshNeeded || epId !== currentEpisodeId.value) return
+    if (pollRes.result?.truncated) {
+      sbTruncatedWarning.value = true
+      sbTruncatedDismissed.value = false
     }
-    await loadDrama()
     // 生成完成后静默补全空缺的摄影参数（只填未填字段，不覆盖 AI 已填的）
     storyboardsAPI.batchInferParams(epId, false).catch(() => {})
     const polishRes = await polishUniversalSegmentsAfterGeneration({})
@@ -4130,24 +4187,25 @@ async function onGenerateStoryboard() {
     // HTTP 错误由 request 拦截器统一展示，此处仅处理拦截器未覆盖的异常
     if (!e.response) ElMessage.error(e.message || '生成失败')
   } finally {
-    clearInterval(refreshTimer)
-    genStore.markDone(meta)
+    genStore.releaseSubmitting(meta)
     // 成功/失败/超时都同步一次嵌入工作台(全量,含视频),确保镜头最终状态可见
-    if (Number(currentEpisodeId.value) === Number(epId)) refreshEmbeddedWorkbench(false)
+    if (!disposed && !offline() && Number(currentEpisodeId.value) === Number(epId)) refreshEmbeddedWorkbench(false)
   }
 }
 
 async function startBatchImageGeneration() {
   if (!currentEpisodeId.value || batchImageRunning.value || pipelineRunning.value) return
+  const episode = currentEpisodeId.value
+  batchHoldMessage.value = ''
   batchImageErrors.value = []
   batchImageStopping.value = false
   batchImageRunning.value = true
+  const check = generationCheck(() => batchImageStopping.value || mediaIncomplete.value)
   try {
-    // 仅当媒体数据尚未加载时才全量拉取，避免点击时触发大量冗余请求
-    if (storyboards.value.some(shot => !Object.hasOwn(sbImages.value, shot.id))) {
-      await loadStoryboardMedia()
-    }
+    // 确认服务端没有仍在处理的原任务，不能用断网前的空列表决定是否再次提交。
+    await loadStoryboardMedia()
     const boards = await loadStoryboardsForPromptAction()
+    check()
     if (boards.length === 0) {
       ElMessage.warning({ message: '当前集还没有分镜，请先生成或新建分镜', grouping: true })
       return
@@ -4157,6 +4215,7 @@ async function startBatchImageGeneration() {
       ElMessage.info({ message: '当前集分镜均已有图片，无需重复生成', grouping: true })
       return
     }
+    checkShotHistory(todo)
     batchImageProgress.value = { current: 0, total: todo.length, failed: 0 }
     const concurrency = pipelineConcurrency.value || 3
     let doneCount = 0
@@ -4169,13 +4228,15 @@ async function startBatchImageGeneration() {
         const sb = todo[queueIdx++]
         const useFirstLast = storyboardUseFirstLastFrame.value && !isSbUniversalMode(sb.id)
         try {
+          check()
           let prompt = sb.polished_prompt || sb.image_prompt || sb.description || ''
           let frameTypeForCreate = gridMode.value !== 'single' ? gridMode.value : undefined
           if (useFirstLast) {
             // 首尾帧模式下，批量生成分镜图也必须走专业首帧提示词（含 layout_description 空间合同、专用 system prompt 等）
-            prompt = await ensureProfessionalFramePrompt(sb, 'first')
+            prompt = await ensureProfessionalFramePrompt(sb, 'first', check)
             frameTypeForCreate = 'storyboard_first'
           }
+          check()
           const res = await imagesAPI.create({
             storyboard_id: sb.id,
             drama_id: dramaId.value,
@@ -4184,20 +4245,19 @@ async function startBatchImageGeneration() {
             frame_type: frameTypeForCreate,
             aspect_ratio: projectAspectRatio.value || '16:9',
           })
-          if (res?.task_id) {
-            const pollRes = await pollTask(res.task_id, () => loadSingleStoryboardMedia(sb.id))
-            if (pollRes?.status === 'failed') {
-              batchImageErrors.value.push(`#${sb.storyboard_number ?? sb.id}: ${pollRes.error || '生成失败'}`)
-              batchImageProgress.value = { ...batchImageProgress.value, failed: batchImageProgress.value.failed + 1 }
-            }
-          } else {
-            await loadSingleStoryboardMedia(sb.id)
-          }
+          const meta = buildSbGenMeta(sb, GEN_RESOURCE.SB_IMAGE, '分镜图')
+          requireCompleted(await pollTask(submittedTaskId(res), () => loadSingleStoryboardMedia(sb.id), meta))
           // 成功后清理手动选中，让服务器 first_frame_image_id 成为权威（与单条生成首帧的清理逻辑一致）
           if (useFirstLast) {
             delete sbSelectedImgId.value[sb.id]
           }
         } catch (e) {
+          if (needsConfirmation(e)) {
+            batchImageStopping.value = true
+            batchImageErrors.value.push(e.message)
+            showBatchHold(e, episode)
+            break
+          }
           batchImageErrors.value.push(`#${sb.storyboard_number ?? sb.id}: ${e.message || '提交失败'}`)
           batchImageProgress.value = { ...batchImageProgress.value, failed: batchImageProgress.value.failed + 1 }
         }
@@ -4214,6 +4274,8 @@ async function startBatchImageGeneration() {
     } else {
       ElMessage.info('批量生成已停止')
     }
+  } catch (error) {
+    showBatchHold(error, episode)
   } finally {
     batchImageRunning.value = false
   }
@@ -4221,15 +4283,17 @@ async function startBatchImageGeneration() {
 
 async function startBatchVideoGeneration() {
   if (!currentEpisodeId.value || batchVideoRunning.value || pipelineRunning.value) return
+  const episode = currentEpisodeId.value
+  batchHoldMessage.value = ''
   batchVideoErrors.value = []
   batchVideoStopping.value = false
   batchVideoRunning.value = true
+  const check = generationCheck(() => batchVideoStopping.value || mediaIncomplete.value)
   try {
-    // 仅当媒体数据尚未加载时才全量拉取，避免点击时触发大量冗余请求
-    if (storyboards.value.some(shot => !Object.hasOwn(sbVideos.value, shot.id))) {
-      await loadStoryboardMedia()
-    }
+    // 确认服务端没有仍在处理的原任务，不能用断网前的空列表决定是否再次提交。
+    await loadStoryboardMedia()
     const boards = await loadStoryboardsForPromptAction()
+    check()
     if (boards.length === 0) {
       ElMessage.warning({ message: '当前集还没有分镜，请先生成或新建分镜', grouping: true })
       return
@@ -4265,6 +4329,7 @@ async function startBatchVideoGeneration() {
       }
       return
     }
+    checkShotHistory(todo, true)
     batchVideoProgress.value = { current: 0, total: todo.length, failed: 0 }
     const contiguity = videoFrameContiguity.value
     // 连贯帧模式强制顺序（concurrency=1），普通模式并发
@@ -4291,15 +4356,7 @@ async function startBatchVideoGeneration() {
         }
         try {
           generatingSbVideoIds.add(sb.id)
-          // 批量生成时清除手动指定的视频，确保合成时使用最新生成记录
-          storyboardsAPI.update(sb.id, { video_url: null, active_video_generation_id: null }).catch((error) => {
-            ElMessage.warning(error?.message || `分镜 #${sb.shot_number || sb.id} 清除旧视频标记失败`)
-          })
-          if (sbSelectedVideoId.value[sb.id] != null) {
-            const next = { ...sbSelectedVideoId.value }
-            delete next[sb.id]
-            sbSelectedVideoId.value = next
-          }
+          check()
           const firstFrameUrl = await getMainImageUrlForVideo(sb)
           const absoluteUrl = universal ? (omniRefs[0] || '') : toAbsoluteImageUrl(firstFrameUrl)
           // 连贯帧：提取上一条视频末帧作为参考（全能模式不走连贯帧替换）
@@ -4318,7 +4375,9 @@ async function startBatchVideoGeneration() {
                     contiguityFirstFrameUrl = toAbsoluteImageUrl('/static/' + uploadRes.local_path.replace(/^\//, ''))
                   }
                 }
-              } catch (_) {}
+              } catch (error) {
+                if (needsConfirmation(error)) throw error
+              }
             }
           }
           const { first: vFirst, last: vLast } = sbVideoFirstLastUrls(sb, universal, contiguityFirstFrameUrl || undefined)
@@ -4327,6 +4386,15 @@ async function startBatchVideoGeneration() {
             : (absoluteUrl ? [absoluteUrl] : undefined)
           if (!universal && vLast && refUrls && !refUrls.includes(vLast)) {
             refUrls = [...refUrls, vLast]
+          }
+          check()
+          // 避免慢网络上旧标记的清除请求晚于新视频完成，覆盖新结果。
+          if (sb.video_url || sb.active_video_generation_id != null || sbSelectedVideoId.value[sb.id] != null) {
+            await storyboardsAPI.update(sb.id, { video_url: null, active_video_generation_id: null })
+            check()
+            const next = { ...sbSelectedVideoId.value }
+            delete next[sb.id]
+            sbSelectedVideoId.value = next
           }
           const res = await videosAPI.create({
             drama_id: dramaId.value,
@@ -4339,26 +4407,19 @@ async function startBatchVideoGeneration() {
             style: getSelectedStyle(),
             ...getSbVideoRequestSettings(sb),
           })
-          if (res?.task_id) {
-            const meta = buildSbGenMeta(sb, GEN_RESOURCE.SB_VIDEO, '分镜视频')
-            const pollRes = await pollTask(res.task_id, () => loadSingleStoryboardMedia(sb.id), meta)
-            if (pollRes?.status === 'failed') {
-              batchVideoErrors.value.push(`#${sb.storyboard_number ?? sb.id}: ${pollRes.error || '生成失败'}`)
-              batchVideoProgress.value = { ...batchVideoProgress.value, failed: batchVideoProgress.value.failed + 1 }
-              prevVideoItem = null
-            } else if (contiguity && pollRes?.status === 'completed') {
-              // 连贯帧：保存本条视频用于下一条
-              const vList = sbVideos.value[sb.id] || []
-              prevVideoItem = vList.find((v) => v.status === 'completed') || null
-            }
-          } else {
-            await loadSingleStoryboardMedia(sb.id)
-            if (contiguity) {
-              const vList = sbVideos.value[sb.id] || []
-              prevVideoItem = vList.find((v) => v.status === 'completed') || null
-            }
+          const meta = buildSbGenMeta(sb, GEN_RESOURCE.SB_VIDEO, '分镜视频')
+          requireCompleted(await pollTask(submittedTaskId(res), () => loadSingleStoryboardMedia(sb.id), meta))
+          if (contiguity) {
+            const vList = sbVideos.value[sb.id] || []
+            prevVideoItem = vList.find(v => v.status === 'completed') || null
           }
         } catch (e) {
+          if (needsConfirmation(e)) {
+            batchVideoStopping.value = true
+            batchVideoErrors.value.push(e.message)
+            showBatchHold(e, episode)
+            break
+          }
           batchVideoErrors.value.push(`#${sb.storyboard_number ?? sb.id}: ${e.message || '提交失败'}`)
           batchVideoProgress.value = { ...batchVideoProgress.value, failed: batchVideoProgress.value.failed + 1 }
           if (contiguity) prevVideoItem = null
@@ -4376,6 +4437,8 @@ async function startBatchVideoGeneration() {
     } else {
       ElMessage.info('批量生成已停止')
     }
+  } catch (error) {
+    showBatchHold(error, episode)
   } finally {
     batchVideoRunning.value = false
   }
@@ -4427,12 +4490,12 @@ async function onGenerateVideo() {
           videoErrorMsg.value = '视频生成完成但未获取到播放地址，请稍后刷新'
           ElMessage.warning(videoErrorMsg.value)
         }
-      } else if (pollResult?.status === 'failed') {
+      } else if (['failed', 'cancelled'].includes(pollResult?.status)) {
         store.setVideoStatus('error', did, epId)
         videoErrorMsg.value = pollResult?.error || '视频生成失败'
-      } else if (pollResult?.status === 'timeout') {
+      } else {
         store.setVideoStatus('generating', did, epId)
-        videoErrorMsg.value = '任务仍在排队或生成中，请稍后刷新查看'
+        videoErrorMsg.value = pollResult?.error || '任务进度待确认'
         ElMessage.warning(videoErrorMsg.value)
       }
     } else {
@@ -4442,21 +4505,10 @@ async function onGenerateVideo() {
       ElMessage.warning(msg)
     }
   } catch (e) {
-    videoErrorMsg.value = e.message || '生成失败'
-    store.setVideoStatus('error', did, epId)
+    videoErrorMsg.value = e.message || '提交结果待确认'
+    store.setVideoStatus(e.code === 'SUBMISSION_UNCONFIRMED' ? 'generating' : 'error', did, epId)
   } finally {
-    if (store.getVideoStatus(did, epId) !== 'generating') {
-      genStore.markDone(mergeMeta)
-    }
-  }
-}
-
-/** 无 task_id 时轮询刷新直到资源出现图片或超时（用于角色/道具/场景图生成） */
-async function pollUntilResourceHasImage(checker, maxAttempts = 20, intervalMs = 3000) {
-  for (let i = 0; i < maxAttempts; i++) {
-    await new Promise((r) => setTimeout(r, intervalMs))
-    await loadDrama()
-    if (checker()) return
+    genStore.releaseSubmitting(mergeMeta)
   }
 }
 
@@ -4473,82 +4525,32 @@ function resolvePollMeta(meta = {}) {
   }
 }
 
-function pollTask(taskId, onDone, meta = {}) {
-  return genStore.pollTask(taskId, resolvePollMeta(meta), onDone, { ElMessage })
+function pollTask(taskId, onDone, meta = {}, onTick) {
+  if (disposed) return Promise.resolve({ status: 'stopped' })
+  const resolved = resolvePollMeta(meta)
+  resolved.resourceId ??= taskId
+  return genStore.pollTask(taskId, resolved, onDone, {
+    ElMessage, onTick: onTick && (task => !disposed && task.status === 'processing' && onTick()),
+  })
 }
 
-/** 一键生成视频：暂停时等待，返回 { paused: true } 表示被暂停中断 */
-function pollTaskWithPause(taskId, onDone, meta = {}) {
-  const resolvedMeta = resolvePollMeta(meta)
-  const trackInStore = resolvedMeta.resourceType !== 'unknown' && resolvedMeta.resourceId != null
-  if (trackInStore && taskId) {
-    genStore.markRunning({ ...resolvedMeta, taskId })
-  }
-  const maxAttempts = 450  // 450 × 2s = 15 分钟
-  const interval = 2000
-  let attempts = 0
-  return new Promise((resolve, reject) => {
-    const finishStore = (status, error) => {
-      if (!trackInStore || !taskId) return
-      if (status === 'completed') genStore.markDone({ ...resolvedMeta, taskId })
-      else genStore.markFailed({ ...resolvedMeta, taskId }, error || '任务失败')
-    }
-    const tick = async () => {
-      if (pipelineAbortRequested.value) {
-        finishStore('failed', '全流程已取消')
-        reject(Object.assign(new Error('全流程已取消'), { pipelineAborted: true }))
-        return
-      }
-      if (pipelinePaused.value) {
-        resolve({ paused: true })
-        return
-      }
-      attempts++
-      try {
-        const t = await taskAPI.get(taskId)
-        if (pipelineAbortRequested.value) {
-          finishStore('failed', '全流程已取消')
-          reject(Object.assign(new Error('全流程已取消'), { pipelineAborted: true }))
-          return
-        }
-        if (t.status === 'completed') {
-          if (onDone) await onDone()
-          finishStore('completed')
-          resolve({ status: 'completed', result: t.result })
-          return
-        }
-        if (t.status === 'failed') {
-          const errMsg = (t.error || t.message || '任务失败').trim()
-          finishStore('failed', errMsg)
-          resolve({ status: 'failed', error: errMsg })
-          return
-        }
-      } catch (pollErr) {
-        console.warn('[pollTaskWithPause] poll attempt failed:', pollErr?.message)
-      }
-      if (attempts < maxAttempts) setTimeout(tick, interval)
-      else {
-        const timeoutMsg = '任务查询超时（超过15分钟）'
-        finishStore('failed', timeoutMsg)
-        resolve({ status: 'timeout', error: timeoutMsg })
-      }
-    }
-    setTimeout(tick, interval)
-  })
+// A pause only gates the next step. Already accepted work keeps its task ID.
+async function pollTaskWithPause(taskId, onDone, meta = {}, onTick) {
+  const result = await pollTask(taskId, onDone, meta, onTick)
+  await checkPause()
+  if (result.refreshPending || refreshNeeded || mediaIncomplete.value) throw new Error('生成结果已返回，项目数据尚未刷新，请核对后继续')
+  if (result.status !== 'completed') throw new Error(result.error || '任务结果待确认')
+  return result
 }
 
 function waitForResume() {
-  return new Promise((resolve) => {
-    pipelineResolveResume = resolve
-  })
+  return new Promise(resolve => pipelineResumeListeners.add(resolve))
 }
 
 function onPipelineResume() {
   pipelinePaused.value = false
-  if (pipelineResolveResume) {
-    pipelineResolveResume()
-    pipelineResolveResume = null
-  }
+  for (const resolve of pipelineResumeListeners) resolve()
+  pipelineResumeListeners.clear()
 }
 
 function addPipelineError(step, message) {
@@ -4557,14 +4559,10 @@ function addPipelineError(step, message) {
 }
 
 async function checkPause() {
-  if (pipelineAbortRequested.value) {
-    throw Object.assign(new Error('全流程已取消'), { pipelineAborted: true })
-  }
-  while (pipelinePaused.value) {
-    if (pipelineAbortRequested.value) {
-      throw Object.assign(new Error('全流程已取消'), { pipelineAborted: true })
-    }
-    await waitForResume()
+  while (pipelinePaused.value && !disposed && !pipelineAbortRequested.value) await waitForResume()
+  if (disposed || pipelineAbortRequested.value || pipelineSession !== readSessionToken() ||
+      pipelineEpisode !== currentEpisodeId.value || offline() || refreshNeeded) {
+    throw Object.assign(new Error('流程已暂停，请核对当前剧集与任务进度'), { pipelineAborted: true })
   }
 }
 
@@ -4594,21 +4592,13 @@ async function runPipelineCountdown(totalSeconds, msg) {
   }
 }
 
-/** 执行可失败步骤，失败时重试最多 maxRetries 次；fn 返回 { paused: true } 表示暂停不重试；返回 true 表示成功；抛错会触发重试 */
-async function pipelineWithRetry(stepName, fn, maxRetries = 3) {
-  let lastErr
-  for (let r = 0; r < maxRetries; r++) {
-    try {
-      const result = await fn()
-      if (result && result.paused === true) return result
-      return true
-    } catch (e) {
-      lastErr = e
-      if (r < maxRetries - 1) await pipelineRest()
-    }
+/** 已开始的步骤只执行一次，结果不明时停止后续提交。 */
+async function runPipelineStep(stepName, fn) {
+  try {
+    await fn()
+  } catch (error) {
+    throw new Error(stepName + '：' + (error?.message || '结果待确认'), { cause: error })
   }
-  addPipelineError(stepName, '重试3次均失败: ' + (lastErr?.message || String(lastErr)))
-  return false
 }
 
 async function startOneClickPipeline() {
@@ -4658,6 +4648,13 @@ function setPipelineStep(idx, text) {
 }
 
 async function runOneClickPipeline(textOnly = false) {
+  pipelineSession = readSessionToken()
+  pipelineEpisode = currentEpisodeId.value
+  if (genStore.getRunningForEpisode(dramaId.value, pipelineEpisode).length) {
+    ElMessage.warning('本集仍有任务在处理或待确认，请先查询原任务')
+    queryOriginalTasks()
+    return
+  }
   const episodeId = currentEpisodeId.value
   const dramaIdVal = dramaId.value
   if (!episodeId || !dramaIdVal) return
@@ -4676,14 +4673,7 @@ async function runOneClickPipeline(textOnly = false) {
       try {
         const outline = (store.scriptContent || '').toString().trim() || (storyInput.value || '').toString().trim() || undefined
         const res = await generationAPI.generateCharacters(dramaIdVal, { episode_id: store.currentEpisode?.id ?? undefined, outline: outline || undefined })
-        const taskId = res?.task_id
-        if (taskId) {
-          const result = await pollTaskWithPause(taskId, () => loadDrama())
-          if (result?.paused) { await waitForResume(); return }
-          if (result?.error) { addPipelineError('提取角色', result.error); return }
-        } else {
-          await loadDrama()
-        }
+        await pollTaskWithPause(submittedTaskId(res), () => loadDrama())
         await pipelineRest()
       } catch (e) {
         addPipelineError('提取角色', e.message || String(e))
@@ -4701,14 +4691,7 @@ async function runOneClickPipeline(textOnly = false) {
       setPipelineStep(2, '提取场景...')
       try {
         const res = await dramaAPI.extractBackgrounds(episodeId, { model: undefined, style, language: scriptLanguage.value })
-        const taskId = res?.task_id
-        if (taskId) {
-          const result = await pollTaskWithPause(taskId, () => loadDrama())
-          if (result?.paused) { await waitForResume(); return }
-          if (result?.error) { addPipelineError('提取场景', result.error); return }
-        } else {
-          await loadDrama()
-        }
+        await pollTaskWithPause(submittedTaskId(res), () => loadDrama())
         await pipelineRest()
       } catch (e) {
         addPipelineError('提取场景', e.message || String(e))
@@ -4726,18 +4709,11 @@ async function runOneClickPipeline(textOnly = false) {
       setPipelineStep(3, '提取道具...')
       try {
         const res = await propAPI.extractFromScript(episodeId)
-        const taskId = res?.task_id
-        if (taskId) {
-          const result = await pollTaskWithPause(taskId, () => loadDrama())
-          if (result?.paused) { await waitForResume(); return }
-          if (result?.error) { addPipelineError('提取道具', result.error); return }
-        } else {
-          await loadDrama()
-        }
+        await pollTaskWithPause(submittedTaskId(res), () => loadDrama())
         await pipelineRest()
       } catch (e) {
         addPipelineError('提取道具', e.message || String(e))
-        // 道具提取失败不中断流程
+        return
       }
       propList = store.props ?? []
     } else {
@@ -4751,8 +4727,6 @@ async function runOneClickPipeline(textOnly = false) {
     const hadBoardsBeforeStep4 = boards.length > 0
     if (boards.length === 0) {
       setPipelineStep(4, '生成分镜脚本...')
-      // 与手动生成一样，每 2 秒刷新一次分镜列表，让已解析的分镜逐步显示
-      const sbRefreshTimer = setInterval(refreshStoryboardsOnly, 2000)
       try {
         const res = await dramaAPI.generateStoryboard(episodeId, {
           style,
@@ -4762,30 +4736,16 @@ async function runOneClickPipeline(textOnly = false) {
           include_narration: !!storyboardIncludeNarration.value,
           universal_omni_storyboard: !!storyboardUniversalOmni.value,
         })
-        const taskId = res?.task_id ?? (typeof res === 'string' ? res : null)
-        if (taskId) {
-          const result = await pollTaskWithPause(taskId, () => loadDrama())
-          if (result?.paused) { clearInterval(sbRefreshTimer); await waitForResume(); return }
-          if (result?.error) {
-            // 任务失败，但后端可能已保存了部分分镜，确保最新状态显示出来再停止
-            await loadDrama()
-            addPipelineError('生成分镜', result.error)
-            clearInterval(sbRefreshTimer)
-            return
-          }
-          if (result?.result?.truncated) {
-            sbTruncatedWarning.value = true
-            sbTruncatedDismissed.value = false
-          }
+        const result = await pollTaskWithPause(submittedTaskId(res), () => loadDrama(), {}, () => refreshStoryboardsForEpisode(episodeId))
+        if (result.result?.truncated) {
+          sbTruncatedWarning.value = true
+          sbTruncatedDismissed.value = false
         }
-        await loadDrama()
         await pipelineRest()
       } catch (e) {
         addPipelineError('生成分镜', e.message || String(e))
-        clearInterval(sbRefreshTimer)
         return
       }
-      clearInterval(sbRefreshTimer)
       await loadStoryboardMedia()
       boards = store.storyboards || []
     } else {
@@ -4809,6 +4769,7 @@ async function runOneClickPipeline(textOnly = false) {
       await loadStoryboardMedia()
     }
 
+    if (pipelineErrorLog.value.length) return
     if (textOnly) {
       pipelineCurrentStep.value = '文本框架已就绪（未生成图片与视频）'
       ElMessage.success('文本框架已生成：角色、场景、道具与分镜脚本已就绪')
@@ -4830,33 +4791,19 @@ async function runOneClickPipeline(textOnly = false) {
       const charsWithoutImage = chars.filter((c) => !hasAssetImage(c))
       const concurrency = pipelineConcurrency.value
       setPipelineStep(5, `生成角色图（${charsWithoutImage.length} 个，并发 ${concurrency}）...`)
-      const { paused } = await runConcurrently(charsWithoutImage, concurrency, async (char) => {
+      await runConcurrently(charsWithoutImage, concurrency, async (char) => {
         await checkPause()
         generatingCharIds.add(char.id)
         try {
           const stepName = '角色图 ' + (char.name || char.id)
-          const ok = await pipelineWithRetry(stepName, async () => {
+          await runPipelineStep(stepName, async () => {
             const res = await characterAPI.generateImage(char.id, undefined, style)
-            const taskId = res?.image_generation?.task_id ?? res?.task_id
-            if (taskId) {
-              const result = await pollTaskWithPause(taskId, () => loadDrama())
-              if (result?.paused) return { paused: true }
-              if (result?.error) throw new Error(result.error)
-            } else {
-              await loadDrama()
-              await pollUntilResourceHasImage(() => {
-                const list = store.currentEpisode?.characters ?? []
-                const c = list.find((x) => Number(x.id) === Number(char.id))
-                return !!(c && (c.image_url || c.local_path))
-              })
-            }
+            await pollTaskWithPause(submittedTaskId(res), () => loadDrama())
           })
-          if (ok && typeof ok === 'object' && ok.paused) return { paused: true }
         } finally {
           generatingCharIds.delete(char.id)
         }
       }, { getLabel: (char) => '角色图 ' + (char.name || char.id) })
-      if (paused) { await waitForResume() }
     }
 
     // 步骤 6：生成场景图
@@ -4865,34 +4812,20 @@ async function runOneClickPipeline(textOnly = false) {
       const concurrency = pipelineConcurrency.value
       setPipelineStep(6, `生成场景图（${scenesWithoutImage.length} 个，并发 ${concurrency}）...`)
       await checkPause()
-      const { paused } = await runConcurrently(scenesWithoutImage, concurrency, async (scene) => {
+      await runConcurrently(scenesWithoutImage, concurrency, async (scene) => {
         await checkPause()
         generatingSceneIds.add(scene.id)
         try {
           const stepName = '场景图 ' + (scene.location || scene.id)
-          const ok = await pipelineWithRetry(stepName, async () => {
+          await runPipelineStep(stepName, async () => {
             const useQuad = !!sceneUseQuadGrid.value
             const res = await sceneAPI.generateImage({ scene_id: scene.id, model: undefined, style, use_quad_grid: useQuad })
-            const taskId = res?.image_generation?.task_id ?? res?.task_id
-            if (taskId) {
-              const result = await pollTaskWithPause(taskId, () => loadDrama())
-              if (result?.paused) return { paused: true }
-              if (result?.error) throw new Error(result.error)
-            } else {
-              await loadDrama()
-              await pollUntilResourceHasImage(() => {
-                const list = store.currentEpisode?.scenes ?? []
-                const s = list.find((x) => Number(x.id) === Number(scene.id))
-                return !!(s && (s.image_url || s.local_path))
-              })
-            }
+            await pollTaskWithPause(submittedTaskId(res), () => loadDrama())
           })
-          if (ok && typeof ok === 'object' && ok.paused) return { paused: true }
         } finally {
           generatingSceneIds.delete(scene.id)
         }
       }, { getLabel: (scene) => '场景图 ' + (scene.location || scene.id) })
-      if (paused) { await waitForResume() }
     }
 
     // 步骤 7：生成道具图
@@ -4901,33 +4834,19 @@ async function runOneClickPipeline(textOnly = false) {
       const concurrency = pipelineConcurrency.value
       setPipelineStep(7, `生成道具图（${propsWithoutImage.length} 个，并发 ${concurrency}）...`)
       await checkPause()
-      const { paused } = await runConcurrently(propsWithoutImage, concurrency, async (prop) => {
+      await runConcurrently(propsWithoutImage, concurrency, async (prop) => {
         await checkPause()
         generatingPropIds.add(prop.id)
         try {
           const stepName = '道具图 ' + (prop.name || prop.id)
-          const ok = await pipelineWithRetry(stepName, async () => {
+          await runPipelineStep(stepName, async () => {
             const res = await propAPI.generateImage(prop.id, undefined, style)
-            const taskId = res?.image_generation?.task_id ?? res?.task_id
-            if (taskId) {
-              const result = await pollTaskWithPause(taskId, () => loadDrama())
-              if (result?.paused) return { paused: true }
-              if (result?.error) throw new Error(result.error)
-            } else {
-              await loadDrama()
-              await pollUntilResourceHasImage(() => {
-                const list = store.props ?? []
-                const p = list.find((x) => Number(x.id) === Number(prop.id))
-                return !!(p && (p.image_url || p.local_path))
-              })
-            }
+            await pollTaskWithPause(submittedTaskId(res), () => loadDrama())
           })
-          if (ok && typeof ok === 'object' && ok.paused) return { paused: true }
         } finally {
           generatingPropIds.delete(prop.id)
         }
       }, { getLabel: (prop) => '道具图 ' + (prop.name || prop.id) })
-      if (paused) { await waitForResume() }
     }
 
     // ════════════════════════════════════════════════════════
@@ -4945,21 +4864,23 @@ async function runOneClickPipeline(textOnly = false) {
       await loadStoryboardMedia()
       boards = await loadStoryboardsForPromptAction()
       const boardsWithoutImg = boards.filter((sb) => !hasSbImage(sb))
+      checkShotHistory(boardsWithoutImg)
       const concurrency = pipelineConcurrency.value
       setPipelineStep(8, `生成分镜图（${boardsWithoutImg.length} 个，并发 ${concurrency}）...`)
-      const { paused } = await runConcurrently(boardsWithoutImg, concurrency, async (sb) => {
+      await runConcurrently(boardsWithoutImg, concurrency, async (sb) => {
         await checkPause()
         generatingSbImageIds.add(sb.id)
         try {
           const stepName = '分镜图 #' + (sb.storyboard_number ?? sb.id)
-          const ok = await pipelineWithRetry(stepName, async () => {
+          await runPipelineStep(stepName, async () => {
             const useFirstLast = storyboardUseFirstLastFrame.value && !isSbUniversalMode(sb.id)
             let prompt = sb.polished_prompt || sb.image_prompt || sb.description || ''
             let frameTypeForCreate = undefined
             if (useFirstLast) {
-              prompt = await ensureProfessionalFramePrompt(sb, 'first')
+              prompt = await ensureProfessionalFramePrompt(sb, 'first', checkPause)
               frameTypeForCreate = 'storyboard_first'
             }
+            await checkPause()
             const res = await imagesAPI.create({
               storyboard_id: sb.id,
               drama_id: dramaIdVal,
@@ -4969,18 +4890,12 @@ async function runOneClickPipeline(textOnly = false) {
               frame_type: frameTypeForCreate,
               aspect_ratio: projectAspectRatio.value || '16:9',
             })
-            if (res?.task_id) {
-              const result = await pollTaskWithPause(res.task_id, () => loadSingleStoryboardMedia(sb.id))
-              if (result?.paused) return { paused: true }
-              if (result?.error) throw new Error(result.error)
-            } else await loadSingleStoryboardMedia(sb.id)
+            await pollTaskWithPause(submittedTaskId(res), () => loadSingleStoryboardMedia(sb.id), buildSbGenMeta(sb, GEN_RESOURCE.SB_IMAGE, '分镜图'))
           })
-          if (ok && typeof ok === 'object' && ok.paused) return { paused: true }
         } finally {
           generatingSbImageIds.delete(sb.id)
         }
       }, { getLabel: (sb) => '分镜图 #' + (sb.storyboard_number ?? sb.id) })
-      if (paused) { await waitForResume() }
     }
 
     // ════════════════════════════════════════════════════════
@@ -5005,14 +4920,15 @@ async function runOneClickPipeline(textOnly = false) {
         }
         return !!getSbFirstFrameUrl(sb)
       })
+      checkShotHistory(boards2, true)
       const concurrency = pipelineVideoConcurrency.value
       setPipelineStep(9, `生成分镜视频（${boards2.length} 个，并发 ${concurrency}）...`)
-      const { paused } = await runConcurrently(boards2, concurrency, async (sb) => {
+      await runConcurrently(boards2, concurrency, async (sb) => {
         await checkPause()
         generatingSbVideoIds.add(sb.id)
         try {
           const stepName = '分镜视频 #' + (sb.storyboard_number ?? sb.id)
-          const ok = await pipelineWithRetry(stepName, async () => {
+          await runPipelineStep(stepName, async () => {
             const universal = isSbUniversalMode(sb.id)
             const omniRefs = universal ? collectSbOmniReferenceAbsoluteUrls(sb) : []
             const firstFrameUrl = await getMainImageUrlForVideo(sb)
@@ -5024,6 +4940,7 @@ async function runOneClickPipeline(textOnly = false) {
             if (!universal && vLast && refUrls && !refUrls.includes(vLast)) {
               refUrls = [...refUrls, vLast]
             }
+            await checkPause()
             const res = await videosAPI.create({
               drama_id: dramaIdVal,
               storyboard_id: sb.id,
@@ -5035,19 +4952,13 @@ async function runOneClickPipeline(textOnly = false) {
               style,
               ...getSbVideoRequestSettings(sb),
             })
-            if (res?.task_id) {
-              const meta = buildSbGenMeta(sb, GEN_RESOURCE.SB_VIDEO, '分镜视频')
-              const result = await pollTaskWithPause(res.task_id, () => loadSingleStoryboardMedia(sb.id), meta)
-              if (result?.paused) return { paused: true }
-              if (result?.error) throw new Error(result.error)
-            } else await loadSingleStoryboardMedia(sb.id)
+            const meta = buildSbGenMeta(sb, GEN_RESOURCE.SB_VIDEO, '分镜视频')
+            await pollTaskWithPause(submittedTaskId(res), () => loadSingleStoryboardMedia(sb.id), meta)
           })
-          if (ok && typeof ok === 'object' && ok.paused) return { paused: true }
         } finally {
           generatingSbVideoIds.delete(sb.id)
         }
       }, { getLabel: (sb) => '分镜视频 #' + (sb.storyboard_number ?? sb.id) })
-      if (paused) { await waitForResume() }
     }
 
     // 步骤 10：合成整集视频
@@ -5057,7 +4968,6 @@ async function runOneClickPipeline(textOnly = false) {
       const result = await dramaAPI.finalizeEpisode(episodeId, getFinalizeMergeOptions())
       if (result?.task_id != null) {
         const pollResult = await pollTaskWithPause(result.task_id, () => loadDrama())
-        if (pollResult?.paused) { await waitForResume(); return }
         if (pollResult?.error) addPipelineError('合成整集视频', pollResult.error)
         else await pipelineRest()
       } else {
@@ -5067,6 +4977,7 @@ async function runOneClickPipeline(textOnly = false) {
       addPipelineError('合成整集视频', e.message || String(e))
     }
 
+    if (pipelineErrorLog.value.length) return
     pipelineCurrentStep.value = '一键生成视频流程已执行完成'
     ElMessage.success('一键生成视频流程已执行完成')
 
@@ -5076,8 +4987,17 @@ async function runOneClickPipeline(textOnly = false) {
   }
 }
 
+onBeforeUnmount(() => {
+  window.removeEventListener('lmd:network-restored', recoverProject)
+  window.removeEventListener('lmd:submission-found', recoverProject)
+  pipelineAbortRequested.value = true
+  onPipelineResume()
+})
 onMounted(() => {
+  window.addEventListener('lmd:network-restored', recoverProject)
+  window.addEventListener('lmd:submission-found', recoverProject)
   if (routeProjectId) void loadDrama()
+  else scriptDrafts.open(null, null)
   void loadPipelineConcurrency()
 })
 
@@ -5122,6 +5042,12 @@ watch(
 </script>
 
 <style scoped>
+.draft-summary { padding: .7rem 1rem; margin: .6rem 0; border: 1px solid var(--border-color); border-radius: .65rem; font-size: .85rem; line-height: 1.6; overflow-wrap: anywhere; }
+.draft-summary summary { cursor: pointer; width: fit-content; color: var(--text-primary); }
+.draft-summary .el-button { margin: .4rem .5rem .4rem 0; max-width: 100%; }
+.draft-comparison { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(100%,18rem),1fr)); gap: 1rem; padding: .5rem 0; }
+.draft-comparison textarea { display: block; box-sizing: border-box; padding: .6rem; width: 100%; min-height: 8rem; resize: vertical; background: var(--bg-surface); border: 1px solid var(--border-color); border-radius: .5rem; color: inherit; font: inherit; }
+.task-query { display: flex; flex-wrap: wrap; align-items: center; gap: .6rem; margin: .75rem 0; color: var(--text-secondary); font-size: .9rem; }
 .script-workbench-unified {
   margin-bottom: 0;
 }
@@ -6764,6 +6690,7 @@ html.light .sb-panel {
 }
 
 @media (max-width: 680px) {
+  .resource-browser-tabs { flex-wrap: wrap; }
   .header-inner { column-gap: 8px; }
   .header-actions { margin-left: 0; }
   .header-episode-select { flex: 1 1 135px; }

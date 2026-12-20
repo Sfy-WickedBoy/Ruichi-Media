@@ -1,5 +1,6 @@
 <template>
   <div class="app">
+    <NetworkRecovery />
     <section v-if="activeNotice" class="price-notice-banner" role="status" aria-live="polite">
       <div><strong>{{ activeNotice.title }}</strong><p>{{ activeNotice.body }}</p><small>生效时间：{{ formatChinaDateTime(activeNotice.effective_at) }}</small></div>
       <button type="button" :disabled="acknowledging" @click="acknowledge">{{ acknowledging ? '处理中…' : '我已了解' }}</button>
@@ -24,7 +25,8 @@
 </template>
 
 <script setup>
-import { computed, onErrorCaptured, ref, watch } from 'vue'
+import NetworkRecovery from '@/components/NetworkRecovery.vue'
+import { computed, onErrorCaptured, ref, watch, onBeforeUnmount } from 'vue'
 import { pendingRoute, routeError } from '@/router'
 import { useFilmStore } from '@/stores/film'
 import { routeViewKey } from '@/utils/routePolicy'
@@ -62,7 +64,11 @@ watch(() => route.path, () => { renderFailed.value = false })
 // Wait for a real matched route, never for the startup placeholder. A previous
 // account's slow request must not display a banner on a login or password page.
 let noticeVersion = 0
-watch(() => route.matched[0], async (record, previous, onCleanup) => {
+const noticeRefresh = ref(0)
+const refreshNotices = () => { noticeRefresh.value++ }
+window.addEventListener('lmd:network-restored', refreshNotices)
+onBeforeUnmount(() => window.removeEventListener('lmd:network-restored', refreshNotices))
+watch([() => route.matched[0], noticeRefresh], async ([record], previous, onCleanup) => {
   const token = readSessionToken()
   const version = ++noticeVersion
   if (!record || route.name === 'change-password' || route.meta.public || !token) {
@@ -105,6 +111,24 @@ html, body, #app, .app {
   color: var(--text-primary);
 }
 .app-view{min-height:100vh;min-height:100dvh}
+/* Canvas and editor wheels belong to their own panes. Reserve the space
+   occupied by the recovery banner even when its receipt list is expanded. */
+.app:has(> .network-recovery):has(> .app-view > :is(.film-create, .drama-canvas-page, .creative-board, .omni-page)) {
+  display: flex;
+  flex-direction: column;
+  height: 100dvh;
+}
+.network-recovery ~ .app-view:has(> :is(.film-create, .drama-canvas-page, .creative-board, .omni-page)) {
+  flex: 1 0 min(460px, 65dvh);
+  min-height: 0;
+}
+.network-recovery ~ .app-view > :is(.film-create, .drama-canvas-page, .creative-board, .omni-page) {
+  height: 100% !important;
+  min-height: 0;
+}
+.network-recovery ~ .app-view > .creative-board > .canvas-stage { height: calc(100% - 80px); min-height: 0; }
+.network-recovery ~ .app-view > .omni-page { display: flex; flex-direction: column; }
+.network-recovery ~ .app-view > .omni-page > .workbench { flex: 1 1 0; min-height: 0; height: auto; }
 .page-status {
   min-height: 100vh;
   min-height: 100dvh;

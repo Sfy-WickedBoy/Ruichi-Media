@@ -1,7 +1,7 @@
 <template>
   <button v-if="visible" class="account-balance" type="button" :title="balanceUnavailable ? '余额更新失败，点击打开账户中心' : '打开账户中心'" @click="openAccount">
     <span>{{ account?.account_scope === 'organization' ? '共享额度' : '可用余额' }}</span>
-    <strong>{{ displayCredits }}</strong>
+    <strong>{{ displayCredits }}{{ balanceUnavailable && account ? ' · 待更新' : '' }}</strong>
     <small v-if="frozen > 0">冻结 {{ frozen }}</small>
   </button>
 </template>
@@ -77,6 +77,7 @@ onMounted(() => {
   refreshBalance()
   refreshTimer = window.setInterval(refreshBalance, 30000)
   window.addEventListener('focus', refreshBalance)
+  window.addEventListener('lmd:network-restored', onBalanceChanged)
   window.addEventListener('lmd:balance-changed', onBalanceChanged)
 })
 
@@ -85,6 +86,7 @@ onUnmounted(() => {
   refreshRequest = undefined
   window.clearInterval(refreshTimer)
   window.removeEventListener('focus', refreshBalance)
+  window.removeEventListener('lmd:network-restored', onBalanceChanged)
   window.removeEventListener('lmd:balance-changed', onBalanceChanged)
 })
 </script>

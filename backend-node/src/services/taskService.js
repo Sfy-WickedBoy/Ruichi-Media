@@ -9,6 +9,11 @@ function createTask(db, log, taskType, resourceId, ownerUserId = null, tenantId 
      VALUES (?, ?, 'pending', 0, '', ?, ?, ?, ?, ?)`
   ).run(id, taskType, resourceId || '', ownerUserId, tenantId || null, now, now);
   const projectId = billingRequestContext.current()?.drama_id;
+  const receiptKey = billingRequestContext.current()?.submission_key;
+  if (receiptKey) {
+    db.prepare('UPDATE submission_receipts SET task_id=? WHERE owner_user_id=? AND tenant_id=? AND operation_id=? AND task_id IS NULL AND status_code IS NULL')
+      .run(id, ...receiptKey);
+  }
   if (projectId && require('./projectAccessService').installed(db)) {
     db.prepare('INSERT OR IGNORE INTO project_task_links (task_id,drama_id) VALUES (?,?)').run(id, Number(projectId));
   }
@@ -46,6 +51,20 @@ function getTasksByResource(db, resourceId, ownerUserId) {
     'SELECT * FROM async_tasks WHERE resource_id = ? AND deleted_at IS NULL' + ownerSql + ' ORDER BY created_at DESC'
   ).all(...(ownerUserId ? [resourceId, ownerUserId] : [resourceId]));
   return rows.map(rowToTask);
+}
+
+function activeImageTasks(db, ids, ownerUserId) {
+  const projects = require('./projectAccessService');
+  const acl = projects.installed(db) ? `(
+    (t.owner_user_id=? AND NOT EXISTS (SELECT 1 FROM project_task_links p WHERE p.task_id=t.id))
+    OR EXISTS (SELECT 1 FROM project_task_links p WHERE p.task_id=t.id AND p.drama_id IN (${projects.projectIdsSql(db, ownerUserId)}))
+  )` : 't.owner_user_id=?';
+  return db.prepare(`SELECT t.id, t.type, t.resource_id, t.status
+    FROM async_tasks t
+    WHERE t.deleted_at IS NULL AND t.status IN ('pending','processing')
+      AND t.type IN ('image_generation','prop_image_generation','frame_prompt_generation')
+      AND t.resource_id IN (${ids.map(() => '?').join(',')}) AND ${acl}
+    ORDER BY t.created_at DESC`).all(...ids, ownerUserId);
 }
 
 function updateTaskStatus(db, taskId, status, progress, message) {
@@ -102,6 +121,9 @@ function releaseTaskAuthorization(db, taskId, reason) {
 }
 
 function updateTaskError(db, taskId, errMsg) {
+  if (require('./submissionDispatch').waitingForTask(db, taskId)) {
+    errMsg = '任务中断，供应商是否受理尚未确认，费用待对账。请核对原任务，勿重复生成。';
+  }
   const now = new Date().toISOString();
   try {
     db.prepare(
@@ -166,11 +188,12 @@ function cancelTask(db, log, taskId, reason) {
  */
 function failOrphanedAsyncTasksOnStartup(db, log) {
   const hasVideoGenerations = !!db.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'video_generations'").get();
+  const hasQueue = !!db.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'resource_image_queue'").get();
   const rows = db.prepare(
     `SELECT id, type, status, resource_id FROM async_tasks
      WHERE status IN ('pending', 'processing') AND deleted_at IS NULL${hasVideoGenerations
        ? " AND id NOT IN (SELECT task_id FROM video_generations WHERE status IN ('processing', 'sd2_waiting', 'upscale_pending', 'upscaling', 'interpolation_pending', 'interpolating', 'persisting') AND task_id IS NOT NULL)"
-       : ''}`
+       : ''}${hasQueue ? " AND id NOT IN (SELECT task_id FROM resource_image_queue WHERE claimed_at IS NULL)" : ''}`
   ).all();
   if (!rows.length) return 0;
   log.warn('Failing orphaned async tasks after startup', { count: rows.length });
@@ -191,6 +214,7 @@ module.exports = {
   createTaskFromContext,
   getTask,
   getTasksByResource,
+  activeImageTasks,
   updateTaskStatus,
   updateTaskError,
   updateTaskResult,

@@ -2,7 +2,6 @@ const express = require('express');
 const cors = require('cors');
 const path = require('path');
 const fs = require('fs');
-const { randomUUID } = require('crypto');
 const { getDb } = require('./db/index.js');
 const { loadConfig, getActiveProfile } = require('./config/index.js');
 const logger = require('./logger.js');
@@ -61,6 +60,7 @@ function createApp() {
   // A successful call without verifiable usage remains frozen for reconciliation.
   // This sweep makes the timeout release deterministic even if no request follows it.
   const billingService = require('./services/billingService');
+  require('./services/submissionDispatch').recover(db);
   try { billingService.recoverInterruptedImageReconciliations(db); }
   catch (error) { logger.warn('interrupted image billing recovery failed', { error: error.message }); }
   try {
@@ -144,12 +144,14 @@ function createApp() {
   if (typeof paymentTimer.unref === 'function') paymentTimer.unref();
   const taskService = require('./services/taskService');
   taskService.failOrphanedAsyncTasksOnStartup(db, log);
+  require('./services/resourceImageQueue').resume(db, config, log);
 
   const app = express();
   app.set('query parser', 'extended');
   // Only explicitly trusted proxy addresses may supply the recovery rate-limit IP.
   if (process.env.AUTH_TRUST_PROXY) app.set('trust proxy', process.env.AUTH_TRUST_PROXY.split(',').map((value) => value.trim()).filter(Boolean));
   const webDist = process.env.WEB_DIST_PATH || path.join(process.cwd(), '..', 'frontweb', 'dist');
+  app.use(require('./middleware/requestTrace')(log));
   // WeChat Pay signs the exact JSON bytes. Preserve them before parsing.
   app.use(express.json({
     limit: '10mb',
@@ -169,26 +171,6 @@ function createApp() {
     },
     credentials: true,
   }));
-
-  app.use((req, res, next) => {
-    const requestId = String(req.get('x-request-id') || randomUUID()).slice(0, 128);
-    const startedAt = process.hrtime.bigint();
-    req.requestId = requestId;
-    res.setHeader('X-Request-ID', requestId);
-    res.on('finish', () => {
-      const durationMs = Number(process.hrtime.bigint() - startedAt) / 1e6;
-      log.info('HTTP request completed', {
-        request_id: requestId,
-        method: req.method,
-        path: req.path,
-        status_code: res.statusCode,
-        duration_ms: Math.round(durationMs * 100) / 100,
-        ...(req.auth?.id ? { user_id: Number(req.auth.id) } : {}),
-        ...(res.locals.authErrorCode ? { auth_error_code: res.locals.authErrorCode } : {}),
-      });
-    });
-    next();
-  });
 
   // 静态资源目录统一转为绝对路径，避免工作目录变化导致路径解析异常。
   const storageRoot = config.storage?.local_path
@@ -275,7 +257,10 @@ function createApp() {
   });
 
   app.use((err, req, res, next) => {
-    log.errorw('Unhandled error', { error: err.message, path: req.path });
+    log.errorw('Unhandled error', {
+      request_id: req.requestId, path: req.tracePath,
+      status_code: resolveHttpErrorStatus(err), error: err.type || err.code || err.name,
+    });
     if (!res.headersSent) {
       const isFileTooLarge = err.code === 'LIMIT_FILE_SIZE' || (err.message && err.message.includes('File too large'));
       const status = resolveHttpErrorStatus(err);

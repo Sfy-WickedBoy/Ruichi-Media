@@ -33,7 +33,7 @@ function requireAuth(db) {
       res.locals.authErrorCode = code;
       logger.warn('Authentication rejected', {
         request_id: req.requestId,
-        path: req.originalUrl,
+        path: req.tracePath || '/api',
         client_ip: clientIp,
         credential_source: credentialSource,
         credential_fingerprint: credentialFingerprint,
@@ -63,7 +63,7 @@ function requireAuth(db) {
       res.locals.authErrorCode = 'SERVICE_BUSY';
       logger.error('Authentication skipped by non-auth error', {
         request_id: req.requestId,
-        path: req.originalUrl,
+        path: req.tracePath || '/api',
         client_ip: clientIp,
         credential_source: credentialSource,
         credential_fingerprint: credentialFingerprint,

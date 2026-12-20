@@ -1,5 +1,5 @@
 // 每次进入工具重新读取目录，避免沿用已经下架的模型。
-import { ref } from 'vue'
+import { ref, onScopeDispose } from 'vue'
 import { aiAPI } from '@/api/ai'
 import { collectDisplayNames } from '@/utils/modelDisplayNames'
 
@@ -9,11 +9,23 @@ function configModels(configs) {
 
 export function useModelOptions(serviceType, displayNames = null) {
   const models = ref([])
-  aiAPI.list(serviceType, { selectable: true })
-    .then((configs) => {
+  let disposed = false
+  let failed = false
+  async function load() {
+    try {
+      const configs = await aiAPI.list(serviceType, { selectable: true })
+      if (disposed) return
       if (displayNames) displayNames.value = collectDisplayNames(configs)
       models.value = configModels(configs)
-    })
-    .catch(() => { models.value = [] })
+      failed = false
+    } catch { failed = true }
+  }
+  const recover = () => { if (failed && !disposed) void load() }
+  window.addEventListener('lmd:network-restored', recover)
+  onScopeDispose(() => {
+    disposed = true
+    window.removeEventListener('lmd:network-restored', recover)
+  })
+  void load()
   return models
 }

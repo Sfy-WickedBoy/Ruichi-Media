@@ -1,8 +1,10 @@
 import request from '@/utils/request'
+import { uploadVideoParts, useResumableUpload } from '@/utils/resumableUpload'
 import { createClientRequestId } from '@/utils/requestId'
 
 export const omniVideoAPI = {
   upload(file, options = {}) {
+    if (useResumableUpload(file)) return uploadVideoParts(request, file, { ...options, purpose: 'media' })
     const form = new FormData()
     form.append('file', file)
     form.append('name', options.name || file.name || '')
@@ -24,7 +26,7 @@ export const omniVideoAPI = {
   extractVideoFrame(id, position) { return request.post(`/video-generations/${id}/extract-frame`, { position }) },
   historyDetail(id, config) { return request.get(`/video-generations/${id}/history-detail`, config) },
   list(params, options) { return request.get('/omni-video-jobs', { timeout: 15000, ...options, params: params || {} }) },
-  get(id) { return request.get(`/omni-video-jobs/${id}`) },
+  get(id, options) { return request.get(`/omni-video-jobs/${id}`, options) },
   importRealPersonAsset(id, body = {}) { return request.post(`/omni-video-jobs/${id}/real-person-asset`, body) },
   importCopyrightAssets(id) { return request.post(`/omni-video-jobs/${id}/copyright-assets/import`) },
   assets(params, options) { return request.get('/assets', { timeout: 15000, ...options, params: params || {} }) },

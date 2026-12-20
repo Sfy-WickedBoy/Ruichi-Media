@@ -4,26 +4,9 @@ import { dramaAPI } from '@/api/drama'
 import { generationAPI } from '@/api/generation'
 import { propAPI } from '@/api/props'
 import { taskAPI } from '@/api/task'
+import { monitorTask, submittedTaskId, requireCompleted } from '@/utils/taskMonitor'
 import { getDramaGenerationOptions } from '@/utils/canvasWorkflow'
 import { CANVAS_NODE_STATUS_LABELS } from '@/composables/useCanvasNodeStatus'
-
-async function pollTask(taskId, onTick, maxAttempts = 450, interval = 2000) {
-  if (!taskId) return { status: 'completed' }
-  for (let i = 0; i < maxAttempts; i++) {
-    await new Promise((r) => setTimeout(r, interval))
-    onTick?.()
-    try {
-      const t = await taskAPI.get(taskId)
-      if (t.status === 'completed') return { status: 'completed', result: t.result }
-      if (t.status === 'failed') {
-        return { status: 'failed', error: t.error?.message || t.error || '任务失败' }
-      }
-    } catch (e) {
-      if (i === maxAttempts - 1) return { status: 'failed', error: e.message || '轮询失败' }
-    }
-  }
-  return { status: 'timeout', error: '任务超时' }
-}
 
 export function scriptNodeId(episodeId) {
   return `script:${episodeId}`
@@ -43,15 +26,10 @@ export function useCanvasScript(deps) {
   }
 
   async function runExtractTask(taskId, label) {
-    if (!taskId) {
-      await refreshCanvas(true)
-      return
+    requireCompleted(await monitorTask(submittedTaskId(taskId), taskAPI.get, { signal: deps.signal }))
+    if (await refreshCanvas(true) === false) {
+      throw new Error(label + '已完成，画布尚未更新，请先刷新项目')
     }
-    const polled = await pollTask(taskId, () => refreshCanvas(true))
-    if (polled.status !== 'completed') {
-      throw new Error(polled.error || `${label}失败`)
-    }
-    await refreshCanvas(true)
   }
 
   async function saveScript(episodeId, { scriptContent, title }) {

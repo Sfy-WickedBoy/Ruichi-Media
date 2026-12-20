@@ -164,6 +164,14 @@ async function processPropImageGeneration(db, log, taskId, propId, opts) {
     );
   } catch (_) {}
 
+  if (require('./billingRequestContext').current()?.submission_key) {
+    try { result.image_url = require('./persistedImage').url(cfg, localPath); }
+    catch (error) {
+      propBilling?.void(log, error.message);
+      taskService.updateTaskError(db, taskId, error.message);
+      return;
+    }
+  }
   const now = new Date().toISOString();
   // 旧图追加到 extra_images，与上传逻辑保持一致
   const oldProp = db.prepare('SELECT local_path, image_url, extra_images FROM props WHERE id = ?').get(propId);

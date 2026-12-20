@@ -28,6 +28,8 @@ export async function runGenerateStoryFromPremise({
   scriptGenerating,
   pollTask,
   replaceRouteWhenNew = true,
+  onProjectCreated,
+  stopped = () => false,
   onComplete,
   /** 为 true 时保存集数/梗概后不调用 loadDrama（用于剧本管理页生成后直接 router.push 进创作页） */
   skipPostLoad = false,
@@ -54,6 +56,8 @@ export async function runGenerateStoryFromPremise({
           aspect_ratio: projectAspectRatio || '16:9',
         },
       })
+      if (stopped()) return { ok: false }
+      onProjectCreated?.(drama)
       store.setDrama(drama)
       dramaId = drama.id
       if (replaceRouteWhenNew && route?.params?.id === 'new' && router) {
@@ -92,6 +96,7 @@ export async function runGenerateStoryFromPremise({
         },
       })
 
+      if (stopped()) return { ok: false }
       const taskId = res?.task_id
       if (!taskId) {
         ElMessage.error('未能启动剧本生成任务')

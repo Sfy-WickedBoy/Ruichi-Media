@@ -111,16 +111,16 @@ function hasExpectedSignature(buffer, type) {
   return false;
 }
 
-async function upload(db, cfg, log, file, body = {}) {
+async function upload(db, cfg, log, file, body = {}, register = create => create()) {
   try {
-    return await uploadInner(db, cfg, log, file, body);
+    return await uploadInner(db, cfg, log, file, body, register);
   } finally {
     // diskStorage 的临时文件必须无论成败都不残留（成功路径已被 rename 走，rmSync 幂等）。
     if (file && file.path) { try { fs.rmSync(file.path, { force: true }); } catch (_) {} }
   }
 }
 
-async function uploadInner(db, cfg, log, file, body = {}) {
+async function uploadInner(db, cfg, log, file, body, register) {
   const type = detectType(file);
   validate(file, type);
   const storagePath = resolveStoragePath(cfg);
@@ -129,7 +129,7 @@ async function uploadInner(db, cfg, log, file, body = {}) {
   const duplicate = assetService.findByChecksum(db, checksum, dramaId, body.owner_user_id);
   if (duplicate) {
     log.info('媒体上传命中内容去重，复用已有素材', { asset_id: duplicate.id, drama_id: dramaId, type });
-    return { ...duplicate, deduplicated: true };
+    return register(() => ({ ...duplicate, deduplicated: true }));
   }
   const projectSubdir = storageLayout.getProjectStorageSubdir(db, dramaId);
   const result = Buffer.isBuffer(file.buffer)
@@ -149,7 +149,7 @@ async function uploadInner(db, cfg, log, file, body = {}) {
     throw error;
   }
   const displayName = String(body.name || readableUploadName(file.originalname) || 'untitled-media').slice(0, 255);
-  const asset = assetService.create(db, log, {
+  const asset = register(() => assetService.create(db, log, {
     drama_id: dramaId,
     owner_user_id: body.owner_user_id ?? null,
     name: displayName,
@@ -158,7 +158,7 @@ async function uploadInner(db, cfg, log, file, body = {}) {
     width: inspection.width, height: inspection.height, duration: inspection.duration, thumbnail_local_path: inspection.thumbnail_local_path,
     metadata: { original_name: displayName, uploaded_mime_type: file.mimetype || '', ...inspection.metadata },
     processing_status: 'ready',
-  });
+  }));
   // User uploads are local-first.  When OSS is enabled, make a second durable
   // copy before returning, but never fail or delete the local upload merely
   // because the mirror is temporarily unavailable.  SD2 can still consume the

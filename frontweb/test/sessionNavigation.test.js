@@ -5,6 +5,7 @@ import vm from 'node:vm'
 import { loginRouteForCurrentLocation } from '../src/utils/routeRecovery.js'
 import { restoreMediaSession } from '../src/utils/mediaSession.js'
 import { readAuthUser, readSessionToken } from '../src/utils/authUser.js'
+import { createClientRequestId } from '../src/utils/requestId.js'
 
 const source = readFileSync(new URL('../src/utils/request.js', import.meta.url), 'utf8')
   .replace(/^import .*\r?\n/gm, '').replace('export default request', '')
@@ -29,6 +30,7 @@ function client() {
       get(url, config) {
         assert.equal(url, '/api/v1/auth/me')
         assert.equal(config.headers?.['X-LMD-Session'], undefined)
+        assert.match(config.headers['X-Request-ID'], /^[\w-]{36}$/)
         assert.equal(config.withCredentials, true)
         assert.ok(config.timeout > 0 && config.timeout <= 6000)
         state.probes++
@@ -38,7 +40,7 @@ function client() {
     localStorage: { removeItem(key) { if (key === 'lmd_auth_token') state.token = '' } },
     window: { location }, ElMessage: { error: message => state.warnings.push(message) },
     readSessionToken: () => state.token, readAuthUser: () => ({ id: 7 }), writeAuthUser: user => state.writes.push(user),
-    loginRouteForCurrentLocation,
+    loginRouteForCurrentLocation, createClientRequestId,
   })
   state.send = (url = '/dramas/3', options = {}) => state.prepare({ url, headers: {}, ...options })
   state.fail = (config, status = 401, data) => state.reject({ config, response: { status, data } })

@@ -591,6 +591,7 @@ async function generateCharacterFourViewImage(db, log, cfg, characterId, modelNa
     const styleZh = (mergedCfg.style.default_style_zh || '').trim();
     imagePrompt = buildFourViewImagePrompt(fourViewDescription, styleEn, styleZh);
 
+    require('./billingRequestContext').current()?.check_resource_access?.();
     // 顺带保存，供下次复用
     try {
       db.prepare('UPDATE characters SET polished_prompt = ?, updated_at = ? WHERE id = ?').run(

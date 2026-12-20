@@ -550,18 +550,23 @@ function autoLayout() {
   for (const node of nodes) { const level = layer.get(node.id); const row = counts.get(level) || 0; node.position = { x: 80 + level * 400, y: 100 + row * 760 }; counts.set(level, row + 1) }
   commitEdit(); scheduleSave(); fitView({ padding: 0.15 })
 }
+let refreshMisses = 0
+let refreshAfter = 0
 async function refresh() {
-  if (refreshing || saveBlocked.value || savePromise || !board.value) return
+  if (!navigator.onLine || refreshing || saveBlocked.value || savePromise || !board.value) return
   refreshing = true
   const revision = board.value.revision
   try {
-    const value = await creativeBoardAPI.get(boardId)
+    const value = await creativeBoardAPI.get(boardId, { networkPoll: true, errorHandledLocally: true, timeout: 10000 })
+    refreshAfter = refreshMisses = 0
     if (disposed || savePromise || board.value.revision !== revision) return
     if (value.revision !== revision) { saveBlocked.value = true; ElMessage.warning('画布已在其他页面修改，请刷新后继续'); return }
     board.value.generated_images = value.generated_images; board.value.generated_videos = value.generated_videos
     updateNodeState(value)
     if (showDelivery.value || flowNodes.value.some((node) => node.kind === 'delivery')) await loadDeliveries()
-  } catch (_) {} finally { refreshing = false }
+  } catch (_) {
+    refreshAfter = Date.now() + Math.min(30000, 6000 * 2 ** Math.min(++refreshMisses, 3))
+  } finally { refreshing = false }
 }
 watch(showLibrary, (open) => { if (open) loadLibrary() })
 watch(showDelivery, async (open) => { if (open) { await loadDeliveries(); try { bgmAssets.value = (await omniVideoAPI.assets({ scope: 'all', type: 'audio', page: 1, page_size: 100 })).items || [] } catch (_) {} } })
@@ -581,21 +586,31 @@ async function openBoard() {
     } catch { /* An unavailable browser cache must not block the board. */ }
     syncHistoryFlags()
     void loadDeliveries()
-    refreshTimer = setInterval(refresh, 6000)
+    refreshTimer = setInterval(() => { if (Date.now() >= refreshAfter) void refresh() }, 6000)
   } catch (error) {
     if (!disposed) loadError.value = error.message || '画布加载失败'
   }
 }
-onMounted(() => {
-  window.addEventListener('keydown', onKeydown)
-  void openBoard()
+function loadCapabilities() {
   omniVideoAPI.capabilities().then(items => {
     if (disposed) return
     capabilities.value = items || []
     if (board.value) updateNodeState(board.value)
   }).catch(() => { /* The board remains editable without model metadata. */ })
+}
+function recoverBoard() {
+  if (loadError.value && !board.value) void openBoard()
+  else if (board.value) void refresh()
+  if (!capabilities.value.length) loadCapabilities()
+}
+onMounted(() => {
+  window.addEventListener('keydown', onKeydown)
+  window.addEventListener('lmd:network-restored', recoverBoard)
+  void openBoard()
+  loadCapabilities()
 })
 onBeforeUnmount(() => {
+  window.removeEventListener('lmd:network-restored', recoverBoard)
   disposed = true; window.removeEventListener('keydown', onKeydown)
   clearTimeout(saveTimer); clearTimeout(historyTimer); clearInterval(refreshTimer)
   if (dirtyVersion !== savedVersion && !saveBlocked.value) saveBoard().catch(() => {})

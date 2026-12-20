@@ -342,6 +342,7 @@ import AIConfigContent from '@/components/LazyAIConfig'
 import { uploadAPI } from '@/api/upload'
 import { imagesAPI } from '@/api/images'
 import { taskAPI } from '@/api/task'
+import { monitorTask } from '@/utils/taskMonitor'
 import { omniVideoAPI } from '@/api/omniVideo'
 import { videosAPI } from '@/api/videos'
 import { creativeBoardAPI } from '@/api/creativeBoards'
@@ -400,6 +401,7 @@ async function doUploadLibImg(event, form, api, reloadFn) {
 }
 
 // 共享：AI 生成图片
+const imageQueries = new AbortController()
 async function doGenerateLibImg(form, prompt, api, reloadFn) {
   if (form.imgGenerating) return
   if (!prompt?.trim()) { ElMessage.warning('请先填写名称或描述'); return }
@@ -409,15 +411,9 @@ async function doGenerateLibImg(form, prompt, api, reloadFn) {
     const imgData = res?.data ?? res
     const taskId = imgData?.task_id
     if (!taskId) throw new Error('未返回任务ID')
-    let task = null
-    for (let i = 0; i < 300; i++) {
-      await new Promise(r => setTimeout(r, 1500))
-      const tr = await taskAPI.get(taskId)
-      task = tr?.data ?? tr
-      if (task.status === 'completed') break
-      if (task.status === 'failed') throw new Error(task.error || '生成失败')
-    }
-    if (!task || task.status !== 'completed') throw new Error('生成超时')
+    const task = await monitorTask(taskId, taskAPI.get, { maxAttempts: 300, interval: 1500, signal: imageQueries.signal })
+    if (task.status === 'stopped') return
+    if (task.status !== 'completed') throw new Error(task.error)
     const result = task.result
     const imageUrl = result?.image_url
     const localPath = result?.local_path ?? null
@@ -1051,11 +1047,25 @@ async function onDelete(d) {
   }
 }
 
+function recoverWorkspace() {
+  if (!workspacePending.value.length && workspaceFailures.value.length) retryWorkspaceFailures()
+}
+function checkCreatedProject(event) {
+  if (['/dramas', '/creative-boards', '/omni-video-sequences'].includes(event.detail?.route)) loadList()
+}
 onMounted(() => {
+  window.addEventListener('lmd:network-restored', recoverWorkspace)
+  window.addEventListener('lmd:submission-found', checkCreatedProject)
   loadList()
   applyRouteIntent()
 })
 watch(() => route.query, applyRouteIntent)
+
+onBeforeUnmount(() => {
+  imageQueries.abort()
+  window.removeEventListener('lmd:network-restored', recoverWorkspace)
+  window.removeEventListener('lmd:submission-found', checkCreatedProject)
+})
 
 onBeforeUnmount(() => {
   cancelWorkspaceLoad?.()

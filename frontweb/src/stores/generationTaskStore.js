@@ -3,6 +3,8 @@ import { ref, computed } from 'vue'
 import { taskAPI } from '@/api/task'
 import { imagesAPI } from '@/api/images'
 import { videosAPI } from '@/api/videos'
+import { monitorTask, taskResult } from '@/utils/taskMonitor'
+import { readSessionToken } from '@/utils/authUser'
 
 /** 资源类型常量 */
 export const GEN_RESOURCE = {
@@ -12,6 +14,7 @@ export const GEN_RESOURCE = {
   SB_IMAGE: 'sb_image',
   SB_FIRST_IMAGE: 'sb_first_image',
   SB_LAST_IMAGE: 'sb_last_image',
+  SB_FRAME_PROMPT: 'sb_frame_prompt',
   SB_VIDEO: 'sb_video',
   EPISODE_MERGE: 'episode_merge',
   EXTRACT_CHARACTERS: 'extract_characters',
@@ -20,11 +23,6 @@ export const GEN_RESOURCE = {
   GENERATE_STORYBOARD: 'generate_storyboard',
   GENERATE_STORY: 'generate_story',
 }
-
-/** 超过此时间仍为 running 且无进展则自动清理（毫秒） */
-const STALE_TASK_MS = 30 * 60 * 1000
-/** 后端任务 updated_at 长时间不变，视为重启后僵尸任务（毫秒） */
-const ORPHAN_PROCESSING_MS = 10 * 60 * 1000
 
 const LAST_FRAME_TYPES = new Set(['last', 'storyboard_last', 'tail', 'last_frame'])
 const FIRST_FRAME_TYPES = new Set(['first', 'storyboard_first', 'head', 'first_frame'])
@@ -56,20 +54,7 @@ function isActiveTaskStatus(status) {
   return status === 'pending' || status === 'processing' || status === 'running'
 }
 
-function isOrphanedProcessingTask(remote, staleMs = ORPHAN_PROCESSING_MS) {
-  if (!remote || !isActiveTaskStatus(remote.status)) return false
-  const updatedAt = remote.updated_at ? new Date(remote.updated_at).getTime() : 0
-  if (!updatedAt) return false
-  return Date.now() - updatedAt > staleMs
-}
-
-const ORPHAN_TASK_MSG = '任务长时间无进展，可能因服务重启而中断，请重新操作'
 const USER_CANCEL_TASK_MSG = '用户已取消'
-
-function taskFailMessage(t) {
-  if (!t) return '任务失败'
-  return (t.error || t.message || '任务失败').trim()
-}
 
 export const useGenerationTaskStore = defineStore('generationTask', () => {
   /** @type {Map<string, object>} */
@@ -140,21 +125,27 @@ export const useGenerationTaskStore = defineStore('generationTask', () => {
     return key
   }
 
+  function releaseSubmitting(meta) {
+    const key = taskKey(meta)
+    const current = tasks.value.get(key)
+    if (current?.status === 'running' && !current.taskId) _deleteTask(key)
+  }
+
   function markDone(meta) {
     const key = typeof meta === 'string' ? meta : taskKey(meta)
     const existing = tasks.value.get(key)
-    const taskId = existing?.taskId || (typeof meta === 'object' ? meta?.taskId : null)
+    const taskId = (typeof meta === 'object' ? meta?.taskId : null) || existing?.taskId
     const keys = taskId ? _findKeysByTaskId(taskId) : [key]
-    if (keys.length === 0 && key) keys.push(key)
+    if (keys.length === 0 && key && !existing?.taskId) keys.push(key)
     _finishKeys(keys, 'completed')
   }
 
   function markFailed(meta, error) {
     const key = typeof meta === 'string' ? meta : taskKey(meta)
     const existing = tasks.value.get(key)
-    const taskId = existing?.taskId || (typeof meta === 'object' ? meta?.taskId : null)
+    const taskId = (typeof meta === 'object' ? meta?.taskId : null) || existing?.taskId
     const keys = taskId ? _findKeysByTaskId(taskId) : [key]
-    if (keys.length === 0 && key) keys.push(key)
+    if (keys.length === 0 && key && !existing?.taskId) keys.push(key)
     _finishKeys(keys, 'failed', error)
   }
 
@@ -165,9 +156,10 @@ export const useGenerationTaskStore = defineStore('generationTask', () => {
   }
 
   function getRunningForEpisode(dramaId, episodeId) {
-    if (dramaId == null || episodeId == null) return []
+    if (dramaId == null) return []
     return runningTasks.value.filter(
-      (t) => Number(t.dramaId) === Number(dramaId) && Number(t.episodeId) === Number(episodeId)
+      (t) => Number(t.dramaId) === Number(dramaId)
+        && (t.resourceType === GEN_RESOURCE.GENERATE_STORY || (episodeId != null && Number(t.episodeId) === Number(episodeId)))
     )
   }
 
@@ -178,8 +170,9 @@ export const useGenerationTaskStore = defineStore('generationTask', () => {
   /** 停止指定 taskId 的轮询并清除 store 中的 running 状态 */
   function stopPollingTask(taskId, reason) {
     if (!taskId) return
-    cancelledPollTaskIds.value = new Set([...cancelledPollTaskIds.value, taskId])
-    markFailed({ taskId }, reason || '任务已停止')
+    cancelledPollTaskIds.value.add(taskId)
+    controllers.get(taskId)?.abort()
+    _finishKeys(_findKeysByTaskId(taskId), 'cancelled', reason || '已停止查询')
   }
 
   /** 取消任务：通知后端并停止前端轮询 */
@@ -188,7 +181,13 @@ export const useGenerationTaskStore = defineStore('generationTask', () => {
     const taskId = typeof meta === 'string' ? meta : meta?.taskId
     if (taskId) {
       try {
-        await taskAPI.cancel(taskId, { reason })
+        const result = await taskAPI.cancel(taskId, { reason })
+        const terminal = taskResult(result)
+        if (terminal && terminal.status !== 'cancelled') {
+          controllers.get(taskId)?.abort()
+          applyResult(taskId, terminal)
+          return
+        }
       } catch (e) {
         console.warn('[generationTaskStore] cancel API failed:', e?.message)
         // Do not turn a still-running remote task into a locally fake
@@ -210,200 +209,108 @@ export const useGenerationTaskStore = defineStore('generationTask', () => {
     }
   }
 
-  /**
-   * 校验 store 中 running 任务是否与后端一致；清理已完成/失败/超时的僵尸条目。
-   */
-  async function reconcileRunningTasks(ctx = {}) {
-    const { characters = [], props = [], scenes = [], storyboards = [] } = ctx
-    const running = [...runningTasks.value]
-    const now = Date.now()
+  const controllers = new Map()
+  function detachProject(dramaId) {
+    // Closing a view stops its queries, never the accepted server jobs.
+    for (const task of runningTasks.value) {
+      if (!task.taskId || Number(task.dramaId) !== Number(dramaId)) continue
+      controllers.get(task.taskId)?.abort()
+      controllers.delete(task.taskId)
+      pollPromises.value.delete(task.taskId)
+      recoveredTaskIds.value.delete(task.taskId)
+      queryState(task.taskId, true)
+    }
+  }
 
+  let session = readSessionToken()
+  function resetSession() {
+    const next = readSessionToken()
+    if (session === next) return
+    session = next
+    for (const controller of controllers.values()) controller.abort()
+    controllers.clear()
+    tasks.value.clear()
+    pollPromises.value.clear()
+    recoveredTaskIds.value.clear()
+    cancelledPollTaskIds.value.clear()
+  }
+
+  function queryState(taskId, queryPending, error = '') {
+    for (const key of _findKeysByTaskId(taskId)) {
+      const t = tasks.value.get(key)
+      if (t?.status === 'running' && (!!t.queryPending !== queryPending || t.error !== error)) {
+        _setTask(key, { ...t, queryPending, error })
+      }
+    }
+  }
+
+  function applyResult(taskId, result) {
+    const keys = _findKeysByTaskId(taskId)
+    if (['completed', 'failed', 'cancelled'].includes(result.status)) {
+      _finishKeys(keys, result.status, result.error)
+    } else {
+      queryState(taskId, true, result.error)
+      recoveredTaskIds.value.delete(taskId)
+    }
+  }
+
+  async function reconcileRunningTasks({ dramaId, episodeId } = {}) {
+    resetSession()
+    const current = session
+    const running = dramaId ? getRunningForEpisode(dramaId, episodeId) : runningTasks.value
     for (const t of running) {
-      if (t.startedAt && now - t.startedAt > STALE_TASK_MS) {
-        markFailed(t, '任务等待超时，已自动清除（请刷新确认是否已完成）')
-        continue
-      }
-
-      if (t.taskId) {
-        try {
-          const remote = await taskAPI.get(t.taskId)
-          if (remote.status === 'completed') {
-            markDone(t)
-            continue
-          }
-          if (remote.status === 'failed') {
-            markFailed(t, taskFailMessage(remote))
-            continue
-          }
-          if (!isActiveTaskStatus(remote.status)) {
-            markDone(t)
-            continue
-          }
-          if (isOrphanedProcessingTask(remote)) {
-            markFailed(t, ORPHAN_TASK_MSG)
-          }
-        } catch (_) {
-          // 网络异常跳过，下次 reconcile 再试
-        }
-        continue
-      }
-
-      if (t.resourceType === GEN_RESOURCE.CHAR_IMAGE && t.resourceId != null) {
-        const c = characters.find((x) => Number(x.id) === Number(t.resourceId))
-        if (c && (c.image_url || c.local_path)) markDone(t)
-      } else if (t.resourceType === GEN_RESOURCE.PROP_IMAGE && t.resourceId != null) {
-        const p = props.find((x) => Number(x.id) === Number(t.resourceId))
-        if (p && (p.image_url || p.local_path)) markDone(t)
-      } else if (t.resourceType === GEN_RESOURCE.SCENE_IMAGE && t.resourceId != null) {
-        const s = scenes.find((x) => Number(x.id) === Number(t.resourceId))
-        if (s && (s.image_url || s.local_path)) markDone(t)
-      }
+      if (current !== readSessionToken()) return
+      if (!t.taskId || pollPromises.value.has(t.taskId)) continue
+      try {
+        const result = taskResult(await taskAPI.get(t.taskId))
+        if (result && current === readSessionToken()) applyResult(t.taskId, result)
+      } catch { queryState(t.taskId, true) }
     }
-
-    void storyboards
   }
 
-  /**
-   * 轮询异步任务；同一 taskId 只轮询一次，多路 await 共享结果。
-   */
   function pollTask(taskId, meta, onDone, options = {}) {
-    if (!taskId) return Promise.resolve({ status: 'failed', error: '缺少 task_id' })
-
-    const key = markRunning({ ...meta, taskId })
-
-    if (pollPromises.value.has(taskId)) {
-      return pollPromises.value.get(taskId)
-    }
-
-    const maxAttempts = options.maxAttempts ?? 450
-    const interval = options.interval ?? 2000
-    const showErrorToast = options.showErrorToast !== false
-    const showTimeoutToast = options.showTimeoutToast !== false
-
-    let attempts = 0
-    let stopped = false
-    const promise = new Promise((resolve) => {
-      const tick = async () => {
-        if (stopped || cancelledPollTaskIds.value.has(taskId)) {
-          markFailed(key, '任务轮询已停止')
-          return resolve({ status: 'cancelled', error: '任务轮询已停止' })
-        }
-        attempts++
-        try {
-          const t = await taskAPI.get(taskId)
-          if (isOrphanedProcessingTask(t)) {
-            const errMsg = ORPHAN_TASK_MSG
-            markFailed(key, errMsg)
-            if (showErrorToast && options.ElMessage) {
-              options.ElMessage.warning(errMsg)
-            }
-            return resolve({ status: 'failed', error: errMsg })
-          }
-          if (t.status === 'completed') {
-            if (onDone) {
-              try {
-                await onDone()
-              } catch (e) {
-                console.warn('[generationTaskStore] onDone failed:', e?.message)
-              }
-            }
-            markDone(key)
-            return resolve({ status: 'completed', result: t.result })
-          }
-          if (t.status === 'failed') {
-            const errMsg = taskFailMessage(t)
-            markFailed(key, errMsg)
-            if (showErrorToast && options.ElMessage) {
-              options.ElMessage.error(errMsg)
-            }
-            return resolve({ status: 'failed', error: errMsg })
-          }
-        } catch (pollErr) {
-          console.warn('[generationTaskStore] poll attempt failed:', pollErr?.message)
-        }
-        if (attempts < maxAttempts) {
-          setTimeout(tick, interval)
-        } else {
-          const timeoutMsg = options.timeoutMessage
-            || '生成任务已超时（超过15分钟），请刷新页面查看是否已完成'
-          markFailed(key, timeoutMsg)
-          if (showTimeoutToast && options.ElMessage) {
-            options.ElMessage.warning(timeoutMsg)
-          }
-          resolve({ status: 'timeout', error: timeoutMsg })
-        }
+    resetSession()
+    if (!taskId) return Promise.resolve({ status: 'timeout', error: '缺少任务编号' })
+    if (cancelledPollTaskIds.value.has(taskId)) return Promise.resolve({ status: 'cancelled', error: '任务已取消' })
+    const old = tasks.value.get(taskKey(meta))
+    if (!old || old.taskId !== taskId || old.status !== 'running') markRunning({ ...meta, taskId })
+    if (pollPromises.value.has(taskId)) return pollPromises.value.get(taskId)
+    const controller = new AbortController()
+    controllers.set(taskId, controller)
+    const promise = monitorTask(taskId, taskAPI.get, {
+      ...options, signal: controller.signal,
+      stopped: () => cancelledPollTaskIds.value.has(taskId),
+      onConnection: online => queryState(taskId, !online),
+    }).then(async result => {
+      if (cancelledPollTaskIds.value.has(taskId)) return { status: 'cancelled', error: '任务已取消' }
+      if (controller.signal.aborted || session !== readSessionToken()) return { status: 'stopped' }
+      applyResult(taskId, result)
+      if (result.status === 'completed' && onDone) {
+        try { await onDone() } catch { result.refreshPending = true }
+      } else if (result.status === 'failed' && options.showErrorToast !== false) {
+        options.ElMessage?.error(result.error)
+      } else if (['timeout', 'unavailable'].includes(result.status) && options.showTimeoutToast !== false) {
+        options.ElMessage?.warning(result.error)
       }
-      setTimeout(tick, interval)
+      return result
+    }).finally(() => {
+      if (controllers.get(taskId) === controller) {
+        pollPromises.value.delete(taskId)
+        controllers.delete(taskId)
+      }
     })
-
-    const nextPolls = new Map(pollPromises.value)
-    nextPolls.set(taskId, promise)
-    pollPromises.value = nextPolls
-
-    return promise.finally(() => {
-      stopped = true
-      cancelledPollTaskIds.value = new Set([...cancelledPollTaskIds.value, taskId])
-      const cleaned = new Map(pollPromises.value)
-      cleaned.delete(taskId)
-      pollPromises.value = cleaned
-    })
+    pollPromises.value.set(taskId, promise)
+    return promise
   }
 
-  /**
-   * 若 task 仍在运行且尚未轮询，则 attach 轮询（用于页面刷新/切集恢复）。
-   */
-  async function attachPollIfNeeded(taskId, meta, onDone, options = {}) {
-    if (!taskId) return null
-
-    if (pollPromises.value.has(taskId)) {
-      markRunning({ ...meta, taskId })
-      return pollPromises.value.get(taskId)
-    }
-
-    try {
-      const t = await taskAPI.get(taskId)
-      if (isOrphanedProcessingTask(t)) {
-        markFailed({ ...meta, taskId }, ORPHAN_TASK_MSG)
-        return { status: 'failed', error: ORPHAN_TASK_MSG }
-      }
-      if (t.status === 'completed') {
-        if (onDone) await onDone()
-        markDone({ ...meta, taskId })
-        return { status: 'completed', result: t.result }
-      }
-      if (t.status === 'failed') {
-        markFailed({ ...meta, taskId }, taskFailMessage(t))
-        return { status: 'failed', error: taskFailMessage(t) }
-      }
-      if (!isActiveTaskStatus(t.status)) {
-        markDone({ ...meta, taskId })
-        return { status: 'completed', result: t.result }
-      }
-    } catch (_) {
-      // 网络异常时仍尝试轮询
-    }
-
-    markRunning({ ...meta, taskId })
+  function attachPollIfNeeded(taskId, meta, onDone, options = {}) {
     return pollTask(taskId, meta, onDone, { ...options, showErrorToast: false, showTimeoutToast: false })
   }
 
-  async function _recoverAttachTask(taskId, meta, onDone, pollOpts) {
-    if (!taskId) return
-    if (recoveredTaskIds.value.has(taskId)) {
-      try {
-        const t = await taskAPI.get(taskId)
-        if (t.status === 'completed') markDone({ ...meta, taskId })
-        else if (t.status === 'failed') markFailed({ ...meta, taskId }, taskFailMessage(t))
-        else if (!isActiveTaskStatus(t.status)) markDone({ ...meta, taskId })
-        else if (cancelledPollTaskIds.value.has(taskId)) markFailed({ ...meta, taskId }, '任务轮询已停止')
-      } catch (_) {}
-      return
-    }
-    recoveredTaskIds.value = new Set([...recoveredTaskIds.value, taskId])
-    const res = await attachPollIfNeeded(taskId, meta, onDone, pollOpts)
-    if (res?.status === 'failed' || res?.status === 'timeout') {
-      markFailed({ ...meta, taskId }, res.error)
-    }
+  function _recoverAttachTask(taskId, meta, onDone, pollOpts) {
+    if (!taskId || recoveredTaskIds.value.has(taskId) || pollPromises.value.has(taskId)) return
+    recoveredTaskIds.value.add(taskId)
+    void attachPollIfNeeded(taskId, meta, onDone, pollOpts)
   }
 
   /**
@@ -419,28 +326,21 @@ export const useGenerationTaskStore = defineStore('generationTask', () => {
       characters = [],
       scenes = [],
       props = [],
-      allCharacters = [],
-      allProps = [],
-      allScenes = [],
       callbacks = {},
       ElMessage,
     } = ctx
 
-    if (dramaId == null || episodeId == null) return
+    if (dramaId == null) return
 
-    const reconcileAssets = {
-      characters: allCharacters.length ? allCharacters : characters,
-      props: allProps.length ? allProps : props,
-      scenes: allScenes.length ? allScenes : scenes,
-      storyboards,
-    }
-
-    await reconcileRunningTasks(reconcileAssets)
+    resetSession()
+    const currentSession = session
+    const stale = () => currentSession !== readSessionToken() || ctx.stopped?.()
+    await reconcileRunningTasks({ dramaId, episodeId })
+    if (stale()) return
 
     const sbIdSet = new Set(storyboards.map((s) => Number(s.id)))
     const charIdSet = new Set(characters.map((c) => Number(c.id)))
     const sceneIdSet = new Set(scenes.map((s) => Number(s.id)))
-    const propIdSet = new Set(props.map((p) => Number(p.id)))
     const epLabel = dramaTitle
       ? `${dramaTitle} · 第${episodeNumber ?? ''}集`
       : `第${episodeNumber ?? episodeId}集`
@@ -513,14 +413,33 @@ export const useGenerationTaskStore = defineStore('generationTask', () => {
       _recoverAttachTask(vid.task_id, meta, () => callbacks.onStoryboardMedia?.(resourceId), pollOpts)
     }
 
+    function attachStory(dramaTasks) {
+      const task = dramaTasks.find(t => t.type === 'story_generation' && isActiveTaskStatus(t.status))
+      if (task) _recoverAttachTask(task.id, {
+        dramaId, dramaTitle, episodeId: episodeId || 0, episodeNumber,
+        resourceType: GEN_RESOURCE.GENERATE_STORY, resourceId: Number(dramaId),
+        label: `${dramaTitle || '项目'} 生成剧本`,
+      }, () => callbacks.onDramaRefresh?.(), pollOpts)
+    }
+
     try {
-      const [pendingImg, processingImg, processingVid, episodeTasks] = await Promise.all([
+      // The first story task is bound to the project before episode 1 exists.
+      const byProject = taskAPI.listByResource(String(dramaId)).catch(() => [])
+      if (!episodeId) {
+        const rows = await byProject
+        if (!stale()) attachStory(rows || [])
+        return
+      }
+      const [pendingImg, processingImg, processingVid, episodeTasks, dramaTasks] = await Promise.all([
         imagesAPI.list({ drama_id: dramaId, status: 'pending', page_size: 100 }).catch(() => ({ items: [] })),
         imagesAPI.list({ drama_id: dramaId, status: 'processing', page_size: 100 }).catch(() => ({ items: [] })),
         videosAPI.list({ drama_id: dramaId, status: 'processing', page_size: 100 }).catch(() => ({ items: [] })),
-        taskAPI.listByResource(String(episodeId)).catch(() => []),
+        String(episodeId) === String(dramaId) ? byProject : taskAPI.listByResource(String(episodeId)).catch(() => []),
+        byProject,
       ])
 
+      if (stale()) return
+      attachStory(dramaTasks || [])
       const seenImg = new Set()
       for (const img of [...(pendingImg.items || []), ...(processingImg.items || [])]) {
         const dedupe = `${img.id}:${img.status}`
@@ -571,7 +490,6 @@ export const useGenerationTaskStore = defineStore('generationTask', () => {
       }
 
       // 角色提取 task 挂在 dramaId 上，同一 taskId 只恢复一次（避免多集重复显示）
-      const dramaTasks = await taskAPI.listByResource(String(dramaId)).catch(() => [])
       for (const t of dramaTasks || []) {
         if (!isActiveTaskStatus(t.status)) continue
         if (t.type !== 'character_generation') continue
@@ -591,60 +509,32 @@ export const useGenerationTaskStore = defineStore('generationTask', () => {
         break
       }
 
-      for (const t of dramaTasks || []) {
-        if (!isActiveTaskStatus(t.status)) continue
-        if (t.type !== 'story_generation') continue
-        if (recoveredTaskIds.value.has(t.id)) continue
-        if (pollPromises.value.has(t.id)) continue
-        const meta = {
-          dramaId,
-          episodeId,
-          dramaTitle,
-          episodeNumber,
-          resourceType: GEN_RESOURCE.GENERATE_STORY,
-          resourceId: Number(dramaId),
-          label: `${dramaTitle || '项目'} 生成剧本`,
-          taskId: t.id,
+      const resources = new Map()
+      for (const c of characters) resources.set('character_' + c.id, [GEN_RESOURCE.CHAR_IMAGE, c.id, '角色图', c.name])
+      for (const s of scenes) resources.set('scene_' + s.id, [GEN_RESOURCE.SCENE_IMAGE, s.id, '场景图', s.location])
+      for (const p of props) resources.set(String(p.id), [GEN_RESOURCE.PROP_IMAGE, p.id, '道具图', p.name])
+      // Props and frame prompts can have the same numeric ID. Match the type
+      // as well as the resource, including when a storyboard has no image yet.
+      const ids = new Set([...resources.keys(), ...[...sbIdSet].map(String)])
+      const jobs = await taskAPI.activeImages([...ids])
+      if (stale()) return
+      for (const t of jobs) {
+        if (t.type === 'frame_prompt_generation' && sbIdSet.has(Number(t.resource_id)) && isActiveTaskStatus(t.status)) {
+          _recoverAttachTask(t.id, {
+            dramaId, episodeId, dramaTitle, episodeNumber, resourceType: GEN_RESOURCE.SB_FRAME_PROMPT,
+            resourceId: Number(t.resource_id), label: epLabel + ' 帧提示词 #' + t.resource_id,
+          }, undefined, pollOpts)
+          continue
         }
-        _recoverAttachTask(t.id, meta, () => callbacks.onDramaRefresh?.(), pollOpts)
-        break
+        const match = resources.get(t.resource_id)
+        if (!match || !isActiveTaskStatus(t.status)) continue
+        const [resourceType, resourceId, kind, name] = match
+        if (t.type !== (resourceType === GEN_RESOURCE.PROP_IMAGE ? 'prop_image_generation' : 'image_generation')) continue
+        _recoverAttachTask(t.id, {
+          dramaId, episodeId, dramaTitle, episodeNumber, resourceType, resourceId: Number(resourceId),
+          label: epLabel + ' ' + kind + ': ' + (name || resourceId),
+        }, () => callbacks.onDramaRefresh?.(), pollOpts)
       }
-
-      const attachResourceTask = (resourceId, resourceType, label) => {
-        return taskAPI.listByResource(String(resourceId)).then((tasks) => {
-          for (const t of tasks || []) {
-            if (!isActiveTaskStatus(t.status)) continue
-            const meta = {
-              dramaId,
-              episodeId,
-              dramaTitle,
-              episodeNumber,
-              resourceType,
-              resourceId: Number(resourceId),
-              label,
-              taskId: t.id,
-            }
-            _recoverAttachTask(t.id, meta, () => callbacks.onDramaRefresh?.(), pollOpts)
-          }
-        }).catch(() => {})
-      }
-
-      await Promise.all([
-        ...[...charIdSet].map((id) => {
-          const c = characters.find((x) => Number(x.id) === Number(id))
-          return attachResourceTask(id, GEN_RESOURCE.CHAR_IMAGE, `${epLabel} 角色图: ${c?.name || id}`)
-        }),
-        ...[...propIdSet].map((id) => {
-          const p = props.find((x) => Number(x.id) === Number(id))
-          return attachResourceTask(id, GEN_RESOURCE.PROP_IMAGE, `${epLabel} 道具图: ${p?.name || id}`)
-        }),
-        ...[...sceneIdSet].map((id) => {
-          const s = scenes.find((x) => Number(x.id) === Number(id))
-          return attachResourceTask(id, GEN_RESOURCE.SCENE_IMAGE, `${epLabel} 场景图: ${s?.location || id}`)
-        }),
-      ])
-
-      await reconcileRunningTasks(reconcileAssets)
     } catch (e) {
       console.warn('[generationTaskStore] recoverPendingForEpisode failed:', e?.message)
     }
@@ -655,6 +545,8 @@ export const useGenerationTaskStore = defineStore('generationTask', () => {
     tasks,
     runningTasks,
     markRunning,
+    resetSession,
+    releaseSubmitting,
     markDone,
     markFailed,
     isRunning,
@@ -662,6 +554,7 @@ export const useGenerationTaskStore = defineStore('generationTask', () => {
     getAllRunningTasks,
     pollTask,
     attachPollIfNeeded,
+    detachProject,
     recoverPendingForEpisode,
     reconcileRunningTasks,
     stopPollingTask,

@@ -8,6 +8,7 @@ import { dramaAPI } from '@/api/drama'
 import { generationAPI } from '@/api/generation'
 import { uploadAPI } from '@/api/upload'
 import { useGenerationTaskStore, GEN_RESOURCE } from '@/stores/generationTaskStore'
+import { submittedTaskId } from '@/utils/taskMonitor'
 import { buildExtractTaskMeta, isEpisodeExtractRunning } from '@/composables/useGenerationTaskSync'
 
 /**
@@ -19,11 +20,10 @@ import { buildExtractTaskMeta, isEpisodeExtractRunning } from '@/composables/use
  * @param {Function} deps.getSelectedStyle - 获取当前生成风格
  * @param {Function} deps.loadDrama - 重新加载剧集数据
  * @param {Function} deps.pollTask - 轮询异步任务
- * @param {Function} deps.pollUntilResourceHasImage - 等待资源有图片
  * @param {Function} deps.hasAssetImage - 判断资源是否有图片
  */
 export function useCharacters(deps) {
-  const { store, dramaId, currentEpisodeId, getSelectedStyle, loadDrama, pollTask, pollUntilResourceHasImage, hasAssetImage } = deps
+  const { store, dramaId, currentEpisodeId, getSelectedStyle, loadDrama, pollTask, hasAssetImage } = deps
   const genStore = useGenerationTaskStore()
 
   function nullableText(value) {
@@ -127,17 +127,12 @@ export function useCharacters(deps) {
         episode_id: epId,
         outline: outline || undefined
       })
-      const taskId = res?.task_id
-      if (taskId) {
-        await pollTask(taskId, () => loadDrama(), meta)
-        ElMessage.success('角色生成完成')
-      } else {
-        await loadDrama()
-      }
+      const pollRes = await pollTask(submittedTaskId(res), () => loadDrama(), meta)
+      if (pollRes?.status === 'completed') ElMessage.success('角色生成完成')
     } catch (e) {
       ElMessage.error(e.message || '生成失败')
     } finally {
-      genStore.markDone(meta)
+      genStore.releaseSubmitting(meta)
     }
   }
 
@@ -363,30 +358,16 @@ export function useCharacters(deps) {
     genStore.markRunning(meta)
     try {
       const res = await characterAPI.generateImage(char.id, model || undefined, getSelectedStyle())
-      const taskId = res?.image_generation?.task_id ?? res?.task_id
-      if (taskId) {
-        const pollRes = await pollTask(taskId, () => loadDrama(), meta)
-        if (pollRes?.status === 'failed') {
-          char.errorMsg = pollRes.error || '生成失败'
-        } else {
-          ElMessage.success('角色图片已生成')
-        }
-      } else {
-        await loadDrama()
-        await pollUntilResourceHasImage(() => {
-          const list = store.drama?.characters ?? store.currentEpisode?.characters ?? []
-          const c = list.find((x) => Number(x.id) === Number(char.id))
-          return !!(c && (c.image_url || c.local_path))
-        })
-        ElMessage.success('角色图片已生成')
-      }
+      const pollRes = await pollTask(submittedTaskId(res), () => loadDrama(), meta)
+      if (pollRes?.status === 'completed') ElMessage.success('角色图片已生成')
+      else char.errorMsg = pollRes?.error || '任务结果待确认'
     } catch (e) {
       console.error(e)
       char.errorMsg = e.message || '生成失败'
       ElMessage.error(e.message || '提交失败')
     } finally {
       generatingCharIds.delete(char.id)
-      genStore.markDone(meta)
+      genStore.releaseSubmitting(meta)
     }
   }
 

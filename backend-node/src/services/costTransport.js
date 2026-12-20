@@ -5,7 +5,11 @@ const storage = new AsyncLocalStorage();
 
 function envelope(result, options = {}) {
   let data = result?.body ?? result?.raw ?? result;
-  if (typeof data === 'string') { try { data = JSON.parse(data); } catch (_) { data = {}; } }
+  let incomplete = false;
+  if (typeof data === 'string') {
+    try { data = JSON.parse(data); }
+    catch (_) { data = {}; incomplete = options.expectJson === true; }
+  }
   const statusCode = Number(result?.status ?? result?.statusCode);
   const failed = statusCode >= 400 || !!data?.error || ['failed','error','cancelled'].includes(data?.status || data?.data?.task_status);
   const task = data?.task_id || data?.data?.task_id || data?.output?.task_id || (data?.id && !data?.choices && !data?.data ? data.id : null);
@@ -17,7 +21,7 @@ function envelope(result, options = {}) {
   return {
     // 5xx 不代表供应商没受理：对明确"不伪造证据"的供应商（中转站）记 unknown，
     // 让对账环节去核实，而不是在成本台账里断言这次调用没发生过。
-    status: statusCode >= 500 && options.ambiguousOnServerError
+    status: (statusCode >= 500 && options.ambiguousOnServerError) || (incomplete && statusCode >= 200 && statusCode < 300)
       ? 'unknown'
       : failed ? 'failed' : finished ? 'completed' : task || ['processing','pending','running','queued','submitted'].includes(phase) ? 'processing' : 'completed',
     usage: { ...(usage || {}), ...(!failed && !options.noMeterFabrication ? { request: 1 } : {}), ...(images ? { image: images } : {}) },
@@ -44,7 +48,7 @@ async function run(db, input, send) {
     if (id && result && typeof result === 'object') {
       const usage = ledger.normalizeUsage(result.usage);
       ledger.record(db, id, {
-        status: result.error ? ((result.ambiguous || scope.latest?.status === 'unknown') ? 'unknown' : 'failed') : result.task_id ? 'processing' : 'completed',
+        status: scope.unconfirmed ? 'unknown' : result.error ? ((result.ambiguous || scope.latest?.status === 'unknown') ? 'unknown' : 'failed') : result.task_id ? 'processing' : 'completed',
         usage: usage || (!noMeterFabrication && input.service_type === 'image' && result.image_url && !scope.latest?.usage?.image ? { image: 1, request: 1 } : null),
         provider_task_id: result.task_id, provider_request_id: result.provider_request_id,
       });
@@ -57,16 +61,23 @@ async function submit(send, body) {
   if (!scope) return send();
   const options = relayEvidenceOptions(scope.input);
   const authorization = scope.input.authorization_id && scope.input.service_type === 'image' ? require('./billingService').imageAuthorization(scope.db, scope.input.authorization_id) : null;
-  const id = ledger.begin(scope.db, { ...scope.input, authorization_id: authorization?.id || scope.input.authorization_id, model: body?.model || scope.input.model });
+  const input = { ...scope.input, authorization_id: authorization?.id || scope.input.authorization_id, model: body?.model || scope.input.model };
+  const { id, dispatch } = require('./submissionDispatch').start(scope.db, input, () => ledger.begin(scope.db, input));
   scope.calls.push(id);
+  if (dispatch && input.service_type === 'image') options.expectJson = true;
   let result;
   try { result = await send(); }
   catch (error) {
     scope.latest = error.cost_evidence ? envelope(error.cost_evidence, options) : { status: 'unknown', reason: '供应商提交未取得确定结果' };
+    if (dispatch?.(error.cost_evidence, scope.latest)) scope.latest.status = 'unknown';
     ledger.record(scope.db, id, scope.latest);
     throw error;
   }
   scope.latest = envelope(result, options);
+  if (dispatch?.(result, scope.latest)) {
+    scope.unconfirmed = true;
+    scope.latest.status = 'unknown';
+  }
   ledger.record(scope.db, id, scope.latest);
   return result;
 }

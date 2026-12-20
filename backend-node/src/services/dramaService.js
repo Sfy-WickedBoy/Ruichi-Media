@@ -593,8 +593,9 @@ function saveOutline(db, log, dramaId, req) {
 
   const metadataStr = JSON.stringify(mergedMetadata);
   
-  db.prepare(
-    `UPDATE dramas SET title = ?, description = ?, genre = ?, tags = ?, style = ?, metadata = ?, updated_at = ? WHERE id = ?`
+  const guard = req.summary !== undefined && Object.hasOwn(req, 'expected_description');
+  const saved = db.prepare(
+    `UPDATE dramas SET title = ?, description = ?, genre = ?, tags = ?, style = ?, metadata = ?, updated_at = ? WHERE id = ?${guard ? ' AND description IS ?' : ''}`
   ).run(
     req.title || drama.title, 
     req.summary ?? drama.description, 
@@ -603,8 +604,10 @@ function saveOutline(db, log, dramaId, req) {
     req.style !== undefined ? req.style : drama.style, 
     metadataStr, 
     now, 
-    dramaId
+    dramaId,
+    ...(guard ? [req.expected_description] : [])
   );
+  if (guard && !saved.changes) return { conflict: true };
   log.info('Outline saved', { drama_id: dramaId, style: req.style, genre: req.genre, metadata: mergedMetadata });
   return true;
 }

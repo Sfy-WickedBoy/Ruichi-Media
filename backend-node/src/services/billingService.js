@@ -332,6 +332,7 @@ function imageAuthorization(db, authorizationId) {
 function voidImageAuthorization(db, user, authorizationId, reason) {
   const auth = imageAuthorization(db, authorizationId);
   if (!auth || (auth.user_id !== user.id && user.role !== 'admin')) throw new Error('预授权不存在');
+  if (require('./submissionDispatch').awaitingConfirmation(db, auth.id)) return { authorization_id: auth.id, pending_reconciliation: true };
   if (require('./relayModelPolicy').kind(auth.snapshot) && db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='relay_model_jobs'").get()) {
     const job=db.prepare('SELECT state FROM relay_model_jobs WHERE authorization_id=?').get(auth.id);
     if(job&&job.state!=='failed')return markPendingReconciliation(db,user,auth.id,{reason:'通用图片任务状态不能证明中转调用失败，保留原预授权待核对'});

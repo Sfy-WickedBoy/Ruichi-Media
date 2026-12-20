@@ -171,8 +171,11 @@ async function uploadVideo(event) {
   uploading.value = true
   uploadStatus.value = '正在上传视频…'
   try {
-    const job = await videoUpscales.upload(file, ({ progress }) => {
-      uploadStatus.value = progress >= 1 ? '正在检测视频规格…' : `正在上传 ${Math.round((progress || 0) * 100)}%`
+    const job = await videoUpscales.upload(file, ({ progress, phase }) => {
+      if (phase === 'checking') uploadStatus.value = '正在核对文件和续传位置…'
+      else if (phase === 'paused') uploadStatus.value = '网络不稳定，正在等待续传。也可稍后重新选择同一视频。'
+      else if (phase === 'resumed') uploadStatus.value = '已恢复上传，已完成 ' + Math.round(progress * 100) + '%'
+      else uploadStatus.value = progress >= 1 ? '正在检测视频规格…' : `正在上传 ${Math.round((progress || 0) * 100)}%`
     })
     selectJob(job)
     pageAnchors.value = [null]
@@ -223,19 +226,21 @@ watch(() => route.query.job, id => {
   void refresh()
 })
 
-async function refresh() {
+let nextPoll = 0
+let misses = 0
+async function refresh(poll = false) {
   if (disposed) return
   const version = ++refreshVersion
   refreshing.value = true
   historyError.value = ''
   try {
-    const { items, next } = await videoUpscales.list(pageAnchors.value.at(-1))
+    const { items, next } = await videoUpscales.list(pageAnchors.value.at(-1), poll === true)
     if (disposed || version !== refreshVersion) return
     records.value = items
     nextPage.value = next
     const id = selected.value?.id || route.query.job
     if (!id) return
-    const current = items.find((job) => job.id === id) || await videoUpscales.get(id)
+    const current = items.find((job) => job.id === id) || await videoUpscales.get(id, poll === true)
     if (disposed || version !== refreshVersion) return
     if (!selected.value) selectJob(current)
     else if (selected.value.id === id) {
@@ -246,7 +251,11 @@ async function refresh() {
   } catch (err) {
     if (!disposed && version === refreshVersion) historyError.value = err.message
   } finally {
-    if (version === refreshVersion) refreshing.value = false
+    if (version === refreshVersion) {
+      refreshing.value = false
+      misses = historyError.value ? misses + 1 : 0
+      nextPoll = Date.now() + (misses ? Math.min(30000, 4000 * 2 ** Math.min(misses, 3)) : 0)
+    }
   }
 }
 
@@ -259,14 +268,22 @@ function next() {
   refresh()
 }
 
+function recoverJobs() {
+  if (!refreshing.value && !uploading.value && !submitting.value) void refresh()
+}
 onMounted(() => {
+  window.addEventListener('lmd:network-restored', recoverJobs)
+  window.addEventListener('lmd:submission-found', recoverJobs)
   refresh()
   pollTimer = window.setInterval(() => {
-    if (!refreshing.value && !submitting.value && !uploading.value && (isActive(selected.value) || records.value.some(isActive))) refresh()
+    if (Date.now() < nextPoll || !navigator.onLine) return
+    if (!refreshing.value && !submitting.value && !uploading.value && (isActive(selected.value) || records.value.some(isActive))) refresh(true)
   }, 4000)
 })
 onUnmounted(() => {
   disposed = true
+  window.removeEventListener('lmd:network-restored', recoverJobs)
+  window.removeEventListener('lmd:submission-found', recoverJobs)
   window.clearInterval(pollTimer)
 })
 </script>

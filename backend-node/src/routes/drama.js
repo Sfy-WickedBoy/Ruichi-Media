@@ -94,6 +94,7 @@ function getDramaStats(db, log) {
 function saveOutline(db, log) {
   return (req, res) => {
     const ok = dramaService.saveOutline(db, log, req.params.id, req.body || {});
+    if (ok?.conflict) return response.error(res, 409, 'OUTLINE_CONFLICT', '故事梗概已被其他人修改，请核对两个版本');
     if (!ok) return response.notFound(res, '剧本不存在');
     response.success(res, { message: '保存成功' });
   };

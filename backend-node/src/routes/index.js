@@ -60,6 +60,9 @@ function setupRouter(cfg, db, log) {
   r.patch('/auth/username', auth.changeUsername);
   r.patch('/auth/display-name', auth.changeDisplayName);
   r.use(ownershipGuard(db));
+  const receipts = require('../middleware/submissionReceipts');
+  r.get('/submission-receipts/:id', receipts.lookup(db));
+  r.use(receipts.track(db));
   r.use(require('../middleware/projectOperations')(db));
   const relayModels = require('./relayModels')(db,cfg,log);
   r.get('/relay-models', relayModels.models);
@@ -125,6 +128,7 @@ function setupRouter(cfg, db, log) {
   const sceneLibrary = sceneLibraryRoutes(db, cfg, log);
   const propLibrary = propLibraryRoutes(db, cfg, log);
   const characters = characterRoutes(db, cfg, log, uploadService);
+  r.use(require('../services/resourceImageQueue').submit(db, cfg, log));
   const uploadHandlers = uploadModule.routes(cfg, log, db);
   const scenes = sceneRoutes(db, log, cfg);
   const storyboards = storyboardRoutes(db, log);
@@ -463,6 +467,7 @@ function setupRouter(cfg, db, log) {
   // ---------- upload ----------
   r.post('/upload/image', uploadModule.multerSingle, ownershipGuard(db), require('../middleware/projectOperations')(db), uploadHandlers.uploadImage);
   r.post('/media/upload', uploadHandlers.multerMediaSingle, require('../middleware/uploadTempBackstop'), ownershipGuard(db), require('../middleware/projectOperations')(db), uploadHandlers.uploadMedia);
+  r.use('/media/upload-sessions', require('./uploadSessions')(db, cfg, log));
   r.get('/creative-boards', creativeBoards.list);
   r.post('/creative-boards', creativeBoards.create);
   r.get('/creative-boards/:id', creativeBoards.get);

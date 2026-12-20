@@ -12,6 +12,8 @@ test('saving episode 8 with multiple chapter headings updates only the selected 
   const calls = []
   const context = vm.createContext({
     parseScriptIntoEpisodes,
+    drafts: { value: [] }, disposed: false,
+    scriptDrafts: { acknowledge() {}, moveToProject(drama) { assert.equal(drama.id, 77) } },
     store: { dramaId: 76, drama: { episodes }, currentEpisode: episodes[7] },
     scriptTitle: { value: '第8集' }, storyInput: { value: '' }, savedCurrentEpisodeNumber: { value: 8 },
     dramaAPI: { updateEpisode: async (...args) => calls.push(args) }, loadDrama: async () => {},
@@ -33,6 +35,8 @@ test('new projects can still split a script into new episodes', async () => {
   const appended = []
   const context = vm.createContext({
     parseScriptIntoEpisodes,
+    drafts: { value: [] }, disposed: false,
+    scriptDrafts: { acknowledge() {}, moveToProject(drama) { assert.equal(drama.id, 77) } },
     store: { dramaId: null, setDrama() {} },
     scriptTitle: { value: '' }, storyInput: { value: '' }, savedCurrentEpisodeNumber: { value: 1 },
     storyType: { value: '' }, generationStyle: { value: '' }, storyStyle: { value: '' },

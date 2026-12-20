@@ -3,29 +3,12 @@ import { ElMessage, ElMessageBox } from 'element-plus'
 import { dramaAPI } from '@/api/drama'
 import { storyboardsAPI } from '@/api/storyboards'
 import { taskAPI } from '@/api/task'
+import { monitorTask, submittedTaskId, requireCompleted, needsConfirmation } from '@/utils/taskMonitor'
 import { parseDramaMetadata } from '@/utils/canvasLayout'
 import { getDramaGenerationOptions } from '@/utils/canvasWorkflow'
 import { canRunVideoStep, runImageStep, runVideoStep } from '@/composables/useCanvasWorkflowRunner'
 import { hasStoryboardImage, hasStoryboardVideo } from '@/utils/storyboardMedia'
 import { CANVAS_NODE_STATUS_LABELS } from '@/composables/useCanvasNodeStatus'
-
-async function pollTask(taskId, onTick, maxAttempts = 450, interval = 2000) {
-  if (!taskId) return { status: 'completed' }
-  for (let i = 0; i < maxAttempts; i++) {
-    await new Promise((r) => setTimeout(r, interval))
-    try {
-      const t = await taskAPI.get(taskId)
-      if (t.status === 'completed') return { status: 'completed', result: t.result }
-      if (t.status === 'failed') {
-        return { status: 'failed', error: t.error?.message || t.error || '任务失败' }
-      }
-      onTick?.()
-    } catch (e) {
-      if (i === maxAttempts - 1) return { status: 'failed', error: e.message || '轮询失败' }
-    }
-  }
-  return { status: 'timeout', error: '任务超时' }
-}
 
 /** 画布模式：当前集 AI 生成分镜 + 批量生图/生视频 */
 export function useCanvasEpisodeGenerate(deps) {
@@ -41,6 +24,12 @@ export function useCanvasEpisodeGenerate(deps) {
 
   const episodeGenerating = ref(false)
   const episodeGenProgress = ref('')
+
+  async function confirmHistory() {
+    if (deps.mediaReady() || await deps.refreshMedia()) return true
+    ElMessage.warning('分镜历史尚未查全，已暂停批量生成，请联网后核对。')
+    return false
+  }
 
   function getEpisode() {
     const epId = filterEpisodeId.value
@@ -91,6 +80,7 @@ export function useCanvasEpisodeGenerate(deps) {
 
   function getGenOpts() {
     return {
+      signal: deps.signal,
       ...getDramaGenerationOptions(drama.value),
       imagesBySbId: imagesBySbId.value,
       universalAssets: universalAssets.value,
@@ -127,27 +117,19 @@ export function useCanvasEpisodeGenerate(deps) {
     for (const sb of existing) {
       setSbBusy(sb, 'generate_sb', CANVAS_NODE_STATUS_LABELS.generate_sb)
     }
-    const refreshTimer = setInterval(() => refreshCanvas(true), 2000)
     try {
       const res = await dramaAPI.generateStoryboard(ep.id, buildStoryboardApiOptions())
-      const taskId = res?.task_id ?? (typeof res === 'string' ? res : null)
-      if (taskId) {
-        const polled = await pollTask(taskId, () => refreshCanvas(true))
-        if (polled.status !== 'completed') {
-          throw new Error(polled.error || '分镜生成失败')
-        }
-        if (polled.result?.truncated) {
-          ElMessage.warning('AI 输出可能被截断，请检查分镜数量是否完整')
-        }
-      }
-      await refreshCanvas(true)
+      const polled = requireCompleted(await monitorTask(submittedTaskId(res), taskAPI.get, {
+        signal: deps.signal, onTick: task => task.status === 'processing' && refreshCanvas(true),
+      }))
+      if (polled.result?.truncated) ElMessage.warning('AI 输出可能被截断，请检查分镜数量是否完整')
+      if (await refreshCanvas(true) === false) return ElMessage.warning('分镜已生成，请先刷新画布核对结果')
       await storyboardsAPI.batchInferParams(ep.id, false).catch(() => {})
       const count = getStoryboardsForEpisode().length
       ElMessage.success(`分镜生成完成，共 ${count} 镜`)
     } catch (e) {
       ElMessage.error(e?.message || 'AI 生成分镜失败')
     } finally {
-      clearInterval(refreshTimer)
       clearEpisodeSbBusy()
       episodeGenerating.value = false
       episodeGenProgress.value = ''
@@ -156,6 +138,7 @@ export function useCanvasEpisodeGenerate(deps) {
 
   async function batchGenerateImages() {
     if (episodeGenerating.value) return
+    if (!await confirmHistory() || episodeGenerating.value) return
     const ep = getEpisode()
     if (!ep) {
       ElMessage.warning('请先选择集数')
@@ -206,8 +189,9 @@ export function useCanvasEpisodeGenerate(deps) {
         try {
           await runImageStep(drama.value, sb, getGenOpts())
           ok++
-          await refreshCanvas(true)
+          if (await refreshCanvas(true) === false) return ElMessage.warning('已生成图片，画布待刷新，已暂停批量生成')
         } catch (e) {
+          if (needsConfirmation(e)) return ElMessage.warning(e.message)
           failed++
           ElMessage.error(`分镜 #${sb.storyboard_number ?? sb.id} 生图失败：${e?.message || e}`)
         } finally {
@@ -224,6 +208,7 @@ export function useCanvasEpisodeGenerate(deps) {
 
   async function batchGenerateVideos() {
     if (episodeGenerating.value) return
+    if (!await confirmHistory() || episodeGenerating.value) return
     const ep = getEpisode()
     if (!ep) {
       ElMessage.warning('请先选择集数')
@@ -271,8 +256,9 @@ export function useCanvasEpisodeGenerate(deps) {
         try {
           await runVideoStep(drama.value, sb, genOpts)
           ok++
-          await refreshCanvas(true)
+          if (await refreshCanvas(true) === false) return ElMessage.warning('已生成视频，画布待刷新，已暂停批量生成')
         } catch (e) {
+          if (needsConfirmation(e)) return ElMessage.warning(e.message)
           failed++
           ElMessage.error(`分镜 #${sb.storyboard_number ?? sb.id} 生视频失败：${e?.message || e}`)
         } finally {

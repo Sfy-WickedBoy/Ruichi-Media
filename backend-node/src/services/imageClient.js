@@ -1776,7 +1776,11 @@ async function executeImageApi(db, log, opts, ownerUserId) {
 function createAndGenerateImage(db, log, opts) {
   if (!opts.model) {
     const selected = getDefaultImageConfig(db, null, null, 'image', { tenant_id: opts.tenant_id });
-    if (selected?.scene_default) opts = { ...opts, model: getModelFromConfig(selected) };
+    // A queued request must reserve against the exact active default even
+    // when the tenant does not have a scene-specific model override.
+    if (selected && (selected.scene_default || billingRequestContext.current()?.resource_image_task)) {
+      opts = { ...opts, model: getModelFromConfig(selected) };
+    }
   }
   const {
     drama_id,
@@ -1807,7 +1811,9 @@ function createAndGenerateImage(db, log, opts) {
   const dramaOwner = db.prepare(
     'SELECT owner_user_id FROM dramas WHERE id = ? AND deleted_at IS NULL'
   ).get(dramaIdNum);
-  const ownerUserId = Number(opts.owner_user_id || dramaOwner?.owner_user_id) || null;
+  const queued = billingRequestContext.current()?.resource_image_task;
+  if (queued) billingRequestContext.current().check_resource_access();
+  const ownerUserId = Number(opts.owner_user_id || (queued && billingRequestContext.current().actor.id) || dramaOwner?.owner_user_id) || null;
   const tenantId = opts.tenant_id || billingRequestContext.current()?.tenant_id
     || (ownerUserId ? require('./tenantService').tenantForUser(db, ownerUserId)?.id : null) || null;
 
@@ -1815,7 +1821,7 @@ function createAndGenerateImage(db, log, opts) {
   if (charIdNum != null) resourceId = `character_${charIdNum}`;
   else if (sceneIdNum != null) resourceId = `scene_${sceneIdNum}`;
   else resourceId = String(dramaIdNum);
-  const task = taskService.createTaskFromContext(
+  const task = queued ? { id: queued } : taskService.createTaskFromContext(
     db, log, 'image_generation', resourceId, ownerUserId, tenantId
   );
   const taskId = task.id;
@@ -1872,6 +1878,7 @@ function createAndGenerateImage(db, log, opts) {
 
   setImmediate(async () => {
     try {
+      if (queued) billingRequestContext.current().check_resource_access();
       db.prepare('UPDATE image_generations SET status = ? WHERE id = ?').run('processing', imageGenId);
       const result = await callImageApi(db, log, {
         prompt,
@@ -1928,6 +1935,9 @@ function createAndGenerateImage(db, log, opts) {
           projectSubdir
         );
       } catch (_) {}
+      if (billingRequestContext.current()?.submission_key) {
+        result.image_url = require('./persistedImage').url(loadConfig(), localPath);
+      }
       // 兼容旧库无 completed_at：先试完整 UPDATE，失败则只更新必有列
       try {
         db.prepare(

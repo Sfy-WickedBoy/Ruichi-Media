@@ -6,6 +6,18 @@ import { createClientRequestId } from '@/utils/requestId'
 export const projectSession = reactive({ id: null, enabled: false, connected: false, canEdit: false, revision: 0, writeContractVersion: 0, participants: [], pending: 0, error: '', errorCode: '', drafts: [], invalidTargets: [] })
 let socket
 let reconnectTimer
+let reconnectAttempts = 0
+let permissionRevoked = false
+let sessionIdentity
+function identity() {
+  try { return globalThis.localStorage?.getItem('lmd_auth_token') } catch { return null }
+}
+function reconnect() {
+  if (permissionRevoked || !projectSession.enabled || !projectSession.id || sessionIdentity !== identity()) return
+  if (socket && (socket.readyState === 0 || socket.readyState === 1)) return
+  clearTimeout(reconnectTimer)
+  if (globalThis.navigator?.onLine !== false) connect()
+}
 let refreshCallback
 let latestRevision = -1
 let textRevision = -1
@@ -112,12 +124,12 @@ export async function savePendingProjectText() {
 }
 
 function connect() {
-  if (!projectSession.enabled || !projectSession.id) return
+  if (!projectSession.enabled || !projectSession.id || permissionRevoked || sessionIdentity !== identity()) return
   const id = projectSession.id
   const version = sessionVersion
   socket = new WebSocket(`${location.protocol === 'https:' ? 'wss:' : 'ws:'}//${location.host}/api/v1/dramas/${id}/collaboration/socket`)
   const connection = socket
-  const current = () => version === sessionVersion && socket === connection
+  const current = () => version === sessionVersion && socket === connection && sessionIdentity === identity()
   const showError = error => { if (current()) { projectSession.error = error.message; projectSession.errorCode = error.code || '' } }
   socket.onopen = () => {
     if (!current()) return
@@ -130,6 +142,7 @@ function connect() {
     if (!current()) return
     const message = JSON.parse(event.data)
     if (message.type === 'state') {
+      reconnectAttempts = 0
       projectSession.participants = message.participants
       projectSession.revision = message.revision
       if (message.permissions) projectSession.canEdit = message.permissions.can_edit
@@ -159,13 +172,22 @@ function connect() {
     projectSession.connected = false
     for (const pending of requests.values()) { clearTimeout(pending.timer); pending.reject(new Error('连接已断开，文本修改保留在当前页面')) }
     requests.clear()
-    if (event.code === 4403) { projectSession.error = '项目权限已变更，请重新进入项目'; return }
-    reconnectTimer = setTimeout(() => { if (current()) connect() }, 1500)
+    if (event.code === 4403 || event.code === 4401) {
+      permissionRevoked = true
+      projectSession.canEdit = false
+      projectSession.error = '项目权限已变更，请重新进入项目'
+      return
+    }
+    const delay = Math.min(30000, 1500 * 2 ** Math.min(5, reconnectAttempts++)) + Math.random() * 500
+    if (globalThis.navigator?.onLine !== false) {
+      reconnectTimer = setTimeout(() => { if (current()) reconnect() }, delay)
+    }
   }
 }
 
 export async function openProjectSession(dramaId, onRefresh, snapshotRevision) {
   closeProjectSession()
+  sessionIdentity = identity()
   const version = sessionVersion
   projectSession.id = Number(dramaId)
   refreshCallback = onRefresh
@@ -181,7 +203,9 @@ export async function openProjectSession(dramaId, onRefresh, snapshotRevision) {
   if (projectSession.enabled) {
     await request.post('/auth/session-cookie', {}, { timeout: 6000 }).catch(error => { if (version === sessionVersion) throw error })
     if (version !== sessionVersion) return
-    connect()
+    globalThis.window?.addEventListener('online', reconnect)
+    globalThis.window?.addEventListener('lmd:network-restored', reconnect)
+    reconnect()
   }
 }
 
@@ -203,6 +227,10 @@ export function closeProjectSession() {
   latestRevision = -1
   textRevision = -1
   clearTimeout(reconnectTimer)
+  reconnectAttempts = 0
+  permissionRevoked = false
+  globalThis.window?.removeEventListener('online', reconnect)
+  globalThis.window?.removeEventListener('lmd:network-restored', reconnect)
   if (socket) { socket.onopen = null; socket.onmessage = null; socket.onclose = null; socket.close(); socket = null }
   for (const entry of documents.values()) entry.doc.destroy()
   documents.clear()

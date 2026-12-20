@@ -5,6 +5,7 @@ import { sceneAPI } from '@/api/scenes'
 import { sceneLibraryAPI } from '@/api/sceneLibrary'
 import { uploadAPI } from '@/api/upload'
 import { useGenerationTaskStore, GEN_RESOURCE } from '@/stores/generationTaskStore'
+import { submittedTaskId } from '@/utils/taskMonitor'
 import { buildExtractTaskMeta, isEpisodeExtractRunning } from '@/composables/useGenerationTaskSync'
 
 /**
@@ -17,12 +18,11 @@ import { buildExtractTaskMeta, isEpisodeExtractRunning } from '@/composables/use
  * @param {Function} deps.scriptLanguage - ref
  * @param {Function} deps.loadDrama
  * @param {Function} deps.pollTask
- * @param {Function} deps.pollUntilResourceHasImage
  * @param {Function} deps.hasAssetImage
  * @param {object} deps.dramaAPI
  */
 export function useScenes(deps) {
-  const { store, dramaId, currentEpisodeId, getSelectedStyle, scriptLanguage, loadDrama, pollTask, pollUntilResourceHasImage, hasAssetImage, dramaAPI } = deps
+  const { store, dramaId, currentEpisodeId, getSelectedStyle, scriptLanguage, loadDrama, pollTask, hasAssetImage, dramaAPI } = deps
   const genStore = useGenerationTaskStore()
 
   function nullableText(value) {
@@ -110,20 +110,12 @@ export function useScenes(deps) {
         style: getSelectedStyle(),
         language: scriptLanguage.value
       })
-      const taskId = res?.task_id
-      if (taskId) {
-        const pollRes = await pollTask(taskId, () => loadDrama(), meta)
-        if (pollRes?.status !== 'failed') {
-          ElMessage.success('场景提取完成')
-        }
-      } else {
-        await loadDrama()
-        ElMessage.success('场景提取任务已提交')
-      }
+      const pollRes = await pollTask(submittedTaskId(res), () => loadDrama(), meta)
+      if (pollRes?.status === 'completed') ElMessage.success('场景提取完成')
     } catch (e) {
       ElMessage.error(e.message || '提取失败')
     } finally {
-      genStore.markDone(meta)
+      genStore.releaseSubmitting(meta)
     }
   }
 
@@ -336,30 +328,16 @@ export function useScenes(deps) {
         style: getSelectedStyle(),
         use_quad_grid: !!useQuadGrid
       })
-      const taskId = res?.image_generation?.task_id ?? res?.task_id
-      if (taskId) {
-        const pollRes = await pollTask(taskId, () => loadDrama(), meta)
-        if (pollRes?.status === 'failed') {
-          scene.errorMsg = pollRes.error || '生成失败'
-        } else {
-          ElMessage.success('场景图片已生成')
-        }
-      } else {
-        await loadDrama()
-        await pollUntilResourceHasImage(() => {
-          const list = store.drama?.scenes ?? store.currentEpisode?.scenes ?? []
-          const s = list.find((x) => Number(x.id) === Number(scene.id))
-          return !!(s && (s.image_url || s.local_path))
-        })
-        ElMessage.success('场景图片已生成')
-      }
+      const pollRes = await pollTask(submittedTaskId(res), () => loadDrama(), meta)
+      if (pollRes?.status === 'completed') ElMessage.success('场景图片已生成')
+      else scene.errorMsg = pollRes?.error || '任务结果待确认'
     } catch (e) {
       console.error(e)
       scene.errorMsg = e.message || '生成失败'
       ElMessage.error(e.message || '提交失败')
     } finally {
       generatingSceneIds.delete(scene.id)
-      genStore.markDone(meta)
+      genStore.releaseSubmitting(meta)
     }
   }
 

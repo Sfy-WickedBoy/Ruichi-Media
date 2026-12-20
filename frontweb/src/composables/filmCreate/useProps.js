@@ -5,6 +5,7 @@ import { propAPI } from '@/api/props'
 import { propLibraryAPI } from '@/api/propLibrary'
 import { uploadAPI } from '@/api/upload'
 import { useGenerationTaskStore, GEN_RESOURCE } from '@/stores/generationTaskStore'
+import { submittedTaskId } from '@/utils/taskMonitor'
 import { buildExtractTaskMeta, isEpisodeExtractRunning } from '@/composables/useGenerationTaskSync'
 
 /**
@@ -16,11 +17,10 @@ import { buildExtractTaskMeta, isEpisodeExtractRunning } from '@/composables/use
  * @param {Function} deps.getSelectedStyle
  * @param {Function} deps.loadDrama
  * @param {Function} deps.pollTask
- * @param {Function} deps.pollUntilResourceHasImage
  * @param {Function} deps.hasAssetImage
  */
 export function useProps(deps) {
-  const { store, dramaId, currentEpisodeId, getSelectedStyle, loadDrama, pollTask, pollUntilResourceHasImage, hasAssetImage } = deps
+  const { store, dramaId, currentEpisodeId, getSelectedStyle, loadDrama, pollTask, hasAssetImage } = deps
   const genStore = useGenerationTaskStore()
 
   function nullableText(value) {
@@ -116,20 +116,12 @@ export function useProps(deps) {
     genStore.markRunning(meta)
     try {
       const res = await propAPI.extractFromScript(epId)
-      const taskId = res?.task_id
-      if (taskId) {
-        const pollRes = await pollTask(taskId, () => loadDrama(), meta)
-        if (pollRes?.status !== 'failed') {
-          ElMessage.success('道具提取完成')
-        }
-      } else {
-        await loadDrama()
-        ElMessage.success('道具提取任务已提交')
-      }
+      const pollRes = await pollTask(submittedTaskId(res), () => loadDrama(), meta)
+      if (pollRes?.status === 'completed') ElMessage.success('道具提取完成')
     } catch (e) {
       ElMessage.error(e.message || '提取失败')
     } finally {
-      genStore.markDone(meta)
+      genStore.releaseSubmitting(meta)
     }
   }
 
@@ -316,30 +308,16 @@ export function useProps(deps) {
     genStore.markRunning(meta)
     try {
       const res = await propAPI.generateImage(prop.id, model || undefined, getSelectedStyle(), !!useQuadGrid)
-      const taskId = res?.task_id
-      if (taskId) {
-        const pollRes = await pollTask(taskId, () => loadDrama(), meta)
-        if (pollRes?.status === 'failed') {
-          prop.errorMsg = pollRes.error || '生成失败'
-        } else {
-          ElMessage.success('道具图片已生成')
-        }
-      } else {
-        await loadDrama()
-        await pollUntilResourceHasImage(() => {
-          const list = store.drama?.props ?? store.currentEpisode?.props ?? []
-          const p = list.find((x) => Number(x.id) === Number(prop.id))
-          return !!(p && (p.image_url || p.local_path))
-        })
-        ElMessage.success('道具图片已生成')
-      }
+      const pollRes = await pollTask(submittedTaskId(res), () => loadDrama(), meta)
+      if (pollRes?.status === 'completed') ElMessage.success('道具图片已生成')
+      else prop.errorMsg = pollRes?.error || '任务结果待确认'
     } catch (e) {
       console.error(e)
       prop.errorMsg = e.message || '生成失败'
       ElMessage.error(e.message || '提交失败')
     } finally {
       generatingPropIds.delete(prop.id)
-      genStore.markDone(meta)
+      genStore.releaseSubmitting(meta)
     }
   }
 

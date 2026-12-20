@@ -282,6 +282,7 @@ import '@vue-flow/controls/dist/style.css'
 import '@vue-flow/minimap/dist/style.css'
 
 import { dramaAPI } from '@/api/drama'
+import { isTransient, offline } from '@/utils/networkPolicy'
 import { useTheme } from '@/composables/useTheme'
 import { runWorkflowGroup } from '@/composables/useCanvasWorkflowRunner'
 import { CANVAS_CONTEXT_KEY } from '@/composables/useCanvasContext'
@@ -329,10 +330,12 @@ import CanvasFlowAligner from '@/components/dramaCanvas/CanvasFlowAligner.vue'
 const route = useRoute()
 const router = useRouter()
 const { isDark, toggle: toggleTheme } = useTheme()
-const { imagesBySbId, videosBySbId, universalAssets, loadForDrama, cancel: cancelMedia } = useCanvasStoryboardMedia()
+const { imagesBySbId, videosBySbId, universalAssets, mediaIncomplete, mediaLoading, loadForDrama, cancel: cancelMedia } = useCanvasStoryboardMedia()
 
 const loading = ref(false)
 const loadError = ref('')
+const viewRequests = new AbortController()
+let recoverInitialRead = false
 let loadVersion = 0
 let disposed = false
 const drama = ref(null)
@@ -453,15 +456,15 @@ function setHighlightAsset(assetNodeId) {
 }
 
 async function refreshDrama(preserveFocus = true) {
-  if (layoutDirty.value) return
+  if (layoutDirty.value) return false
   const keepId = preserveFocus ? focusedNodeId.value : null
-  await loadDrama(true)
-  if (disposed || layoutDirty.value) return
+  if (!await loadDrama(true) || disposed || layoutDirty.value) return false
   if (keepId) focusedNodeId.value = keepId
+  return true
 }
 
 async function refreshCanvas(preserveFocus = true) {
-  await refreshDrama(preserveFocus)
+  return refreshDrama(preserveFocus)
 }
 
 function suppressPaneClick(ms = 350) {
@@ -515,6 +518,7 @@ async function onCreateSubmit(form) {
 
 function getCanvasGenerationOptions() {
   return {
+    signal: viewRequests.signal,
     ...getDramaGenerationOptions(drama.value),
     imagesBySbId: imagesBySbId.value,
     universalAssets: universalAssets.value,
@@ -524,6 +528,7 @@ function getCanvasGenerationOptions() {
 const scriptActionsHolder = {}
 
 provide(CANVAS_CONTEXT_KEY, {
+  signal: viewRequests.signal,
   focusedNodeId,
   drama,
   imagesBySbId,
@@ -696,6 +701,9 @@ const {
   batchGenerateImages,
   batchGenerateVideos,
 } = useCanvasEpisodeGenerate({
+  signal: viewRequests.signal,
+  mediaReady: () => !mediaLoading.value && !mediaIncomplete.value,
+  refreshMedia: () => loadForDrama(drama.value, filterEpisodeId.value),
   drama,
   filterEpisodeId,
   imagesBySbId,
@@ -708,6 +716,7 @@ const {
 Object.assign(
   scriptActionsHolder,
   useCanvasScript({
+    signal: viewRequests.signal,
     drama,
     dramaId,
     refreshCanvas: refreshDrama,
@@ -772,23 +781,28 @@ async function onAlignNodes() {
   }
 }
 
-async function loadDrama(silent = false) {
+async function loadDrama(silent = false, polling = false) {
   if (disposed || !dramaId.value || layoutDirty.value) return
+  recoverInitialRead = false
   const version = ++loadVersion
   if (!silent) loading.value = !drama.value
   loadError.value = ''
   try {
-    const loaded = await dramaAPI.get(dramaId.value, { timeout: 15000, errorHandledLocally: true })
+    const loaded = await dramaAPI.get(dramaId.value, {
+      timeout: 15000, errorHandledLocally: true, signal: viewRequests.signal, networkPoll: polling,
+    })
     if (disposed || version !== loadVersion || layoutDirty.value) return
     drama.value = loaded
     layoutCache.value = parseCanvasLayout(loaded.metadata)
     syncWorkflowFromDrama()
     currentViewport.value = resolveViewport(layoutCache.value)
     applyRouteEpisode(requestedEpisode(route.query))
+    return true
   } catch (e) {
     if (!silent && !disposed && version === loadVersion) {
       loadError.value = e.message || '加载项目失败'
-      if (drama.value) ElMessage.error(loadError.value)
+      recoverInitialRead = !drama.value && isTransient(e)
+      if (drama.value && !isTransient(e)) ElMessage.error(loadError.value)
     }
   } finally {
     if (version === loadVersion) loading.value = false
@@ -860,7 +874,7 @@ async function onRunActiveGroup() {
       stopOnError: true,
       generationOptions: getCanvasGenerationOptions(),
       reloadStoryboard: async (storyboardId) => {
-        await loadDrama(true)
+        if (!await loadDrama(true)) throw Object.assign(new Error('上一步已完成，画布待刷新，已暂停后续生成'), { code: 'TASK_QUERY_PENDING' })
         return findStoryboardInDrama(drama.value, storyboardId)?.storyboard
       },
       onStepStart: ({ storyboardId, step }) => {
@@ -895,16 +909,17 @@ function hasProcessingStoryboards() {
 
 function startStatusPoll() {
   stopStatusPoll()
-  if (!hasProcessingStoryboards()) return
-  pollTimer = setInterval(() => {
-    if (hasProcessingStoryboards()) loadDrama(true)
-    else stopStatusPoll()
+  if (disposed || !hasProcessingStoryboards()) return
+  pollTimer = setTimeout(async () => {
+    pollTimer = null
+    if (!offline() && hasProcessingStoryboards()) await loadDrama(true, true)
+    if (!pollTimer) startStatusPoll()
   }, 8000)
 }
 
 function stopStatusPoll() {
   if (pollTimer) {
-    clearInterval(pollTimer)
+    clearTimeout(pollTimer)
     pollTimer = null
   }
 }
@@ -991,12 +1006,20 @@ watch([drama, filterEpisodeId], async ([project, episodeId], previous, onCleanup
   await loadForDrama(project, episodeId)
   if (!stale && !disposed && !layoutDirty.value) rebuildGraph()
 })
+function recoverCanvas() {
+  if (recoverInitialRead && !drama.value) void loadDrama()
+  else if (!layoutDirty.value && hasProcessingStoryboards()) void loadDrama(true, true)
+  else if (drama.value && mediaIncomplete.value) void loadForDrama(drama.value, filterEpisodeId.value)
+}
+window.addEventListener('lmd:network-restored', recoverCanvas)
 void loadDrama()
 
 watch(drama, () => startStatusPoll())
 
 onBeforeUnmount(() => {
   disposed = true
+  viewRequests.abort()
+  window.removeEventListener('lmd:network-restored', recoverCanvas)
   cancelMedia()
   if (saveTimer) clearTimeout(saveTimer)
   if (savedHintTimer) clearTimeout(savedHintTimer)

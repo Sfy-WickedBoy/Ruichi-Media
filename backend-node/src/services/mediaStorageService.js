@@ -455,6 +455,8 @@ function staticHandler(cfg, storageRoot, options = {}) {
     let key;
     try { key = normalizeStorageKey(decodeURIComponent(req.path).replace(/^\/+/, '')); }
     catch (_) { return res.status(400).end(); }
+    // Partial videos must never be visible, even under a shared static prefix.
+    if (/^\.upload-parts(?:\/|$)/i.test(key)) return res.status(404).end();
     if (authorization) {
       let decision;
       try {

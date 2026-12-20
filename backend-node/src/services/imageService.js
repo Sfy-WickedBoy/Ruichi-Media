@@ -1506,6 +1506,9 @@ async function processImageGeneration(db, log, imageGenId) {
     if (localPath) {
       persistedImageUrl = '/static/' + String(localPath).replace(/^\//, '');
     }
+    if (require('./billingRequestContext').current()?.submission_key) {
+      persistedImageUrl = require('./persistedImage').url(cfg, localPath);
+    }
 
     // ── Step 6: 写库 & 任务完成 ──────────────────────────────────────
     db.prepare(

@@ -123,6 +123,7 @@
       </section>
 
       <aside class="panel creation-panel" aria-label="创作输入与生成设置">
+        <div class="creation-controls">
         <div class="panel-title"><b>视频生成方式</b></div>
         <el-radio-group :disabled="projectSession.enabled && !projectSession.canEdit" v-model="creationMode" size="small" class="mode-switch"><el-radio-button value="multi_reference">多参考生视频</el-radio-button><el-radio-button value="first_last_frame">首尾帧生视频</el-radio-button></el-radio-group>
         <section v-if="!isProjectMode" class="billing-project-field" aria-labelledby="billing-project-title">
@@ -230,11 +231,16 @@
               <span :class="['history-dot', job.status]"></span>
             </article>
           </div>
-          <p v-if="!shotHistory.length" class="generation-history-empty">尚无生成记录。</p>
+          <p v-if="!shotHistory.length" class="generation-history-empty">{{ historyError || (historyReading ? '正在读取本镜记录…' : '尚无生成记录。') }}</p>
         </section>
           </div>
         </details>
+        </div>
         <div class="creation-generate-dock" aria-label="当前镜头生成操作">
+          <div v-if="historyError" class="history-recovery" role="status">
+            <span>{{ historyError }}</span>
+            <el-button size="small" :loading="historyReading" @click="loadShotHistory(currentShot)">查询本镜记录</el-button>
+          </div>
           <div class="creation-generate-summary"><b>{{ reproductionMode ? '失败任务配置' : `生成镜头 ${activeShotIndex + 1}` }}</b><small>{{ reproductionMode ? `快照保存 ${chosenAssets.length} 个素材 · ${duration} 秒` : `本次将发送 ${requestMaterialRouting.sent.total + storyboardVoices.length} 个素材 · ${duration} 秒` }}</small></div>
           <div class="creation-generate-actions"><el-button size="small" @click="requestPreviewOpen = true">预览请求</el-button><el-button class="generate-button" type="primary" :loading="creating" :disabled="(projectSession.enabled && !projectSession.canEdit) || (!canCreate)" @click="create">{{ reproductionMode ? '复现模式不提交' : creating ? '生成中…' : '生成当前镜头' }}</el-button></div>
         </div>
@@ -305,6 +311,8 @@ import { projectSnapshot } from '@/utils/projectSnapshots'
 import { activeGenerationStatuses, pendingPreviewStatuses, localVideoUrl, normalizeJob, resolveShotPreviewJob, shotPreviewVideoUrl, syncPolledShotState, previewVersionLabel, markCurrentHistoryJob, isCurrentProjectVideo } from '@/utils/shotPreview'
 import ProjectCollaborationBar from '@/components/ProjectCollaborationBar.vue'
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
+import { isTransient, offline, waitForNetwork } from '@/utils/networkPolicy'
+import { readSessionToken } from '@/utils/authUser'
 import { useRoute, useRouter } from 'vue-router'
 import { storyboardTarget } from '@/utils/routePolicy'
 import { ElMessage, ElMessageBox, ElSlider } from 'element-plus'
@@ -339,6 +347,8 @@ const route = useRoute()
 const assets = ref([]), capabilities = ref([]), jobs = ref([]), sequence = ref(null), shots = ref([]), activeShotId = ref(null), projects = ref([]), freeProjectId = ref(null)
 const workspaceReady = ref(false)
 const workspaceError = ref('')
+let workspaceReadFailed = false
+const workspaceSession = readSessionToken()
 let workspaceVersion = 0
 const openingShotId = ref(null)
 const mobileWorkspaceTab = ref('stage')
@@ -717,7 +727,11 @@ const pickerImageAssets = computed(() => assets.value.filter((asset) => asset.ty
 /** 认证中的素材会由服务端等待并自动续跑；仅终态失败才提示用户处理。 */
 const expiredIdentityAssets = computed(() => chosenImageAssets.value.filter((asset) => asset.requires_sd2_identity && ['invalid', 'failed', 'stale'].includes(sd2Status(asset))))
 const framePicker = ref({ open: false, target: 'first_frame' })
-const hasActiveShotGeneration = computed(() => Number(shotHistoryShotId.value) === Number(currentShot.value?.id) && shotHistory.value.some((job) => activeGenerationStatuses.has(job.status)))
+const historyError = ref('')
+const historyReading = ref(false)
+const hasActiveShotGeneration = computed(() => historyReading.value || !!historyError.value || retryingJobIds.size > 0 ||
+  (Number(shotHistoryShotId.value) === Number(currentShot.value?.id) &&
+    shotHistory.value.some(job => activeGenerationStatuses.has(job.status) || ['unknown', 'billing_reconciliation'].includes(job.status))))
 const savingStoryboardCharacters = ref(false)
 const canCreate = computed(() => !reproductionMode.value && !creating.value && !savingStoryboardCharacters.value && !hasActiveShotGeneration.value && !!model.value && !!currentCapability.value && prompt.value.trim() && (creationMode.value !== 'first_last_frame' || (firstFrameCount.value === 1 && lastFrameCount.value <= 1 && currentCapability.value.supports?.first_last_frame)))
 const nativeImageLimit = computed(() => Math.min(shotLimits.value.image, Number(currentCapability.value?.supports?.image_reference?.max || 0)))
@@ -914,9 +928,11 @@ function historyPoster(job) {
 }
 function containWorkbenchScroll(event) {
   if (!event.deltaY || !(event.target instanceof Element)) return
-  const selector = 'textarea.el-textarea__inner, .prompt-rich-editor, .shot-list, .creation-panel, .shot-script, .center-stage, .material-pool, .selected-assets, .frame-picker-grid, .resizable-storyboard .storyboard-preview-pane'
+  const selector = 'textarea.el-textarea__inner, .prompt-rich-editor, .shot-list, .creation-panel, .shot-script, .center-stage, .creation-controls, .material-pool, .selected-assets, .frame-picker-grid, .resizable-storyboard .storyboard-preview-pane'
   let panel = event.target.closest(selector)
   while (panel && panel.scrollHeight <= panel.clientHeight) panel = panel.parentElement?.closest(selector)
+  // An embedded board also has workflow controls below the panels.
+  if (!panel && embedded.value) return
   // Keep wheel movement in the nearest scrollable workbench panel.
   event.preventDefault()
   if (panel) panel.scrollTop += event.deltaY
@@ -1339,6 +1355,7 @@ function loadShot(shot) {
   activeShotId.value = shot.id
   shotHistory.value = []
   shotHistoryShotId.value = shot.id
+  historyError.value = ''
   selectedHistoryJobId.value = null
   prompt.value = shot.prompt ?? ''
   promptDocument.value = shot.prompt_document || promptDocumentFor(prompt.value)
@@ -1376,7 +1393,9 @@ async function loadShotHistory(shot) {
   if (!shot?.id) return
   const shotId = Number(shot.id)
   const request = ++shotHistoryRevision
-  const isCurrent = () => !pollLifecycleStopped && request === shotHistoryRevision && Number(activeShotId.value) === shotId
+  historyReading.value = true
+  const isCurrent = () => !pollLifecycleStopped && workspaceSession === readSessionToken() &&
+    request === shotHistoryRevision && Number(activeShotId.value) === shotId
   try {
     const playbackId = Number(shot.playback_video_generation_id) || null
     const [result, videoResult, playbackResult] = await Promise.all([
@@ -1390,7 +1409,8 @@ async function loadShotHistory(shot) {
       playbackId ? videosAPI.get(playbackId).catch(() => null) : Promise.resolve(null),
     ])
     if (!isCurrent()) return
-    const jobs = (result || []).map(normalizeJob)
+    if (!Array.isArray(result) || !Array.isArray(videoResult?.items)) throw new Error('镜头记录不完整')
+    const jobs = result.map(normalizeJob)
     const currentVideo = (videoResult?.items || []).find(video => Number(shot.active_video_generation_id) > 0 && Number(video.id) === Number(shot.active_video_generation_id) && video.status === 'completed' && !!localVideoUrl(video))
     const playableVideo = currentVideo || (shot.playback_video_generation_id ? null : bestPlayableVideo(videoResult?.items))
     if (playableVideo) {
@@ -1411,7 +1431,12 @@ async function loadShotHistory(shot) {
         ? null : shotHistory.value.find(job => pendingPreviewStatuses.has(job.status))?.id ?? null
     }
     jobs.filter((job) => activeGenerationStatuses.has(job.status)).forEach((job) => poll(job.id))
-  } catch (error) { if (isCurrent()) ElMessage.warning(error?.message || '当前镜头的生成记录加载失败，请稍后刷新') }
+    historyError.value = ''
+  } catch {
+    if (isCurrent()) historyError.value = '本镜记录待确认，已暂停生成'
+  } finally {
+    if (request === shotHistoryRevision) historyReading.value = false
+  }
 }
 async function openShot(shot, { switching = false } = {}) {
   const revision = ++shotOpenRevision
@@ -1893,8 +1918,88 @@ async function upload(files) { for (const file of Array.from(files || [])) { try
 function notifyBalanceChanged() { window.dispatchEvent(new CustomEvent('lmd:balance-changed')) }
 function replacePolledJob(id, job) { const index = jobs.value.findIndex((item) => String(item.id) === String(id)); const historyIndex = shotHistory.value.findIndex((item) => String(item.id) === String(id)); if (index >= 0) jobs.value[index] = job; if (historyIndex >= 0) { shotHistory.value[historyIndex] = job; if (job.is_current) markCurrentHistoryJob(shotHistory.value, job.id) } syncPolledShotState(shots.value, job) }
 async function refreshUnknownJob(job) { try { const next = normalizeJob(await omniVideoAPI.get(job.id)); replacePolledJob(job.id, next); if (String(currentShot.value?.omni_job_id) === String(job.id)) currentShot.value.status = next.status; if (activeGenerationStatuses.has(next.status)) poll(next.id); else notifyBalanceChanged() } catch (error) { ElMessage.error(error.message || '状态刷新失败，请稍后重试') } }
-async function create(draftMode = false) { draftMode = draftMode === true; if (savingStoryboardCharacters.value) return; if (creating.value || hasActiveShotGeneration.value) return; creating.value = true; stagePhase.value = '保存镜头'; try { if (!model.value || !currentCapability.value || !prompt.value.trim()) throw new Error('请补齐当前视频创作模式所需的素材与模型能力'); if (draftMode) { const quote = await omniVideoAPI.quoteBilling({ model: model.value, duration: normalizeDuration(duration.value), resolution: '480p', aspect_ratio: aspectRatio.value, has_video_input: quoteHasVideoInput.value, has_audio: quoteHasAudioInput.value, draft_mode: true }); await ElMessageBox.confirm(`480p样片将单独预授权 ${Number(quote.amount).toFixed(2)} 积分，最终按真实用量结算；升级1080p或4K成片另行计费。`, '生成样片', { confirmButtonText: '确认生成并计费', cancelButtonText: '取消', type: 'warning' }); } await saveCurrentShot(false); stagePhase.value = '提交生成任务'; const optionalDramaId = Number(freeProjectId.value) || null; const res = await omniVideoAPI.create({ draft_mode: draftMode, ...(useStoryboardVoices.value ? { storyboard_voice_bindings: storyboardVoiceBindings.value } : {}), ...(isProjectMode.value ? { drama_id: projectDramaId.value, storyboard_id: currentShot.value.id } : { sequence_id: sequence.value.id, shot_id: currentShot.value.id, ...(optionalDramaId ? { drama_id: optionalDramaId } : {}) }), prompt: prompt.value, prompt_document: resolvedPromptDocument.value, asset_selection_policy: 'prompt_references', creation_mode: creationMode.value, model: model.value, aspect_ratio: aspectRatio.value, duration: normalizeDuration(duration.value), resolution: draftMode ? '480p' : resolution.value || '720p', upscale_resolution: draftMode ? null : upscaleResolution.value || null, target_fps: draftMode ? null : targetFps.value || null, audio_strategy: audioStrategy.value, keep_original_audio: keepOriginalAudio.value, audio_volume: audioVolume.value, audio_fade_seconds: audioFadeSeconds.value, assets: requestAssets.value.map((asset, index) => ({ asset_id: asset.id, alias: promptAssetFor(asset).alias, usage: asset.usage, role: asset.usage === 'primary' ? 'primary' : 'reference', ordinal: index + 1 })) }); if (draftMode) { notifyBalanceChanged(); await draftPanel.value?.refresh(); ElMessage.success('样片已提交，将独立归档'); return; } const status = res.status || 'processing'; const job = { id: res.omni_job_id, is_current: true, prompt: prompt.value, status, video_generation_id: res.video_generation_id, storyboard_id: isProjectMode.value ? currentShot.value.id : null, shot_id: isProjectMode.value ? null : currentShot.value.id, created_at: new Date().toISOString() }; jobs.value.unshift(job); shotHistory.value.unshift(job); markCurrentHistoryJob(shotHistory.value, job.id); selectedHistoryJobId.value = job.id; currentShot.value.omni_job_id = job.id; currentShot.value.status = status; notifyBalanceChanged(); stagePhase.value = status === 'sd2_waiting' ? '真人素材认证准备中，完成后自动生成' : '正在生成'; poll(job.id) } catch (error) { if (error !== 'cancel' && error !== 'close') ElMessage.error(error.message || '任务提交失败') } finally { creating.value = false } }
+function currentShotGuard() {
+  const shotId = currentShot.value?.id
+  const selection = shotSelectionRevision
+  return () => !pollLifecycleStopped && readSessionToken() === workspaceSession &&
+    selection === shotSelectionRevision && currentShot.value?.id === shotId
+}
+
+async function create(draftMode = false) {
+  draftMode = draftMode === true
+  if (savingStoryboardCharacters.value || !currentShot.value) return
+  if (creating.value || hasActiveShotGeneration.value) return; creating.value = true
+  const current = currentShotGuard()
+  stagePhase.value = '保存镜头'
+  try {
+    if (!model.value || !currentCapability.value || !prompt.value.trim()) throw new Error('请补齐当前视频创作模式所需的素材与模型能力')
+    if (draftMode) {
+      const quote = await omniVideoAPI.quoteBilling({
+        model: model.value, duration: normalizeDuration(duration.value), resolution: '480p', aspect_ratio: aspectRatio.value,
+        has_video_input: quoteHasVideoInput.value, has_audio: quoteHasAudioInput.value, draft_mode: true,
+      })
+      if (!current()) return
+      await ElMessageBox.confirm(
+        `480p样片将单独预授权 ${Number(quote.amount).toFixed(2)} 积分，最终按真实用量结算。升级1080p或4K成片另行计费。`,
+        '生成样片', { confirmButtonText: '确认生成并计费', cancelButtonText: '取消', type: 'warning' },
+      )
+    }
+    if (!current() || hasActiveShotGeneration.value) return
+    await saveCurrentShot(false)
+    if (!current() || hasActiveShotGeneration.value) return
+    stagePhase.value = '提交生成任务'
+    const optionalDramaId = Number(freeProjectId.value) || null
+    const submittedPrompt = prompt.value
+    const res = await omniVideoAPI.create({
+      draft_mode: draftMode,
+      ...(useStoryboardVoices.value ? { storyboard_voice_bindings: storyboardVoiceBindings.value } : {}),
+      ...(isProjectMode.value ? { drama_id: projectDramaId.value, storyboard_id: currentShot.value.id }
+        : { sequence_id: sequence.value.id, shot_id: currentShot.value.id, ...(optionalDramaId ? { drama_id: optionalDramaId } : {}) }),
+      prompt: submittedPrompt, prompt_document: resolvedPromptDocument.value, asset_selection_policy: 'prompt_references',
+      creation_mode: creationMode.value, model: model.value, aspect_ratio: aspectRatio.value, duration: normalizeDuration(duration.value),
+      resolution: draftMode ? '480p' : resolution.value || '720p', upscale_resolution: draftMode ? null : upscaleResolution.value || null,
+      target_fps: draftMode ? null : targetFps.value || null, audio_strategy: audioStrategy.value,
+      keep_original_audio: keepOriginalAudio.value, audio_volume: audioVolume.value, audio_fade_seconds: audioFadeSeconds.value,
+      assets: requestAssets.value.map((asset, index) => ({
+        asset_id: asset.id, alias: promptAssetFor(asset).alias, usage: asset.usage,
+        role: asset.usage === 'primary' ? 'primary' : 'reference', ordinal: index + 1,
+      })),
+    })
+    if (!current()) return
+    if (draftMode) {
+      notifyBalanceChanged()
+      await draftPanel.value?.refresh()
+      if (current()) ElMessage.success('样片已提交，将独立归档')
+      return
+    }
+    const status = res.status || 'processing'
+    const job = {
+      id: res.omni_job_id, is_current: true, prompt: submittedPrompt, status, video_generation_id: res.video_generation_id,
+      storyboard_id: isProjectMode.value ? currentShot.value.id : null, shot_id: isProjectMode.value ? null : currentShot.value.id,
+      created_at: new Date().toISOString(),
+    }
+    jobs.value.unshift(job)
+    shotHistory.value.unshift(job)
+    markCurrentHistoryJob(shotHistory.value, job.id)
+    selectedHistoryJobId.value = job.id
+    currentShot.value.omni_job_id = job.id
+    currentShot.value.status = status
+    notifyBalanceChanged()
+    stagePhase.value = status === 'sd2_waiting' ? '真人素材认证准备中，完成后自动生成' : '正在生成'
+    poll(job.id)
+  } catch (error) {
+    if (!current()) return
+    if (error?.code === 'SUBMISSION_UNCONFIRMED') historyError.value = '提交结果待确认，请核对本镜记录'
+    else if (error !== 'cancel' && error !== 'close') ElMessage.error(error.message || '任务提交失败')
+  } finally {
+    creating.value = false
+  }
+}
+const pollController = new AbortController()
+onBeforeUnmount(() => pollController.abort())
 async function poll(id) {
+  const token = readSessionToken()
+  const stopped = () => pollLifecycleStopped || readSessionToken() !== token
   if (!id || pollingJobIds.has(String(id))) return
   pollingJobIds.add(String(id))
   let failures = 0
@@ -1904,11 +2009,12 @@ async function poll(id) {
       // Do not keep a hidden browser tab issuing redundant status requests.
       await waitForVisiblePolling()
       if (pollLifecycleStopped) return
-      await new Promise((resolve) => setTimeout(resolve, 4000))
-      if (pollLifecycleStopped) return
+      await waitForNetwork(Math.min(30000, 4000 * 2 ** failures), pollController.signal).catch(() => {})
+      if (stopped()) return
+      if (offline()) { failures = 2; continue }
       try {
-        const data = await omniVideoAPI.get(id)
-        if (pollLifecycleStopped) return
+        const data = await omniVideoAPI.get(id, { networkPoll: true, timeout: 10000, signal: pollController.signal, errorHandledLocally: true })
+        if (stopped()) return
         const job = normalizeJob(data)
         failures = 0
         replacePolledJob(id, job)
@@ -1918,8 +2024,9 @@ async function poll(id) {
           currentShot.value.generation_error = job.error_msg
         }
         if (!activeGenerationStatuses.has(job.status)) { notifyBalanceChanged(); return }
-      } catch (_) {
-        failures += 1
+      } catch (error) {
+        if (stopped()) return
+        failures = isTransient(error) ? failures + 1 : 5
         const existing = jobs.value.find((item) => String(item.id) === String(id)) || shotHistory.value.find((item) => String(item.id) === String(id)) || { id }
         const retrying = failures >= 5 ? { ...existing, status: 'unknown', task_message: '状态连接暂不可用，请手动刷新状态', task_progress: null } : { ...existing, task_message: `状态连接暂不可用，正在重试（${failures}/5）`, task_progress: null }
         replacePolledJob(id, retrying)
@@ -1934,7 +2041,33 @@ async function poll(id) {
     }
   } finally { pollingJobIds.delete(String(id)) }
 }
-async function retry(job) { const key = String(job?.id || ''); if (!key || retryingJobIds.has(key) || hasActiveShotGeneration.value) return; retryingJobIds.add(key); try { const res = await omniVideoAPI.retry(job.id); const next = { id: res.omni_job_id, prompt: job.prompt, status: 'processing', video_generation_id: res.video_generation_id, storyboard_id: isProjectMode.value ? currentShot.value?.id : null, shot_id: isProjectMode.value ? null : currentShot.value?.id, created_at: new Date().toISOString() }; jobs.value.unshift(next); shotHistory.value.unshift(next); selectedHistoryJobId.value = next.id; currentShot.value.omni_job_id = next.id; currentShot.value.status = 'processing'; poll(next.id) } catch (error) { ElMessage.error(error?.message || '重试提交失败，请稍后重试') } finally { retryingJobIds.delete(key) } }
+async function retry(job) {
+  const key = String(job?.id || '')
+  if (!key || !currentShot.value || creating.value || retryingJobIds.has(key) || hasActiveShotGeneration.value) return
+  const current = currentShotGuard()
+  retryingJobIds.add(key)
+  try {
+    const res = await omniVideoAPI.retry(job.id)
+    if (!current()) return
+    const next = {
+      id: res.omni_job_id, prompt: job.prompt, status: res.status || 'processing', video_generation_id: res.video_generation_id,
+      storyboard_id: isProjectMode.value ? currentShot.value.id : null, shot_id: isProjectMode.value ? null : currentShot.value.id,
+      created_at: new Date().toISOString(),
+    }
+    jobs.value.unshift(next)
+    shotHistory.value.unshift(next)
+    selectedHistoryJobId.value = next.id
+    currentShot.value.omni_job_id = next.id
+    currentShot.value.status = next.status
+    poll(next.id)
+  } catch (error) {
+    if (!current()) return
+    if (error?.code === 'SUBMISSION_UNCONFIRMED') historyError.value = '提交结果待确认，请核对本镜记录'
+    else ElMessage.error(error?.message || '重试提交失败，请稍后重试')
+  } finally {
+    retryingJobIds.delete(key)
+  }
+}
 function downloadCurrentVideo() { if (!activeVideoUrl.value) return; const link = document.createElement('a'); link.href = activeVideoUrl.value; link.download = `local-mini-drama-${activeJob.value?.video_generation_id || currentShot.value?.id || 'storyboard'}.mp4`; document.body.appendChild(link); link.click(); link.remove() }
 async function saveResultAsAsset() { const job = activeJob.value; if (!job?.videoUrl || savedResultJobId.value === job.id) return; try { const generation = job.generation || job; const asset = await omniVideoAPI.createAsset({ drama_id: (isProjectMode.value ? projectDramaId.value : freeProjectId.value) || null, name: `成片 ${job.video_generation_id || job.id}`, type: 'video', url: generation.video_url || job.video_url || job.videoUrl, local_path: generation.local_path || job.local_path || null, source_type: 'omni_generation', video_gen_id: job.video_generation_id || null, processing_status: 'ready', metadata: { source_omni_job_id: job.id, source_video_generation_id: job.video_generation_id || null, resolution: generation.output_resolution || generation.resolution || null, fps: generation.output_fps || null, duration_ms: generation.output_duration_ms || null, upscale_resolution: generation.upscale_resolution || null, target_fps: generation.target_fps || null, postprocess_chain: generation.postprocess_chain || null } }); const item = { ...asset, alias: asset.name, usage: 'motion' }; assets.value.unshift(item); savedResultJobId.value = job.id; toggle(item); ElMessage.success('成片已加入素材库，并已选入当前镜头') } catch (error) { ElMessage.error(error.message || '加入素材库失败') } }
 async function extractFrame(position) { if (!canExtractFrames.value || extractingPosition.value) return; extractingPosition.value = position; try { const asset = await omniVideoAPI.extractVideoFrame(activeJob.value.video_generation_id, position); const item = { ...asset, alias: asset.name, usage: position === 'first' ? 'first_frame' : 'last_frame' }; assets.value.unshift(item); toggle(item); ElMessage.success(position === 'first' ? '首帧已提取到素材库，并设为当前镜头首帧' : '尾帧已提取到素材库，并设为当前镜头尾帧') } catch (error) { ElMessage.error(error.message || '提取视频帧失败') } finally { extractingPosition.value = '' } }
@@ -2000,9 +2133,44 @@ watch(() => route.hash, async hash => {
   else if (activeShotId.value) router.replace({ query: route.query, hash: `#sb-${activeShotId.value}` }).catch(() => {})
 })
 
-async function loadWorkspace() {
+async function recoverWorkspace(event) {
+  if (pollLifecycleStopped || workspaceSession !== readSessionToken() || offline()) return
+  const found = event.type === 'lmd:submission-found'
+  if (found && (!event.detail?.route?.startsWith('/omni-video-jobs') ||
+      (isProjectMode.value && Number(event.detail.dramaId) !== projectDramaId.value))) return
+  if (!found && workspaceError.value && workspaceReadFailed && !route.query.replay_generation_id) {
+    void loadWorkspace('reconnect')
+    return
+  }
+  if (!workspaceReady.value || !currentShot.value || reproductionMode.value || creating.value || historyReading.value) return
+  if (found || historyError.value || shotHistory.value.some(job => job.status === 'unknown')) {
+    await loadShotHistory(currentShot.value)
+  }
+}
+onMounted(() => {
+  window.addEventListener('lmd:network-restored', recoverWorkspace)
+  window.addEventListener('lmd:submission-found', recoverWorkspace)
+})
+onBeforeUnmount(() => {
+  window.removeEventListener('lmd:network-restored', recoverWorkspace)
+  window.removeEventListener('lmd:submission-found', recoverWorkspace)
+})
+
+async function getWorkspaceSequence(recovering) {
+  if (route.query.sequence_id) return omniVideoAPI.getSequence(route.query.sequence_id)
+  if (!recovering) return omniVideoAPI.defaultSequence()
+  // The legacy /default GET can create data. On reconnect look up the
+  // existing workspace without ever replaying that initialization request.
+  const sequences = await omniVideoAPI.listSequences()
+  const saved = sequences?.find(row => Number(row.is_default) === 1)
+  if (!saved) throw new Error('未查到原工作台，请确认后重新加载')
+  return omniVideoAPI.getSequence(saved.id)
+}
+
+async function loadWorkspace(source) {
   const version = ++workspaceVersion
-  const active = () => !pollLifecycleStopped && version === workspaceVersion
+  workspaceReadFailed = false
+  const active = () => !pollLifecycleStopped && version === workspaceVersion && workspaceSession === readSessionToken()
   workspaceReady.value = false
   workspaceError.value = ''
   try {
@@ -2056,7 +2224,7 @@ async function loadWorkspace() {
     dramaAPI.list({ page_size: 100 }, { timeout: 15000 }).then(result => {
       if (active()) projects.value = result?.items || result || []
     }).catch(() => { /* Project choices do not gate a standalone sequence. */ })
-    const sequenceRequest = route.query.sequence_id ? omniVideoAPI.getSequence(route.query.sequence_id) : omniVideoAPI.defaultSequence()
+    const sequenceRequest = getWorkspaceSequence(source === 'reconnect')
     const [media, caps, limits, seq] = await Promise.all([
       loadAllAssets({ scope: 'global', include_archived: 1 }), omniVideoAPI.capabilities(), omniVideoAPI.uploadLimits(), sequenceRequest,
     ])
@@ -2077,6 +2245,7 @@ async function loadWorkspace() {
   } catch (error) {
     if (active()) {
       activeShotId.value = null
+      workspaceReadFailed = isTransient(error)
       workspaceError.value = error.message || '全能创作工作台加载失败'
     }
   } finally {
@@ -2267,6 +2436,16 @@ defineExpose({ refreshProjectShots, refreshCollaboration })
 .omni-page.embedded.project-storyboard-page .selected-assets,
 .omni-page.embedded.project-storyboard-page .frame-picker-grid{overscroll-behavior-y:contain;scrollbar-gutter:stable}
 .creation-panel{display:flex;flex-direction:column}.creation-panel>*{flex-shrink:0}
+.creation-panel > .creation-controls {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 2px;
+  margin: -2px -2px 10px;
+  overscroll-behavior-y: contain;
+}
+.creation-panel > .creation-generate-dock { position: static; }
+.history-recovery { grid-column: 1 / -1; display: flex; align-items: center; flex-wrap: wrap; gap: 6px; font-size: 12px; line-height: 1.45; color: var(--text-secondary); }
 .materials-title.is-actions{display:grid;grid-template-columns:1fr 1fr;gap:6px;margin:12px 0 7px}.materials-title.is-actions .el-button{margin:0;width:100%;justify-content:center}
 .creation-generate-dock{position:sticky;bottom:0;z-index:12;display:grid;gap:8px;margin:auto -2px 0;padding:10px;border:1px solid #69655e;border-radius:8px;background:#181818f2;box-shadow:0 -6px 18px #0006;backdrop-filter:blur(8px)}.creation-generate-summary{display:flex;align-items:baseline;justify-content:space-between;gap:8px}.creation-generate-summary b{color:#f5f3ee;font-size:13px}.creation-generate-summary small{color:#c4c1ba;font-size:11px;white-space:nowrap}.creation-generate-actions{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.5fr);gap:7px}.creation-generate-actions .generate-button{margin:0!important;min-width:0}.project-storyboard-page .creation-generate-dock{bottom:-1px;background:#181f29f5;border-color:#3c4958}.project-storyboard-page .creation-generate-summary b{color:#f2f0ea}.project-storyboard-page .creation-generate-summary small{color:#aab4c0}@media(max-width:720px){.creation-generate-dock{position:sticky;bottom:0;margin-left:0;margin-right:0}.creation-generate-summary{align-items:flex-start;flex-direction:column;gap:3px}.creation-generate-summary small{white-space:normal}}
 @media(max-width:960px){.omni-page.embedded.project-storyboard-page{position:static!important;height:auto!important;min-height:0!important;overflow:visible!important}.omni-page.embedded.project-storyboard-page .workbench,.omni-page.embedded.is-reproduction .workbench{height:auto!important;min-height:520px}.reproduction-banner{align-items:stretch;flex-direction:column}.reproduction-banner>div:last-child{flex-wrap:wrap}}

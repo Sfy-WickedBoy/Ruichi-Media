@@ -9,7 +9,8 @@ const apis = moduleSourceUrl([
 const { imagesAPI, videosAPI, omniVideoAPI } = await import(apis)
 const { useCanvasStoryboardMedia } = await import(await browserModuleUrl(
   new URL('../src/composables/useCanvasStoryboardMedia.js', import.meta.url),
-  { vue: import.meta.resolve('vue'), '@/api/images': apis, '@/api/videos': apis, '@/api/omniVideo': apis, '@/utils/storyboardMedia': apis },
+  { vue: import.meta.resolve('vue'), '@/api/images': apis, '@/api/videos': apis, '@/api/omniVideo': apis, '@/utils/storyboardMedia': apis,
+    '@/utils/networkPolicy': new URL('../src/utils/networkPolicy.js', import.meta.url).href },
 ))
 
 test('long episodes limit concurrency, deduplicate shots and retain each successful half of a media read', async () => {
@@ -40,6 +41,13 @@ test('long episodes limit concurrency, deduplicate shots and retain each success
   assert.equal(media.videosBySbId.value[2][0].kind, 'video')
   assert.equal(media.imagesBySbId.value[59], undefined)
   assert.equal(media.mediaLoading.value, false)
+  assert.equal(media.mediaIncomplete.value, true)
+  imagesAPI.list = async () => { throw new Error('gateway unavailable') }
+  videosAPI.list = async () => ({ items: [] })
+  assert.equal(await media.loadForStoryboards([{ id: 1 }]), false)
+  assert.equal(media.imagesBySbId.value[1][0].kind, 'image')
+  assert.equal(await media.loadForStoryboards([{ id: 1 }], { includeImages: false }), true)
+  assert.equal(media.imagesBySbId.value[1][0].kind, 'image')
 })
 
 test('switching episodes cancels both media and asset reads and discards late results', async () => {
@@ -91,4 +99,18 @@ test('canvas loads only explicitly referenced assets and tolerates a missing one
   ])
   assert.deepEqual(calls, [1, 2, 3, 4, 5])
   assert.deepEqual(media.universalAssets.value.map(item => item.id), [1, 3, 4, 5])
+})
+
+test('universal assets survive transient failures but never a permission loss or a removed reference', async () => {
+  const media = useCanvasStoryboardMedia()
+  const board = assets => [{ id: 7, creation_mode: 'universal', assets }]
+  imagesAPI.list = videosAPI.list = async () => ({ items: [] })
+  omniVideoAPI.getAsset = async id => ({ id })
+  assert.equal(await media.loadForStoryboards(board([1, 2, 3])), true)
+  omniVideoAPI.getAsset = async id => { throw { response: { status: id === 2 ? 502 : 403 } } }
+  assert.equal(await media.loadForStoryboards(board([1, 2])), false)
+  assert.deepEqual(media.universalAssets.value.map(item => item.id), [2])
+  omniVideoAPI.getAsset = async id => ({ id })
+  assert.equal(await media.loadForStoryboards(board([2])), true)
+  assert.equal(media.mediaIncomplete.value, false)
 })
