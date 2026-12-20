@@ -1,0 +1,156 @@
+#!/usr/bin/env bash
+# Opt-in TLS vhost on the existing HTTPS gateway. No port or network changes.
+set -euo pipefail
+umask 077
+base="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")" && pwd)"
+host=drama.richbest.cn
+box=avatar-proxy-api-gateway-1
+target=/etc/nginx/conf.d/minidrama-tls.conf
+cert="/etc/letsencrypt/live/$host/fullchain.pem"
+marker='# managed by RichiDrama ensure-prod-https'
+mode=${1:-}
+fail() { echo "RichiDrama HTTPS: $*" >&2; exit 1; }
+case "$mode" in
+  --stage|--issue|--test-renewal|--apply|--check|--ensure) ;;
+  *) fail 'Expected --stage, --issue, --test-renewal, --apply, --check or --ensure' ;;
+esac
+[[ $EUID == 0 ]] || fail 'Root is required on the gateway host.'
+exec 9>/run/lock/minidrama-tls.lock
+flock -w 60 9 || fail 'Another HTTPS operation is in progress.'
+hook="$base/https-acme-hook"
+renew=(renew --cert-name "$host" --non-interactive --no-random-sleep-on-renew)
+case "$mode" in
+  --stage|--issue)
+    "$base/install-prod-ingress" --check
+    [[ ! -e "$cert" ]] || fail 'Existing certificate: use the renewal path.'
+    args=(certonly --cert-name "$host" -d "$host" --non-interactive --manual
+          --preferred-challenges http --key-type ecdsa
+          --manual-auth-hook "$hook auth" --manual-cleanup-hook "$hook cleanup")
+    if [[ "$mode" == --stage ]]; then args+=(--dry-run); fi
+    exec certbot "${args[@]}"
+    ;;
+  --test-renewal)
+    "$base/install-prod-ingress" --check
+    exec certbot "${renew[@]}" --dry-run
+    ;;
+esac
+
+[[ -s "$cert" ]] || fail 'No site certificate. Issue it explicitly first.'
+# Called by the existing ingress service only on hosts that opted into HTTPS.
+# Leave the live gateway in place if renewal is temporarily unavailable.
+renew_failed=0
+if [[ "$mode" == --ensure ]] && ! openssl x509 -in "$cert" -checkend 2592000 -noout >/dev/null; then
+  stamp=/run/lock/minidrama-tls-renew-attempt
+  last=$(stat -c %Y "$stamp" 2>/dev/null || echo 0)
+  if (( $(date +%s) - last >= 43200 )); then
+    touch "$stamp"
+    if ! timeout 240s certbot "${renew[@]}"; then renew_failed=1; fi
+  fi
+fi
+expected=$(openssl x509 -in "$cert" -noout -fingerprint -sha256)
+[[ -n "$expected" ]] || fail 'Unreadable certificate.'
+openssl x509 -in "$cert" -noout -ext subjectAltName | grep -Fq "DNS:$host" || fail 'Wrong certificate.'
+docker exec "$box" test -s "$cert" || fail 'Read-only certificate mount unavailable.'
+
+work="$(mktemp -d)"
+rollback=0
+# ShellCheck 0.9 cannot follow the EXIT trap into these two handlers.
+# shellcheck disable=SC2317
+cleanup() {
+  local rc=$?
+  trap - EXIT
+  if (( rollback )); then
+    if restore; then
+      echo 'Previous RichiDrama vhost state restored.' >&2
+    else
+      echo 'ERROR: unable to restore the previous RichiDrama vhost.' >&2
+      rc=1
+    fi
+  fi
+  rm -f "$work/new" "$work/before" "$work/check"
+  rmdir "$work"
+  exit "$rc"
+}
+trap cleanup EXIT
+node "$base/render-https-ingress.cjs" --gateway > "$work/new"
+grep -Fxq "$marker" "$work/new" || fail 'Invalid gateway template.'
+docker exec "$box" sh -ec 'test ! -L "$1" && { test ! -e "$1" || test -f "$1"; }' sh "$target"
+existing=0
+if docker exec "$box" test -f "$target"; then
+  docker exec "$box" cat "$target" > "$work/before"
+  [[ "$(head -n 1 "$work/before")" == "$marker" ]] || fail 'Refusing to replace an unmanaged vhost.'
+  existing=1
+fi
+
+# Probe the local SNI endpoint with normal CA and hostname validation. A healthy
+# application reached on a different vhost must not satisfy this test.
+healthy() {
+  local active presented ready
+  active=$(docker inspect -f '{{index .Config.Labels "com.richidrama.revision"}}' local-minidrama) || return 1
+  [[ "$active" =~ ^[0-9a-f]{40}$ ]] || return 1
+  # Read the entire TLS diagnostic stream, even after decoding the first cert.
+  # A closed pipe must not make a successful handshake look like an outage.
+  presented=$(timeout 6s openssl s_client -connect 127.0.0.1:443 -servername "$host" </dev/null 2>/dev/null |
+    { openssl x509 -noout -fingerprint -sha256 2>/dev/null && cat >/dev/null; }) || return 1
+  [[ "$presented" == "$expected" ]] || return 1
+  ready=$(curl --noproxy '*' --resolve "$host:443:127.0.0.1" -fsS --max-time 8 "https://$host/ready") || return 1
+  node -e 'const r=JSON.parse(process.argv[1]);process.exit(r.revision===process.argv[2]&&r.status==="ready"&&r.checks?.database&&r.checks?.frontend?0:1)' "$ready" "$active"
+}
+synced() {
+  [[ "$existing" == 1 ]] && cmp -s "$work/new" "$work/before"
+}
+included() {
+  docker exec "$box" nginx -T 2>/dev/null | awk -v name="$target:" '
+    $1=="#" && $2=="configuration" && $3=="file" && $4==name {n++}
+    END {exit (n==1?0:1)}'
+}
+if synced && included && healthy; then
+  echo "HTTPS ready for $host."
+  exit "$renew_failed"
+fi
+[[ "$mode" != --check ]] || fail 'HTTPS configuration, certificate or readiness mismatch.'
+# Never reload a working site because only the application is temporarily down.
+docker exec "$box" wget -T 6 -qO- --header="Host: $host" http://host.docker.internal:10588/ready |
+  grep -F '"status":"ready"' >/dev/null || fail 'Application is not ready through the gateway.'
+if [[ "$existing" == 1 ]] && ! synced; then
+  mkdir -p /var/backups/minidrama-ingress
+  install -m 0600 "$work/before" "/var/backups/minidrama-ingress/minidrama-tls.conf.$(date +%s%N)"
+fi
+
+write_conf() {
+  docker exec -i "$box" sh -ec '
+    temp=$(mktemp /etc/nginx/conf.d/.minidrama-tls.XXXXXX)
+    trap "rm -f \"$temp\"" EXIT
+    cat > "$temp"
+    chmod 0644 "$temp"
+    mv -f "$temp" "$1"
+  ' sh "$target" < "$1"
+}
+
+# shellcheck disable=SC2317
+restore() {
+  if [[ "$existing" == 1 ]]; then
+    write_conf "$work/before" || return 1
+  else
+    docker exec "$box" sh -ec 'test "$(head -n 1 "$1")" = "$2" && rm -f "$1"' sh "$target" "$marker" || return 1
+  fi
+  if (( rollback == 2 )); then
+    docker exec "$box" nginx -t && docker exec "$box" nginx -s reload
+  fi
+}
+write_conf "$work/new"
+rollback=1
+docker exec "$box" nginx -t > "$work/check" 2>&1 || fail 'Gateway syntax check failed.'
+if grep -Fi 'conflicting server name' "$work/check" | grep -Fq "$host"; then fail 'Duplicate HTTPS site.'; fi
+included || fail 'Gateway did not include the new site.'
+rollback=2
+docker exec "$box" nginx -s reload
+for _ in {1..10}; do
+  if healthy; then
+    rollback=0
+    echo "HTTPS ready for $host after graceful reload."
+    exit "$renew_failed"
+  fi
+  sleep 1
+done
+fail 'Certificate or application readiness check failed.'

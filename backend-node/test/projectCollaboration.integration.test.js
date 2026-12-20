@@ -83,14 +83,25 @@ test('project HTTP permissions, concurrent text, copies and restart persistence'
   const read = await request(editor.token, 'GET', `${prefix}/collaboration/text?kind=dramas&id=${id}&field=description`);
   assert.equal(read.status, 200);
   const initial = read.body.data;
-  const connect = async token => {
+  const previousHttpsOrigin = process.env.MINIDRAMA_HTTPS_ORIGIN;
+  t.after(() => {
+    if (previousHttpsOrigin === undefined) delete process.env.MINIDRAMA_HTTPS_ORIGIN;
+    else process.env.MINIDRAMA_HTTPS_ORIGIN = previousHttpsOrigin;
+  });
+  const https = 'https://' + new URL(base).host;
+  process.env.MINIDRAMA_HTTPS_ORIGIN = https;
+  const connect = async (token, secure = false, origin = secure ? https : new URL(base).origin) => {
     const socketUrl = base.replace(/^http/, 'ws') + `${prefix}/collaboration/socket`;
-    const socket = new WebSocket(socketUrl, { origin: new URL(base).origin, headers: { cookie: `lmd_session=${encodeURIComponent(token)}` } });
+    const cookie = secure
+      ? `lmd_session=${encodeURIComponent(stranger.token)}; __Host-lmd_session=${encodeURIComponent(token)}`
+      : `lmd_session=${encodeURIComponent(token)}`;
+    const socket = new WebSocket(socketUrl, { origin, headers: { cookie, 'x-forwarded-proto': secure ? 'https' : 'http' } });
     await once(socket, 'open');
     return socket;
   };
   const ownerSocket = await connect(owner.token);
-  const editorSocket = await connect(editor.token);
+  await assert.rejects(connect(editor.token, true, new URL(base).origin), /403/);
+  const editorSocket = await connect(editor.token, true);
   assert.equal(infos.filter(item => item.message === 'project collaboration socket connected').length, 2);
   const sendText = (socket, input, type = 'text_update') => new Promise((resolve, reject) => {
     const requestId = crypto.randomUUID();

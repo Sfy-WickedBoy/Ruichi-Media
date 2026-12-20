@@ -2,6 +2,7 @@ const express = require('express');
 const response = require('../response');
 const { getActiveProfile } = require('../config');
 const jobs = require('../services/seedAudioService');
+const { dedicatedHttpsOrigin } = require('../services/authService');
 
 const loopbackPeers = new Set(['127.0.0.1', '::1', '::ffff:127.0.0.1']);
 const loopbackHost = /^(?:localhost|127\.0\.0\.1|\[::1\])(?::(\d{1,5}))?$/i;
@@ -40,7 +41,9 @@ function isAvailable(req) {
   const fetchSite = req.get('sec-fetch-site');
   if (fetchSite && fetchSite !== 'same-origin' && (req.method === 'POST' || fetchSite !== 'none')) return false;
   const origin = req.get('origin');
-  return req.method === 'POST' ? origin === endpoint.origin : origin === undefined || origin === endpoint.origin;
+  // The configured host and all console permission checks above still apply.
+  const expected = dedicatedHttpsOrigin(req) || endpoint.origin;
+  return req.method === 'POST' ? origin === expected : origin === undefined || origin === expected;
 }
 
 module.exports = (db, log, cfg) => {

@@ -323,13 +323,14 @@ test('Seed Audio sends a credential-free CONNECT to the explicit proxy and class
 });
 
 test('production Seed Audio requires the configured origin and console account, then uses the environment key and retains the published rate', async (t) => {
-  const envNames = ['MINIDRAMA_PROFILE', 'SEED_AUDIO_API_KEY', 'SEED_AUDIO_PUBLIC_ORIGIN'];
+  const envNames = ['MINIDRAMA_PROFILE', 'SEED_AUDIO_API_KEY', 'SEED_AUDIO_PUBLIC_ORIGIN', 'MINIDRAMA_HTTPS_ORIGIN'];
   const originalEnv = envNames.map((name) => process.env[name]);
   const apiKey = 'synthetic-production-seed-audio-key';
   const origin = 'http://drama.richbest.cn';
   process.env.MINIDRAMA_PROFILE = 'prod';
   delete process.env.SEED_AUDIO_API_KEY;
   process.env.SEED_AUDIO_PUBLIC_ORIGIN = origin;
+  delete process.env.MINIDRAMA_HTTPS_ORIGIN;
   loadConfig();
 
   const temp = mkdtempSync(path.join(tmpdir(), 'richidrama-seed-audio-prod-'));
@@ -420,6 +421,14 @@ test('production Seed Audio requires the configured origin and console account, 
   assert.equal((await submit({ headers: { ...browserHeaders, origin: 'http://other.invalid' } })).status, 403);
   assert.equal((await submit({ headers: { ...browserHeaders, host: 'wrong.invalid' } })).status, 403);
   assert.equal((await submit({ headers: { ...browserHeaders, 'sec-fetch-site': 'cross-site' } })).status, 403);
+  const https = { ...browserHeaders, origin: 'https://drama.richbest.cn', 'x-forwarded-proto': 'https' };
+  assert.equal((await submit({ headers: https })).status, 403);
+  process.env.MINIDRAMA_HTTPS_ORIGIN = https.origin;
+  assert.equal((await submit({ headers: { ...https, origin } })).status, 403);
+  assert.equal((await submit({ headers: { ...https, origin: 'https://other.invalid' } })).status, 403);
+  assert.equal((await submit({ headers: https, session: creatorSession })).status, 403);
+  assert.equal((await submit({ headers: { ...https, 'x-forwarded-proto': 'http' } })).status, 403);
+  assert.deepEqual((await call('GET', '/config', { headers: https })).data, configuration.data);
   assert.equal(sendMock.mock.callCount(), 0);
   assert.equal((await call('PUT', '/config', { body: { api_key: 'synthetic-replacement-key' } })).status, 404);
 
@@ -433,6 +442,7 @@ test('production Seed Audio requires the configured origin and console account, 
   }
   const persisted = db.prepare('SELECT status,key_updated_at,local_path FROM seed_audio_jobs WHERE id=?').get(id);
   assert.equal(persisted.status, 'completed');
+  assert.equal((await submit({ headers: https })).data.id, id);
   assert.match(persisted.key_updated_at, /^env:[a-f0-9]{64}$/);
   assert.deepEqual(readFileSync(path.resolve(cfg.storage.local_path, persisted.local_path)), audio);
   assert.equal(db.prepare('SELECT api_key FROM seed_audio_local_config WHERE id=1').get().api_key, legacyKey);

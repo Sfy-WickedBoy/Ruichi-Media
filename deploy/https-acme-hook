@@ -1,0 +1,40 @@
+#!/usr/bin/env bash
+# Certbot HTTP-01 hook. Publish one challenge inside the HTTP gateway only.
+set -euo pipefail
+domain=drama.richbest.cn
+box=lens-rhyme-nginx-1
+[[ "${CERTBOT_DOMAIN:-}" == "$domain" ]] || exit 2
+[[ "${CERTBOT_TOKEN:-}" =~ ^[a-zA-Z0-9_-]{22,128}$ ]] || exit 2
+[[ "${CERTBOT_VALIDATION:-}" == "$CERTBOT_TOKEN."* && "$CERTBOT_VALIDATION" =~ ^[a-zA-Z0-9_-]+\.[a-zA-Z0-9_-]{22,128}$ ]] || exit 2
+
+case "${1:-}" in
+  auth|cleanup) ;;
+  *) echo 'Usage: https-acme-hook auth|cleanup' >&2; exit 2 ;;
+esac
+
+# The validation value is public. No private key or account file is copied.
+docker exec -i "$box" sh -eu -s -- "$1" "$CERTBOT_TOKEN" "$CERTBOT_VALIDATION" <<'HOOK'
+dir=/var/www/minidrama-acme/.well-known/acme-challenge
+file="$dir/$2"
+if [ "$1" = auth ]; then
+    umask 022
+    mkdir -p "$dir"
+    [ "$(readlink -f "$dir")" = "$dir" ]
+    [ ! -L "$file" ]
+    (set -C; printf '%s' "$3" > "$file")
+elif [ -f "$file" ]; then
+    [ ! -L "$file" ] && [ "$(readlink -f "$file")" = "$file" ] || exit 2
+    [ "$(cat "$file")" = "$3" ] || exit 2
+    rm -f "$file"
+fi
+HOOK
+
+if [[ "$1" == auth ]]; then
+    served=$(curl --noproxy '*' --resolve "$domain:80:127.0.0.1" --max-time 8 -fsS \
+        "http://$domain/.well-known/acme-challenge/$CERTBOT_TOKEN") || served=''
+    if [[ "$served" != "$CERTBOT_VALIDATION" ]]; then
+        "$0" cleanup
+        echo 'HTTP-01 self-check failed for the RichiDrama gateway.' >&2
+        exit 1
+    fi
+fi

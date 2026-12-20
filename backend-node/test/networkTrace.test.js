@@ -6,7 +6,7 @@ const { once } = require('node:events');
 const http = require('node:http');
 const express = require('express');
 const requestTrace = require('../src/middleware/requestTrace');
-const { render } = require('../../deploy/render-https-ingress.cjs');
+const { render, renderGateway } = require('../../deploy/render-https-ingress.cjs');
 const fs = require('node:fs');
 const path = require('node:path');
 
@@ -65,4 +65,23 @@ test('ingress keeps HTTP available by default and only redirects with explicit T
   assert.match(redirect, /location ~ \^\/\(health\|ready\)\$/);
   assert.throws(() => render(source, '/etc/../file', '/key'));
   assert.throws(() => render(source, '/cert; return 502', '/key'));
+});
+
+test('separate TLS gateway keeps the HTTP site, request IDs, streaming and upload authorization intact', () => {
+  const source = fs.readFileSync(path.join(__dirname, '../../deploy/nginx-drama-richbest.conf'), 'utf8');
+  const tls = renderGateway(source);
+  assert.equal(renderGateway(source.replace(/\r?\n/g, '\r\n')), tls);
+  assert.match(source, /location \^~ \/\.well-known\/acme-challenge\/ \{[\s\S]*?root \/var\/www\/minidrama-acme;[\s\S]*?try_files \$uri =404;/);
+  assert.doesNotMatch(source, /listen 443|http2 on|return 308/);
+  assert.doesNotMatch(tls, /listen 80|default_server|return 308|api\.richbest\.cn|minidrama-app:5679/);
+  assert.equal(tls.match(/server_name drama\.richbest\.cn;/g).length, 1);
+  assert.equal(tls.match(/listen 443 ssl;/g).length, 1);
+  assert.match(tls, /http2 on;/);
+  for (const file of ['fullchain.pem', 'privkey.pem']) assert.ok(tls.includes('/etc/letsencrypt/live/drama.richbest.cn/' + file + ';'));
+  assert.equal(tls.match(/proxy_pass http:\/\/host\.docker\.internal:10588/g).length, source.match(/proxy_pass http:/g).length);
+  assert.match(tls, /location = \/internal-upscale-upload-auth \{[^}]*proxy_set_header X-Forwarded-Proto \$scheme;/);
+  assert.match(tls, /location \/api\/ \{[^}]*proxy_set_header Upgrade \$http_upgrade;[^}]*proxy_set_header X-Forwarded-Proto \$scheme;/);
+  assert.match(tls, /location \^~ \/api\/v1\/media\/upload-sessions\/ \{[^}]*client_max_body_size 3m;/);
+  assert.match(tls, /proxy_next_upstream off;/);
+  assert.throws(() => renderGateway(source.replace('server_name drama.richbest.cn;', 'server_name other.invalid;')));
 });

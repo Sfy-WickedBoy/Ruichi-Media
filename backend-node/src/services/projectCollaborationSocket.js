@@ -52,8 +52,9 @@ function attach(server, db, log) {
     try {
       const origin = new URL(req.headers.origin);
       if (origin.host !== req.headers.host) throw new Error('来源无效');
-      const rawCookie = String(req.headers.cookie || '').split(';').map(part => part.trim()).find(part => part.startsWith('lmd_session='));
-      const credential = rawCookie ? decodeURIComponent(rawCookie.slice('lmd_session='.length)) : '';
+      const secureOrigin = auth.dedicatedHttpsOrigin(req);
+      if (secureOrigin && origin.origin !== secureOrigin) throw new Error('来源无效');
+      const credential = auth.readSessionCookie(req);
       const user = auth.authenticate(db, credential);
       const permission = access.requireAccess(db, match[1], user.id);
       if (!permission.collaboration_enabled || user.must_change_password) throw new Error('协作不可用');

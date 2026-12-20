@@ -14,6 +14,7 @@ else
   # timer runs the managed copy, not the checkout working tree, so a manual
   # `git checkout` in the checkout can no longer swap the backup logic.
   FILES=(lib.sh preview-deploy preview-remove preview-show preview-cleanup release-deploy release-rollback install-prod-ingress prune-release-backlog backup-data.sh restore-data.sh nginx-preview-vhost.conf nginx-drama-richbest.conf)
+  FILES+=(render-https-ingress.cjs ensure-prod-https https-acme-hook)
   COMMANDS=(preview-deploy preview-remove preview-show preview-cleanup release-deploy release-rollback install-prod-ingress prune-release-backlog)
 fi
 mkdir -p "$TARGET"

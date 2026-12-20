@@ -7,12 +7,6 @@ const PASSWORD_CHANGE_ALLOWED_PATHS = new Set([
   '/api/v1/auth/me', '/api/v1/auth/change-password', '/api/v1/auth/logout', '/api/v1/auth/session-cookie',
 ]);
 
-function readCookie(req, name) {
-  const encoded = String(req.headers.cookie || '').split(';').map((part) => part.trim()).find((part) => part.startsWith(`${name}=`));
-  if (!encoded) return null;
-  try { return decodeURIComponent(encoded.slice(name.length + 1)); } catch (_) { return null; }
-}
-
 function requireAuth(db) {
   return (req, res, next) => {
     const raw = req.headers.authorization || '';
@@ -22,7 +16,7 @@ function requireAuth(db) {
     // Authorization headers before the app ever sees them).
     const bearerToken = match?.[1] || null;
     const headerToken = req.headers['x-lmd-session'] || null;
-    const cookieToken = readCookie(req, 'lmd_session');
+    const cookieToken = authService.readSessionCookie(req);
     const token = bearerToken || headerToken || cookieToken;
     const credentialSource = bearerToken ? 'bearer' : headerToken ? 'x-lmd-session' : cookieToken ? 'cookie' : 'none';
     const credentialFingerprint = token

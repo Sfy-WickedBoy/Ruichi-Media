@@ -1,4 +1,5 @@
 const response = require('../response');
+const { clearSessionCookie } = require('../services/authService');
 const { createEmailService } = require('../services/emailService');
 const { createPasswordRecoveryService } = require('../services/passwordRecoveryService');
 
@@ -22,7 +23,7 @@ module.exports = function passwordRecoveryRoutes(db) {
     }),
     resetConfirm: guard((req, res) => {
       service.confirm({ purpose: 'reset', email: req.body?.email, code: req.body?.code, newPassword: req.body?.new_password });
-      res.clearCookie('lmd_session', { path: '/' });
+      clearSessionCookie(req, res);
       response.success(res, { message: '密码已重置，请重新登录' });
     }),
     bindCode: guard(async (req, res) => {

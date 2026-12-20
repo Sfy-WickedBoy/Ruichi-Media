@@ -86,9 +86,38 @@ function ensureBootstrapAdmin(db, log) {
 }
 
 function requestUsesHttps(req) {
-  if (req?.secure || req?.protocol === 'https') return true;
+  if (req?.secure || req?.protocol === 'https' || req?.socket?.encrypted) return true;
   const forwarded = String(req?.headers?.['x-forwarded-proto'] || '').split(',')[0].trim().toLowerCase();
   return forwarded === 'https';
+}
+
+// Cookies are shared between schemes, while the SPA's token and drafts are
+// origin-scoped. Opt in only for an explicitly configured second HTTPS site.
+function dedicatedHttpsOrigin(req) {
+  const configured = process.env.MINIDRAMA_HTTPS_ORIGIN;
+  if (!configured || !requestUsesHttps(req)) return null;
+  try {
+    const url = new URL(configured);
+    if (url.protocol !== 'https:' || url.origin !== configured || url.host !== req.headers.host?.toLowerCase()) return null;
+    return url.origin;
+  } catch (_) { return null; }
+}
+
+function sessionCookieName(req) {
+  return dedicatedHttpsOrigin(req) ? '__Host-lmd_session' : 'lmd_session';
+}
+
+function readSessionCookie(req) {
+  const prefix = sessionCookieName(req) + '=';
+  const encoded = String(req.headers.cookie || '').split(';').map(part => part.trim()).find(part => part.startsWith(prefix));
+  if (!encoded) return null;
+  try { return decodeURIComponent(encoded.slice(prefix.length)); } catch (_) { return null; }
+}
+
+function clearSessionCookie(req, res) {
+  const name = sessionCookieName(req);
+  // A browser only accepts a deletion of a __Host- cookie with Secure and Path=/.
+  res.clearCookie(name, name.startsWith('__Host-') ? { path: '/', secure: true, httpOnly: true } : { path: '/' });
 }
 
 function sessionCookieOptions(req) {
@@ -98,7 +127,7 @@ function sessionCookieOptions(req) {
   // this HttpOnly cookie instead, so a direct HTTP deployment must not receive
   // a Secure-only cookie that the browser will silently discard.
   const configuredSecure = process.env.AUTH_COOKIE_SECURE;
-  const secure = normalizedSameSite === 'none'
+  const secure = normalizedSameSite === 'none' || dedicatedHttpsOrigin(req)
     ? true
     : configuredSecure === 'true'
       ? true
@@ -258,4 +287,4 @@ function updateUser(db, id, input) {
   db.prepare(`UPDATE users SET ${updates.join(', ')}, updated_at = ? WHERE id = ?`).run(...params);
   return db.prepare('SELECT * FROM users WHERE id = ?').get(id);
 }
-module.exports = { verifyPassword, validateNewPassword, replacePassword, validateRuntimeSecurity, ensureBootstrapAdmin, sessionCookieOptions, login, register, authenticate, createUser, updateUser, changePassword, changeUsername, changeDisplayName, issueSession, publicUser, jwtSecret };
+module.exports = { verifyPassword, validateNewPassword, replacePassword, validateRuntimeSecurity, ensureBootstrapAdmin, dedicatedHttpsOrigin, sessionCookieName, sessionCookieOptions, readSessionCookie, clearSessionCookie, login, register, authenticate, createUser, updateUser, changePassword, changeUsername, changeDisplayName, issueSession, publicUser, jwtSecret };

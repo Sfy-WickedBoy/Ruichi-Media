@@ -34,9 +34,25 @@ function render(source, cert, key, redirect = false) {
   return source.replace('    listen 80;', tls) + redirectServer;
 }
 
+// The shared 443 gateway has its own Docker network and a read-only certificate
+// mount. Keep the HTTP ingress and all other virtual hosts untouched.
+function renderGateway(source) {
+  const live = '/etc/letsencrypt/live/drama.richbest.cn/';
+  const dual = render(source.replace(/\r\n/g, '\n'), live + 'fullchain.pem', live + 'privkey.pem');
+  const start = dual.indexOf('map $http_x_request_id');
+  if (start < 0 || !dual.includes('server_name drama.richbest.cn;') || !dual.includes('proxy_pass http://minidrama-app:5679;')) {
+    throw new Error('Unexpected RichiDrama gateway template');
+  }
+  return '# managed by RichiDrama ensure-prod-https\n' + dual.slice(start)
+    .replace('    listen 80;\n    listen 443 ssl http2;', '    listen 443 ssl;\n    http2 on;')
+    .replaceAll('http://minidrama-app:5679', 'http://host.docker.internal:10588')
+    .replaceAll('proxy_set_header Host $http_host;', 'proxy_set_header Host $host;');
+}
+
 if (require.main === module) {
   const [cert, key, flag] = process.argv.slice(2);
   if (flag && flag !== '--redirect') throw new Error('Only --redirect is supported');
-  process.stdout.write(render(fs.readFileSync(path.join(__dirname, 'nginx-drama-richbest.conf'), 'utf8'), cert, key, !!flag));
+  const source = fs.readFileSync(path.join(__dirname, 'nginx-drama-richbest.conf'), 'utf8').replace(/\r\n/g, '\n');
+  process.stdout.write(cert === '--gateway' && !key ? renderGateway(source) : render(source, cert, key, !!flag));
 }
-module.exports = { render };
+module.exports = { render, renderGateway };
