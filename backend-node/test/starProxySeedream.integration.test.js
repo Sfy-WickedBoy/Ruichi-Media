@@ -121,7 +121,7 @@ test('Star Proxy uses the selected project, authenticates, quotes, generates, re
     let actor = f.admin;
     async function generate(model, refs, response, expectedStatus = 'completed') {
       mode = response;
-      const body = { drama_id: project.id, model, reference_images: refs, size: '1740x1500', prompt: 'Teal square', user: 'ignore-client',
+      const body = { drama_id: project.id, model, reference_images: refs, size: '1740x1500', prompt: 'Teal square', user: 'ignore-client', safety_identifier: 'ignore-client',
         ...(model === standard ? { service_type: 'storyboard_image' } : {}), idempotency_key: randomUUID() };
       const n = calls.length;
       const created = await post('/images', body, 201);
@@ -135,7 +135,8 @@ test('Star Proxy uses the selected project, authenticates, quotes, generates, re
       assert.equal((await post('/images', body, 200)).id, created.id);
       assert.equal(calls.length, n + 1);
       const request = calls.at(-1);
-      assert.equal(request.body.user, hashUserId(actor.id));
+      assert.equal(request.body.safety_identifier, hashUserId(actor.id));
+      assert.equal(request.body.user, undefined);
       assert.ok(request.key);
       assert.equal(request.body.image?.length || 0, refs.length);
       const id = f.db.prepare('SELECT billing_authorization_id FROM image_generations WHERE id=?').get(created.id).billing_authorization_id;
@@ -177,7 +178,7 @@ test('Star Proxy uses the selected project, authenticates, quotes, generates, re
     session = (await f.request('POST', '/auth/login', { username: actor.username, password: 'fixture-password' }, null, { 'X-Request-ID': randomUUID() })).cookie;
     project = await post('/dramas', { title: 'Second user' });
     await generate(standard, [], 'success');
-    assert.notEqual(calls.at(-1).body.user, calls[0].body.user);
+    assert.notEqual(calls.at(-1).body.safety_identifier, calls[0].body.safety_identifier);
     session = login.cookie;
     assert.equal(new Set(calls.map(r => r.key)).size, 8);
     assert.ok(keys.every(key => key === 'Bearer chosen-project-key'));

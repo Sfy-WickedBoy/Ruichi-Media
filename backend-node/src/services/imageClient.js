@@ -1458,10 +1458,9 @@ async function callRichbestImageApi(db, config, log, opts) {
   }
   const billing = require('./billingService');
   let dispatchId = opts.billing_authorization_id;
+  prepared.body.safety_identifier = hashUserId(relayAuthorization?.user_id ?? opts.ownerUserId);
   if (relayAuthorization) {
     if (refs.length !== rawRefs.length) throw new Error('中转参考图读取失败，未提交生成');
-    // The compatibility field identifies the user to Star Proxy only. Never trust a client-supplied user.
-    prepared.body.user = hashUserId(relayAuthorization.user_id);
     const finalized = billing.authorizeImageRequest(db, dispatchId,
       seedreamPricing.context({ size: prepared.body.size, reference_image_urls: refs }), image_gen_id);
     dispatchId = finalized.authorization_id;
@@ -1631,6 +1630,7 @@ async function executeImageApi(db, log, opts, ownerUserId) {
 
   if (protocol === 'richbest') {
     return callRichbestImageApi(db, config, log, {
+      ownerUserId: ownerUserId ?? authorization?.user_id ?? billingRequestContext.current()?.actor?.id,
       relayAuthorization: relayPrice ? authorization : null,
       prompt: effectivePrompt, model, size, image_gen_id, drama_id,
       reference_image_urls: opts.reference_image_urls,

@@ -25,6 +25,7 @@ test('new relay models complete authenticated HTTP billing, local archives and d
   const relay=http.createServer((req,res)=>{
     const chunks=[];req.on('data',x=>chunks.push(x));req.on('end',()=>{
       const body=chunks.length?JSON.parse(Buffer.concat(chunks).toString()):null;
+      if (req.method === 'POST') assert.equal(body.safety_identifier, require('../src/services/providerUserIdentifier').hashUserId(user.id));
       calls.push({method:req.method,url:req.url,body,key:req.headers['idempotency-key'],authorization:req.headers.authorization});
       const send=(value,status=200)=>{res.writeHead(status,{'content-type':'application/json','x-request-id':`fixture-${calls.length}`});res.end(JSON.stringify(value));};
       if(req.url==='/v1/models')return send({data:models.filter(m=>m!==denyModel).map(id=>({id,modality:id.startsWith('wand-')?'text':'image',capabilities:capabilities(id)}))});

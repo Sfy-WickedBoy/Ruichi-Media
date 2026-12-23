@@ -21,7 +21,11 @@ function runProcess(command, args) {
   });
 }
 
-test('setupRouter tool writing and reverse workflows settle one authorization with aggregated usage', async (t) => {
+for (const providerName of ['fixture', 'richbest']) {
+  test(providerName + ' tool writing and reverse workflows settle one authorization with aggregated usage', runToolWorkflow.bind(null, providerName));
+}
+
+async function runToolWorkflow(providerName, t) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'minidrama-tool-http-billing-'));
   const previousCwd = process.cwd();
   process.chdir(root);
@@ -150,7 +154,7 @@ test('setupRouter tool writing and reverse workflows settle one authorization wi
     }, null);
     creator = auth.createUser(db, { username: 'tool-billing-user', password: 'test-password' }, admin.id);
     const config = aiConfigs.createConfig(db, log, {
-      service_type: 'text', provider: 'fixture', api_protocol: 'openai', name: 'Fixture text',
+      service_type: 'text', provider: providerName, api_protocol: 'openai', name: 'Fixture text',
       base_url: `http://127.0.0.1:${provider.address().port}`, endpoint: '/chat/completions',
       api_key: 'fixture-key', model: ['fixture-model'], default_model: 'fixture-model', is_default: true,
     });
@@ -248,6 +252,7 @@ test('setupRouter tool writing and reverse workflows settle one authorization wi
     assert.equal(db.prepare('SELECT COUNT(*) AS count FROM billing_usage_logs WHERE authorization_id=?').get(failedRun.billing_authorization_id).count, 0);
     assert.equal(billing.account(db, creator.id).frozen_micro, 0);
 
+    const callsBeforeEditor = providerCalls.length;
     const ownerToken = creatorToken;
     const editor = auth.createUser(db, { username: 'tool-project-editor', password: 'test-password' }, admin.id);
     billing.adjustBalance(db, admin.id, editor.id, 100000, 'fixture editor balance', { idempotency_key: 'fixture-editor-balance' });
@@ -272,6 +277,11 @@ test('setupRouter tool writing and reverse workflows settle one authorization wi
     assertLedger(persistedSharedRun, { request: 1, input_token: 7, output_token: 3 });
     assert.equal(billing.account(db, creator.id).balance_micro, ownerBalance);
     assert.equal(billing.account(db, editor.id).frozen_micro, 0);
+    const { hashUserId } = require('../src/services/providerUserIdentifier');
+    for (const [index, { body }] of providerCalls.entries()) {
+      const caller = index < callsBeforeEditor ? creator : editor;
+      assert.equal(body.safety_identifier, providerName === 'richbest' ? hashUserId(caller.id) : undefined);
+    }
     const callsBeforeRestart = providerCalls.length;
 
     await stop();
@@ -290,4 +300,4 @@ test('setupRouter tool writing and reverse workflows settle one authorization wi
     process.chdir(previousCwd);
     fs.rmSync(root, { recursive: true, force: true });
   }
-});
+}

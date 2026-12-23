@@ -26,7 +26,8 @@ test('relay video HTTP lifecycle settles real seconds, preserves unknown usage, 
       if (req.method === 'POST') {
         let text = ''; for await (const chunk of req) text += chunk;
         const body = JSON.parse(text);
-        const allowed = ['model', 'content', 'duration', 'resolution', 'ratio', 'generate_audio', 'seed'];
+        assert.equal(body.safety_identifier, require('../src/services/providerUserIdentifier').hashUserId(f.admin.id));
+        const allowed = ['safety_identifier', 'model', 'content', 'duration', 'resolution', 'ratio', 'generate_audio', 'seed'];
         if (Object.keys(body).some(key => !allowed.includes(key)) || !req.headers['idempotency-key'] || req.headers.authorization !== 'Bearer fixture-only') {
           res.statusCode = 422; res.end(JSON.stringify({ error: { code: 'video_parameter_unsupported', message: 'invalid Vega request contract' } })); return;
         }

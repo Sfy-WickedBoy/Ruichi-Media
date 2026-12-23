@@ -3876,7 +3876,7 @@ async function callVideoApi(db, log, opts) {
  * 中转站异步视频：火山兼容的 content 数组、只发 ratio（发 aspect_ratio 会被 422 拒绝）、
  * model 原样使用中转别名（绝不经过 VOLC_MODEL_ALIASES），任务 ID 用响应里的 vid_*。
  */
-async function callRichbestVideoApi(db, config, log, opts, model) {
+async function callRichbestVideoApi(db, config, log, opts, model, ownerUserId) {
   const profile = richbest.videoProfile(model);
   const references = [];
   const filesBaseUrl = opts.files_base_url;
@@ -3934,6 +3934,7 @@ async function callRichbestVideoApi(db, config, log, opts, model) {
   if (built.dropped.length) {
     log.info('[中转站视频] 已剥离该模型不支持的参数', { video_gen_id: genId, model, dropped: built.dropped.join(',') });
   }
+  built.body.safety_identifier = hashUserId(ownerUserId);
   if (opts.input_validation_version) require('./seedanceInputValidation').assertRequestSize(built.body);
 
   const url = buildVideoUrl(config);
@@ -4209,7 +4210,7 @@ async function executeVideoApi(db, log, opts, ownerUserId) {
   }
 
   if (protocol === 'richbest') {
-    return callRichbestVideoApi(db, config, log, opts, model);
+    return callRichbestVideoApi(db, config, log, opts, model, ownerUserId);
   }
 
   const url = buildVideoUrl(config);

@@ -5,6 +5,7 @@ const path = require('node:path');
 const ai = require('./aiConfigService');
 const billing = require('./billingService');
 const relay = require('./richbestProvider');
+const { hashUserId } = require('./providerUserIdentifier');
 const policy = require('./relayModelPolicy');
 const contract = require('./relayModelContract');
 const cost = require('./costTransport');
@@ -203,6 +204,7 @@ async function processJob(db,log,cfg,id) {
       response=await transport(config,{key:`rd-relay-${j.id}`},`/v1/images/tasks/${encodeURIComponent(j.provider_task_id)}`,'GET');
     } else {
       if(j.state==='queued'&&!require('./projectAccessService').access(db,j.drama_id,j.owner_user_id)?.can_edit)return fail(db,j,'项目已删除或编辑权限已撤销，未向供应商提交');
+      request.safety_identifier = hashUserId(j.owner_user_id);
       set(db,j.id,{state:'submitting'});
       response=await cost.run(db,{config,model:j.model,service_type:j.family==='vega_vl'?'text':'image',authorization_id:j.authorization_id,user_id:j.owner_user_id,drama_id:j.drama_id,source_kind:'relay_model_job',source_id:j.id},()=>transport(config,{key:`rd-relay-${j.id}`,body:request},j.family==='vega_image'?'/v1/images/tasks':j.family==='vega_vl'?'/v1/chat/completions':'/v1/images/generations'));
     }

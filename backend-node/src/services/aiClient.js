@@ -5,6 +5,7 @@ const { applyDeepSeekChatOptions } = require('./deepseekConfig');
 const turbo22 = require('./volcengineTurbo22');
 const linkCredit = require('./linkCredit');
 const richbest = require('./richbestProvider');
+const { hashUserId } = require('./providerUserIdentifier');
 const https = require('https');
 const http = require('http');
 const net = require('net');
@@ -328,7 +329,11 @@ function buildChatUrl(config) {
 }
 
 function sendChat(db, config, ticket, url, body, timeout, onProgress, vision = false) {
-  const authorizationId = ticket?.authorization.authorization_id || require('./billingRequestContext').current()?.cost_authorization_id;
+  const context = require('./billingRequestContext').current();
+  const authorizationId = ticket?.authorization.authorization_id || context?.cost_authorization_id;
+  if (richbest.isRichbest(config)) {
+    body.safety_identifier = hashUserId(ticket?.actor?.id ?? context?.actor?.id);
+  }
   return costTransport.run(db, { config, model: body.model, service_type: 'text', authorization_id: authorizationId }, () => {
     if (linkCredit.isProvider(config)) {
       return require('./linkCreditClient').chat(db, config, authorizationId, body, timeout, onProgress);
