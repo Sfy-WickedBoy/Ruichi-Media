@@ -22,6 +22,7 @@
         </el-form-item>
       </div>
       <p class="discovery-help" v-if="isArkConnection && source === 'openai'">用连接中保存的 API Key 只读查询模型版本。可搜索 Coze-2.2-Turbo，导入前请确认账号已开通该版本。</p>
+      <p class="discovery-help" v-else-if="isLinkCredit">只读查询所选站点的模型列表，按接口和输入输出能力筛选 GPT 引擎。查询不会生成内容。</p>
       <p class="discovery-help" v-else-if="source === 'openai'">使用连接中已保存的地址和 API Key 读取 /models。仅适用于支持该接口的供应商。</p>
       <p class="discovery-help" v-else-if="source === 'richbest_models'">使用连接中已保存的瑞池业务 Key 读取 /v1/models；只返回当前项目已开通的模型，不发起任何生成调用。</p>
       <p class="discovery-help" v-else-if="source === 'volcengine_activations'">读取账户已开通的基础型号。请点击“查看版本”，再导入带日期的调用 ID。请选择与目标连接同账号、同区域的 ModelArk 配置。</p>
@@ -40,13 +41,17 @@
     <section v-if="fetched" class="discovery-results" aria-label="获取结果">
       <el-button v-if="source === 'volcengine_versions'" link :disabled="fetching || saving" @click="backToFamilies">返回基础型号列表</el-button>
       <div class="discovery-results-heading"><h3>获取结果 <small>{{ models.length }} 个</small></h3><span>已选 {{ chosen.length }} / 200</span></div>
-      <p v-if="ignored" class="discovery-help">{{ ignored }} 条无效型号已跳过。</p>
+      <p v-if="ignored" class="discovery-help">{{ isLinkCredit ? `已过滤 ${ignored} 个非 GPT 或能力不匹配的型号。` : `${ignored} 条无效型号已跳过。` }}</p>
       <el-input v-model="search" placeholder="搜索已获取的模型 ID 或名称" clearable aria-label="搜索获取结果" :disabled="saving" />
       <div class="discovery-selection"><el-button link :disabled="saving || !visibleModels.length" @click="selectPage">选择本页</el-button><el-button link :disabled="saving || !chosen.length" @click="chosen = []">清空选择</el-button><span>{{ matching.length }} 个匹配</span></div>
       <div v-if="!matching.length" class="discovery-empty">{{ models.length ? '没有匹配型号，请调整搜索条件。' : '供应商未返回模型。请检查账号权限或部署状态。' }}</div>
       <div v-for="model in visibleModels" :key="model.id" class="discovery-model">
         <el-checkbox :model-value="chosen.includes(model.id)" :disabled="saving || model.importable === false || model.configured || incompatible(model) || (chosen.length >= 200 && !chosen.includes(model.id))" :aria-label="`选择 ${model.id}`" @change="checked => toggle(model.id, checked)" />
-        <div class="discovery-model-name"><strong>{{ model.id }}</strong><small v-if="model.display_name !== model.id">{{ model.display_name }}</small><small v-if="model.provider_status">供应商状态：{{ model.provider_status }}</small></div>
+        <div v-if="isLinkCredit" class="discovery-model-name">
+          <strong>{{ model.display_name }}</strong>
+          <small>{{ model.id }}{{ model.capabilities?.input_modalities?.includes('image') ? ' · 支持图片输入' : '' }}</small>
+        </div>
+        <div v-else class="discovery-model-name"><strong>{{ model.id }}</strong><small v-if="model.display_name !== model.id">{{ model.display_name }}</small><small v-if="model.provider_status">供应商状态：{{ model.provider_status }}</small></div>
         <el-tag v-if="model.capability" size="small" :type="incompatible(model) ? 'warning' : 'info'">{{ types[model.capability] }}{{ incompatible(model) ? ' · 与旧配置不符' : '' }}</el-tag>
         <el-select v-else-if="!model.configured" v-model="selectedCapabilities[model.id]" :aria-label="`${model.id} 的能力`" placeholder="选择能力" class="capability-select" :disabled="saving"><el-option v-for="type in ['text','image','video','tts']" :key="type" :value="type" :label="types[type]" /></el-select>
         <el-button v-if="model.importable === false" link type="primary" :disabled="fetching || saving" @click="viewVersions(model)">查看版本</el-button>
@@ -82,18 +87,24 @@ async function fetchWithApiKey() {
 }
 async function viewVersions(model) { foundationModel.value = model.foundation_model; source.value = 'volcengine_versions'; await fetchModels() }
 async function backToFamilies() { source.value = 'volcengine_activations'; foundationModel.value = ''; await fetchModels() }
-const needsArkCredential = computed(() => source.value !== 'openai' && source.value !== 'richbest_models')
+const needsArkCredential = computed(() => source.value !== 'openai' && source.value !== 'richbest_models' && source.value !== 'linkcredit_models')
 const missingCapability = computed(() => chosen.value.some(id => !models.value.find(model => model.id === id)?.capability && !selectedCapabilities.value[id]))
 function incompatible(model) { return target.value?.service_type !== 'provider' && model.capability && model.capability !== (target.value?.service_type === 'storyboard_image' ? 'image' : target.value?.service_type) }
 let requestVersion = 0
 const target = computed(() => connections.value.find(config => config.id === configId.value))
 const isArkConnection = computed(() => target.value?.source === 'volcengine_endpoints')
-const sourceNames = computed(() => isArkConnection.value
-  ? { ...defaultSourceNames, openai: '火山方舟 · API Key 可见版本' }
-  : defaultSourceNames)
+const isLinkCredit = computed(() => target.value?.source === 'linkcredit_models')
+const sourceNames = computed(() => {
+  if (isLinkCredit.value) return { linkcredit_models: 'LinkCredit · GPT 引擎' }
+  return isArkConnection.value ? { ...defaultSourceNames, openai: '火山方舟 · API Key 可见版本' } : defaultSourceNames
+})
 const availableCredentials = computed(() => credentials.value.filter(config => !config.owner_tenant_id || config.owner_tenant_id === target.value?.owner_tenant_id))
 const apiKeyOnly = computed(() => isArkConnection.value && source.value === 'volcengine_activations' && !availableCredentials.value.length)
-const matching = computed(() => models.value.filter(model => `${model.id} ${model.display_name}`.toLowerCase().includes(search.value.trim().toLowerCase())))
+const matching = computed(() => {
+  const normalize = value => isLinkCredit.value ? value.toLowerCase().replace(/[\s_-]+/g, '') : value.toLowerCase()
+  const query = normalize(search.value.trim())
+  return models.value.filter(model => normalize(`${model.id} ${model.display_name}`).includes(query))
+})
 const visibleModels = computed(() => matching.value.slice((page.value - 1) * 20, page.value * 20))
 watch(search, () => { page.value = 1 })
 watch(() => props.modelValue, open => { if (open) loadConnections(); else { requestVersion++; fetching.value = false } })

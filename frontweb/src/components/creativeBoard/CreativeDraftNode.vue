@@ -1,5 +1,5 @@
 <template>
-  <div class="generation-card" :class="{ selected }">
+  <div class="generation-card" :class="{ selected }" :data-draft-id="id">
     <Handle type="target" :position="Position.Left" />
     <div class="card-heading"><NodeTitle v-model="data.title" :placeholder="data.draftType === 'video' ? '视频生成' : '图片生成'" @update:model-value="data.onChange()" /><span>{{ statusLabel }}</span></div>
     <div class="preview">
@@ -12,7 +12,7 @@
         <label>提示词<textarea v-model="data.prompt" rows="6" maxlength="10000" placeholder="描述要生成的内容" @input="data.onChange()" /></label>
         <GenerationSettings v-if="data.draftType === 'video'" class="in-node" :model-value="videoSettings" include-generation-quote @update:model-value="updateVideoSettings" />
         <template v-else>
-          <label>模型<select v-model="data.model" @change="data.onChange()"><option value="" disabled>选择模型</option><option v-for="model in models" :key="model" :value="model">{{ model }}</option></select></label>
+          <label>模型<select v-model="data.model" :title="data.model" @change="data.onChange()"><option value="" disabled>选择模型</option><option v-for="model in models" :key="model" :value="model">{{ data.imageModelLabel?.(model) || model }}</option></select></label>
           <label>画幅<select v-model="data.aspectRatio" @change="data.onChange()"><option>16:9</option><option>9:16</option><option>1:1</option></select></label>
         </template>
       </fieldset>

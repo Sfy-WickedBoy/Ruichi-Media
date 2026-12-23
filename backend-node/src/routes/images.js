@@ -72,16 +72,61 @@ function routes(db, cfg, log) {
         const model = String(body.model || imageConfig?.default_model || imageConfig?.model?.[0] || '').trim();
         if (!model) return response.badRequest(res, '请选择图片模型后再生成');
         const billingTarget = require('../services/aiConfigService').resolveBillingTarget(db, body.service_type || 'image', model, body.ai_config_id, aiOptions);
+        const link = require('../services/linkCredit').isProvider(billingTarget);
+        if (link) {
+          if (!['image', 'storyboard_image'].includes(body.service_type || 'image') || (body.n != null && Number(body.n) !== 1)) {
+            return response.badRequest(res, 'LinkCredit 图片接口每次只生成一张图');
+          }
+          if (body.reference_images != null && (!Array.isArray(body.reference_images) || body.reference_images.length > 16)) {
+            return response.badRequest(res, 'LinkCredit 最多支持 16 张参考图');
+          }
+          if (body.mask || body.reference_image_urls) return response.badRequest(res, '请使用 reference_images 提交平台内的参考图');
+        } else if (require('../services/linkCredit').isProvider(body)) {
+          return response.badRequest(res, '所选模型未绑定到 LinkCredit 连接');
+        }
+        // Normalize the single-image tool's selected library asset before
+        // pricing and persistence, independent of the chosen model.
+        if (link || body.source_context === 'single_image_tool') {
+          if (body.reference_images != null && !Array.isArray(body.reference_images)) return response.badRequest(res, '参考图格式无效');
+          if (body.image_url) {
+            if (creativeBoard || body.reference_images?.length) return response.badRequest(res, '请仅使用一种参考图来源');
+            body.reference_images = [body.image_url];
+          }
+          if (body.reference_images?.length) {
+            const media = require('../services/mediaAuthorizationService');
+            const refs = [];
+            for (const value of body.reference_images) {
+              // Keep the existing public URL option on ordinary image models.
+              if (!link && typeof value === 'string' && /^https?:\/\//i.test(value) && !media.normalizeMediaReference(value, cfg.storage?.local_path)) {
+                refs.push(value);
+                continue;
+              }
+              const access = typeof value === 'string' && media.authorizeMediaPath(db, value, req.auth, { storageRoot: cfg.storage?.local_path });
+              if (!access?.allowed) return response.badRequest(res, '请选择有权限的素材库图片，外部图片请先上传');
+              refs.push(access.key);
+            }
+            body.reference_images = refs;
+          }
+        }
         if (require('../services/relayModelPolicy').family(model) && require('../services/relayModelPolicy').studioPrice(db,req.auth,body.service_type||'image',billingTarget.billing_key,billingTarget.provider)) return response.badRequest(res, '请到 AI 工具箱的“中转图片与素材理解”使用此模型，支持专属参数、计费及任务恢复');
         if (!String(body.idempotency_key || '').trim()) return response.badRequest(res, '图片生成请求缺少幂等键，请刷新后重试');
         const authorization = billing.createAuthorization(db, req.auth, {
           idempotency_key: String(body.idempotency_key).trim(),
-          service_type: body.service_type || 'image', model: billingTarget.billing_key, provider_model: billingTarget.provider_model, provider: billingTarget.provider,
+          service_type: link ? require('../services/aiConfigService').getConfig(db, billingTarget.config_id).service_type : body.service_type || 'image',
+          model: billingTarget.billing_key, provider_model: billingTarget.provider_model, provider: billingTarget.provider, config_id: billingTarget.config_id,
           usage: { image: 1 },
           pricing_context: require('../services/imageBillingService').imagePricingContext(body),
           reference_type: 'image_generation', reference_id: body.board_id || body.drama_id || null, drama_id: body.drama_id || null, source_kind: creativeBoard ? 'creative_board' : 'image_generation', source_id: body.board_id || body.storyboard_id || null,
         });
-        const rec = imageService.create(db, log, { ...body, model, owner_user_id: req.auth.id, tenant_id: tenant?.id || null, billing_authorization_id: authorization.authorization_id });
+        if (authorization.reused && (link || authorization.snapshot.linkcredit)) {
+          const prior = db.prepare(`SELECT id FROM image_generations WHERE billing_authorization_id=? AND owner_user_id=?
+            AND model=? AND drama_id IS ? AND storyboard_id IS ? AND deleted_at IS NULL`).get(
+            authorization.authorization_id, req.auth.id, model, body.drama_id ?? null, body.storyboard_id ?? null);
+          if (!prior) return response.badRequest(res, '此请求 ID 已使用，请勿重复提交');
+          return response.success(res, imageService.getById(db, prior.id));
+        }
+        const rec = imageService.create(db, log, { ...body, ...(link ? { provider: 'linkcredit' } : {}),
+          model, owner_user_id: req.auth.id, tenant_id: tenant?.id || null, billing_authorization_id: authorization.authorization_id });
         response.created(res, rec);
       } catch (err) {
         log.error('images create', { error: err.message });

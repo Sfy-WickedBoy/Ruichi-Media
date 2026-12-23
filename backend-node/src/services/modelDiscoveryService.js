@@ -7,9 +7,10 @@ const capability = require('./modelCapabilityService');
 const providers = require('./providerConnectionService');
 const relayCatalog = require('./richbestProvider');
 const turbo22 = require('./volcengineTurbo22');
+const linkCredit = require('./linkCredit');
 
 const serviceTypes = new Set(['text', 'image', 'storyboard_image', 'video', 'tts']);
-const sources = new Set(['openai', 'richbest_models', 'volcengine_activations', 'volcengine_versions', 'volcengine_endpoints']);
+const sources = new Set(['openai', 'richbest_models', 'linkcredit_models', 'volcengine_activations', 'volcengine_versions', 'volcengine_endpoints']);
 const pageSize = 100;
 
 function settings(config) {
@@ -17,6 +18,7 @@ function settings(config) {
 }
 
 function defaultSource(config) {
+  if (linkCredit.isProvider(config)) return 'linkcredit_models';
   if (require('./richbestProvider').isRichbest(config)) return 'richbest_models';
   if (/volc|volces|火山/.test(`${config.provider} ${config.api_protocol}`.toLowerCase())) return 'volcengine_endpoints';
   return 'openai';
@@ -87,20 +89,23 @@ async function discover(db, actorId, configId, input = {}) {
   const config = connection(db, configId);
   const source = input.source || defaultSource(config);
   if (!sources.has(source)) throw new Error('不支持此模型列表来源');
+  const link = linkCredit.isProvider(config);
+  if (link !== (source === 'linkcredit_models')) throw new Error('请使用与供应商连接匹配的模型列表来源');
   const versionSource = source === 'volcengine_versions';
   const requestedFoundation = String(input.foundation_model || '').trim();
   const foundationModel = turbo22.foundation(requestedFoundation) || requestedFoundation;
   if (versionSource && !isVersionedFoundation(foundationModel)) throw new Error('请选择有效的火山基础型号，再读取版本');
   const page = Number(input.page ?? 1);
   // 中转站的 /v1/models 与 OpenAI 兼容列表同样是单页 GET，不接受分页。
-  const openaiStyle = source === 'openai' || source === 'richbest_models';
+  const openaiStyle = source === 'openai' || source === 'richbest_models' || link;
   if (!Number.isSafeInteger(page) || page < 1 || page > 1000 || (openaiStyle && page !== 1)) throw new Error('无效的模型列表页码');
   const requestId = randomUUID();
   let url; let init; let credentialId = null;
   if (openaiStyle) {
     const key = String(config.api_key || '').trim().replace(/^Bearer\s+/i, '');
     if (!key || ai.isMaskedApiKey(key)) throw new Error('请先保存连接的 API Key');
-    url = modelsUrl(config.base_url);
+    url = modelsUrl(link ? linkCredit.baseUrl(config.base_url) : config.base_url);
+    if (link) linkCredit.cacheCatalog(db, config, null);
     init = { method: 'GET', headers: { Authorization: `Bearer ${key}`, Accept: 'application/json', 'X-Client-Request-Id': requestId } };
   } else {
     const credential = ai.getConfig(db, Number(input.credential_config_id) || 0);
@@ -129,13 +134,15 @@ async function discover(db, actorId, configId, input = {}) {
     // inference, creates an authorization, or publishes prices.
     const result = await fetch(url, { ...init, redirect: 'manual', signal: controller.signal });
     providerRequestId = result.headers.get('x-request-id') || null;
+    if (link) providerRequestId = linkCredit.safeTag(providerRequestId);
     if (!result.ok) {
       await result.body?.cancel();
       const hint = [401, 403].includes(result.status) ? '请检查密钥和列表读取权限' : result.status === 404 ? '此连接不支持该列表 API，请检查来源和 Base URL' : result.status === 429 ? '供应商限流，请稍后重试' : result.status >= 300 && result.status < 400 ? '列表接口返回重定向，请在连接中保存最终地址' : '请稍后重试或检查供应商服务';
       throw new Error(`获取模型失败（HTTP ${result.status}）：${hint}`);
     }
     const payload = await readJson(result);
-    providerRequestId = payload.ResponseMetadata?.RequestId || providerRequestId;
+    providerRequestId = link ? (providerRequestId || linkCredit.safeTag(payload.request_id))
+      : payload.ResponseMetadata?.RequestId || providerRequestId;
     if (payload.ResponseMetadata?.Error || payload.error) throw new Error('供应商拒绝模型列表请求，请检查密钥和列表读取权限');
     const relay = source === 'richbest_models';
     const raw = openaiStyle ? payload.data : payload.Result?.Items;
@@ -150,6 +157,12 @@ async function discover(db, actorId, configId, input = {}) {
         ? item?.FoundationModelName === foundationModel && /^\d{6}$/.test(String(item?.ModelVersion || '')) ? `${foundationModel}-${item.ModelVersion}` : null
         : openaiStyle ? item?.id : activations ? item?.FoundationModelName || item?.Name : item?.Id;
       if (!validId(id) || (openaiStyle && turbo22.isArk(config) && turbo22.foundation(id))) { ignored++; continue; }
+      if (link) {
+        const entry = linkCredit.catalogEntry(item);
+        if (entry) models.set(id, { ...entry, configured: config.model.includes(id) });
+        else ignored++;
+        continue;
+      }
       // 中转站以 /v1/models 的返回为唯一事实来源：提交值用 id，展示用 display_name。
       const relayEntry = relay ? relayCatalog.parseModelCatalog({ data: [item] })[0] : null;
       const displayName = relay ? relayEntry.display_name
@@ -168,6 +181,7 @@ async function discover(db, actorId, configId, input = {}) {
     }
     const nextPage = !openaiStyle && page * pageSize < total ? page + 1 : null;
     if (nextPage && !raw.length) throw new Error('供应商分页响应不完整，请重新获取');
+    if (link) linkCredit.cacheCatalog(db, config, models);
     billing.audit(db, actorId, 'model_catalog.discover', 'ai_config', config.id, { request_id: requestId, provider_request_id: providerRequestId, source, credential_config_id: credentialId, page, count: models.size });
     return { request_id: requestId, provider_request_id: providerRequestId, source, service_type: config.service_type, models: [...models.values()].sort((a, b) => a.id.localeCompare(b.id)), total, next_page: nextPage, ignored };
   } catch (error) {
@@ -182,16 +196,23 @@ function importModels(db, actorId, configId, input, log) {
   const models = [...new Set(input.models)];
   if (input.source === 'volcengine_activations' && models.some(isVersionedFoundation)) throw new Error('基础型号不是调用 ID，请查看版本并导入带日期的模型 ID');
   if (models.some(model => !validId(model))) throw new Error('包含无效模型 ID，未导入任何模型');
-  return db.transaction(() => {
-    const config = connection(db, configId);
+  const previous = connection(db, configId);
+  const save = db.transaction(() => {
+    const config = linkCredit.isProvider(previous) ? connection(db, configId) : previous;
+    if (linkCredit.isProvider(previous)) {
+      if (config.provider !== previous.provider || config.api_key !== previous.api_key || config.base_url !== previous.base_url || !config.is_active) {
+        throw new Error('连接已变化，请重新获取模型');
+      }
+      input = { ...input, display_names: Object.fromEntries(models.map(id => [id, linkCredit.displayName(id)])) };
+    }
     for (const id of models) if (!config.model.includes(id)) turbo22.assertNewModel(config, id);
     if (config.service_type === 'provider') return providers.importModels(db, actorId, config.provider_connection_id, input, log);
     for (const model of models) {
       const selected = input.capabilities?.[model];
-      const known = capability.infer(model);
+      const known = capability.infer(model, config);
       // Old clients can still import unknown IDs into their typed connection.
       // The new UI explicitly chooses unknown capabilities and validates them.
-      const type = selected || known ? capability.resolve(model, selected) : capability.canonical(config.service_type);
+      const type = selected || known ? capability.resolve(model, selected, config) : capability.canonical(config.service_type);
       if (type !== capability.canonical(config.service_type)) throw new Error(`模型 ${model} 的能力是 ${type}，请先将此旧配置转换为共享连接，再按模型能力导入`);
     }
     const added = models.filter(model => !config.model.includes(model));
@@ -201,7 +222,9 @@ function importModels(db, actorId, configId, input, log) {
       billing.audit(db, actorId, 'model_catalog.import', 'ai_config', config.id, { models: added });
     }
     return { added, skipped: models.length - added.length };
-  })();
+  });
+  if (linkCredit.isProvider(previous)) return linkCredit.checkAccess(db, actorId, previous, models).then(() => save());
+  return save();
 }
 
 module.exports = { listConnections, discover, importModels, modelsUrl };

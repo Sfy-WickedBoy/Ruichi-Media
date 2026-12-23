@@ -187,6 +187,7 @@ watch(search, () => {
   if (searchTimer) window.clearTimeout(searchTimer)
   searchTimer = window.setTimeout(load, 280)
 })
+defineExpose({ refresh: load })
 onMounted(load)
 onBeforeUnmount(() => {
   if (searchTimer) window.clearTimeout(searchTimer)

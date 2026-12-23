@@ -1,13 +1,13 @@
 // 每次进入工具重新读取目录，避免沿用已经下架的模型。
 import { ref, onScopeDispose } from 'vue'
 import { aiAPI } from '@/api/ai'
-import { collectDisplayNames } from '@/utils/modelDisplayNames'
+import { collectDisplayNames, modelProviders } from '@/utils/modelDisplayNames'
 
 function configModels(configs) {
   return [...new Set((configs || []).filter((item) => item.is_active !== false).flatMap((item) => Array.isArray(item.model) ? item.model : item.model ? [item.model] : []).filter(Boolean))]
 }
 
-export function useModelOptions(serviceType, displayNames = null) {
+export function useModelOptions(serviceType, displayNames = null, providers = null) {
   const models = ref([])
   let disposed = false
   let failed = false
@@ -16,6 +16,7 @@ export function useModelOptions(serviceType, displayNames = null) {
       const configs = await aiAPI.list(serviceType, { selectable: true })
       if (disposed) return
       if (displayNames) displayNames.value = collectDisplayNames(configs)
+      if (providers) providers.value = modelProviders(configs)
       models.value = configModels(configs)
       failed = false
     } catch { failed = true }

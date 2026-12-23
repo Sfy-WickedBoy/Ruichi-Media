@@ -79,6 +79,7 @@ import { imagesAPI } from '@/api/images'
 import { videosAPI } from '@/api/videos'
 import { accountAPI } from '@/api/account'
 import { useModelOptions } from '@/composables/useModelOptions'
+import { modelLabel } from '@/utils/modelDisplayNames'
 import { createClientRequestId } from '@/utils/requestId'
 import { generationVersions, referenceForNode, usageOptionsFor, draftSnapshot, textInputsFor, composePrompt, nodeLabel, pasteNodes, videoSettingsFor } from '@/utils/creativeBoardWorkflow'
 import { createHistory, editSnapshot, readStoredHistory, writeStoredHistory, clearStoredHistory } from '@/utils/creativeBoardHistory'
@@ -99,7 +100,9 @@ const LIBRARY_MIME = 'application/x-creative-board'
 const tabs = [{ key: 'assets', label: '素材库' }, { key: 'images', label: '图片记录' }, { key: 'videos', label: '视频历史' }]
 const board = ref(null), flowNodes = ref([]), flowEdges = ref([]), saveState = ref('saved'), saveBlocked = ref(false)
 const showLibrary = ref(false), activeTab = ref('assets'), keyword = ref(''), page = ref(1), total = ref(0), libraryRows = ref([]), libraryLoading = ref(false), bgmAssets = ref([])
-const imageModels = useModelOptions('image'), capabilities = ref([])
+const imageModelNames = ref({})
+const imageModels = useModelOptions('image', imageModelNames), capabilities = ref([])
+const imageModelLabel = id => modelLabel(imageModelNames.value, id)
 const selectedNodeIds = ref([]), selectedEdgeId = ref(''), connectSourceId = ref('')
 const showDelivery = ref(false), deliveryIds = ref([]), subtitles = ref([]), bgmAssetId = ref(null), deliveryItems = ref([]), deliverySubmitting = ref(false), deliveryRequestId = ref('')
 const uploadRef = ref(null), stageRef = ref(null)
@@ -129,6 +132,7 @@ function nextFreePosition() {
   return origin
 }
 function attachActions(node) {
+  if (node.data.draftType === 'image') node.data.imageModelLabel = imageModelLabel
   Object.assign(node.data, { onChange: touchEdit, onRun: submitGeneration, onReference: createFromReference, onDelivery: addToDelivery, onCancel: cancelVideo, onRemoveInput: removeInput, onRunDelivery: submitDelivery, onOpenDelivery: openDeliveryDrawer })
   return node
 }
@@ -297,6 +301,26 @@ function onStageClick(event) {
   if (!showLibrary.value || !target?.closest?.('.vue-flow__pane') || target.closest('.vue-flow__node')) return
   showLibrary.value = false
 }
+// An expanded image editor can be taller than the restored preview. Move
+// only the viewport, keeping saved graph coordinates and manual zoom intact
+// whenever the whole card is already visible.
+watch(() => selectedNodeIds.value.length === 1 ? selectedNodeIds.value[0] : null, (id) => {
+  if (!id) return
+  requestAnimationFrame(() => {
+    if (selectedNodeIds.value.length !== 1 || selectedNodeIds.value[0] !== id) return
+    const node = flowNodes.value.find(item => item.id === id)
+    if (node?.kind !== 'draft_image') return
+    const flow = stageRef.value?.querySelector('.flow')
+    const card = flow?.querySelector(`[data-draft-id="${CSS.escape(id)}"].selected`)
+    if (!card?.offsetWidth || !card.offsetHeight) return
+    const view = flow.getBoundingClientRect()
+    const bounds = card.getBoundingClientRect()
+    if (bounds.top >= view.top && bounds.bottom <= view.bottom && bounds.left >= view.left && bounds.right <= view.right) return
+    const zoom = Math.min(bounds.width / card.offsetWidth, (view.width - 36) / card.offsetWidth, (view.height - 28) / card.offsetHeight)
+    setCenter(node.position.x + card.offsetWidth / 2, node.position.y + card.offsetHeight / 2, { zoom, duration: 180 })
+  })
+}, { flush: 'post' })
+
 function focusNode(node) {
   selectedNodeIds.value = [node.id]; selectedEdgeId.value = ''
   setCenter(node.position.x + 110, node.position.y + 80, { zoom: 1, duration: 300 })
@@ -459,7 +483,7 @@ async function submitGeneration(id) {
       if (data.draftType === 'image') {
         body.reference_sources = references.map(({ source_type, source_id }) => ({ source_type, source_id }))
         const quote = await accountAPI.quoteResourceImages({ model: data.model, count: 1, image_input_count: references.length ? 1 : 0, reference_images: references.map((item) => item.local_path) })
-        await ElMessageBox.confirm(`本次图片生成预计冻结 ${quote.amount} 积分，继续提交？`, '图片生成费用', { confirmButtonText: '提交生成', cancelButtonText: '取消' })
+        await ElMessageBox.confirm(`本次图片生成预计冻结 ${quote.amount} ${quote.account_scope === 'gpt' ? 'GPT ' : ''}积分，继续提交？`, '图片生成费用', { confirmButtonText: '提交生成', cancelButtonText: '取消' })
       } else {
         const capability = capabilities.value.find((item) => item.model === data.model)
         if (references.filter((item) => item.type === 'image').length > Number(capability?.supports?.image_reference?.max || 0)) throw new Error('参考图数量超过模型上限')
@@ -618,7 +642,7 @@ onBeforeUnmount(() => {
 </script>
 
 <style scoped>
-.creative-board{min-height:100dvh;background:#0a0d13;color:#edf2f9}.board-header{display:flex;align-items:center;flex-wrap:wrap;gap:1rem;min-height:64px;padding:.7rem 1.2rem;border-bottom:1px solid #263346;background:#101721;box-sizing:border-box}.back-button{border:0;background:transparent;color:#a5b8ce;cursor:pointer}.board-title{display:flex;align-items:baseline;gap:.8rem;min-width:0}.board-title h1{overflow:hidden;max-width:40vw;margin:0;text-overflow:ellipsis;white-space:nowrap;font-size:1.05rem}.board-title span{white-space:nowrap;color:#8296ac;font-size:.72rem}.header-actions{display:flex;align-items:center;flex-wrap:wrap;gap:.6rem;margin-left:auto}.canvas-stage{position:relative;min-width:0;height:calc(100dvh - 80px);min-height:500px;background:#080c12}.flow{width:100%;height:100%}.canvas-empty{position:absolute;top:38%;left:50%;z-index:2;display:grid;justify-items:center;gap:.7rem;width:min(90%,320px);color:#94a9c1;text-align:center;transform:translate(-50%,-50%);pointer-events:none}.canvas-empty b{color:#f3f6fb}.canvas-empty :deep(button){pointer-events:auto}.canvas-dock{position:absolute;bottom:14px;left:50%;z-index:3;display:flex;align-items:center;gap:10px;max-width:calc(100% - 24px);padding:7px 10px;border:1px solid #2b3a50;border-radius:14px;background:#111925e6;box-shadow:0 10px 30px #0006;transform:translateX(-50%)}
+.creative-board{min-height:100dvh;background:#0a0d13;color:#edf2f9}.board-header{display:flex;align-items:center;flex-wrap:wrap;gap:1rem;min-height:64px;padding:.7rem 1.2rem;border-bottom:1px solid #263346;background:#101721;box-sizing:border-box}.back-button{border:0;background:transparent;color:#a5b8ce;cursor:pointer}.board-title{display:flex;align-items:baseline;gap:.8rem;min-width:0}.board-title h1{overflow:hidden;max-width:40vw;margin:0;text-overflow:ellipsis;white-space:nowrap;font-size:1.05rem}.board-title span{white-space:nowrap;color:#8296ac;font-size:.72rem}.header-actions{display:flex;align-items:center;flex-wrap:wrap;gap:.6rem;margin-left:auto}.canvas-stage{position:relative;min-width:0;height:calc(100dvh - 80px);min-height:500px;background:#080c12}.canvas-stage .flow{width:100%;height:calc(100% - 76px)}.canvas-empty{position:absolute;top:38%;left:50%;z-index:2;display:grid;justify-items:center;gap:.7rem;width:min(90%,320px);color:#94a9c1;text-align:center;transform:translate(-50%,-50%);pointer-events:none}.canvas-empty b{color:#f3f6fb}.canvas-empty :deep(button){pointer-events:auto}.canvas-dock{position:absolute;bottom:14px;left:50%;z-index:3;display:flex;align-items:center;gap:10px;max-width:calc(100% - 24px);padding:7px 10px;border:1px solid #2b3a50;border-radius:14px;background:#111925e6;box-shadow:0 10px 30px #0006;transform:translateX(-50%)}
 .dock-group{display:flex;gap:5px;min-width:0;overflow-x:auto;pointer-events:auto}
 .dock-group+.dock-group{padding-left:10px;border-left:1px solid #2b3a50}
 .canvas-dock :deep(.el-button){width:30px;height:30px;padding:0;border:0;background:transparent;color:#c3d0e2}
@@ -634,5 +658,5 @@ onBeforeUnmount(() => {
 /* Keep the grab area well past the visible dot without changing the layout box. */
 .canvas-stage :deep(.vue-flow__handle)::after{content:'';position:absolute;inset:-9px;border-radius:50%}
 .canvas-stage :deep(.vue-flow__handle:hover){border-color:#b6c3ff;background:#4d5fd6}
-.canvas-stage :deep(.vue-flow__handle.vue-flow__handle-left){left:-8px}.canvas-stage :deep(.vue-flow__handle.vue-flow__handle-right){right:-8px}.canvas-stage :deep(.vue-flow__edge-path){stroke:#73829a;stroke-width:1.5}.canvas-stage :deep(.vue-flow__edge.selected .vue-flow__edge-path){stroke:#b6c3ff;stroke-width:3}.canvas-stage :deep(.vue-flow__edge-text){fill:#cbd5e1;font-size:11px}.canvas-stage :deep(.vue-flow__edge-textbg){fill:#172231}.canvas-stage :deep(.vue-flow__controls){border-radius:9px;overflow:hidden}.library-panel{min-width:0}.library-tabs{display:flex;gap:4px;margin-bottom:.8rem}.library-tabs button{flex:1;padding:8px 4px;border:1px solid #334357;border-radius:7px;background:#1b2735;color:#bac9d8;cursor:pointer}.library-tabs button.active{border-color:#819bff;color:#fff}.panel-hint{color:#8fa1b5;font-size:.75rem;line-height:1.55}.library-items{display:grid;align-content:start;gap:6px;min-height:140px}.library-items button{display:flex;gap:9px;width:100%;padding:5px;border:1px solid #29394d;border-radius:8px;background:#172231;color:#eaf0f7;text-align:left;cursor:grab}.item-thumb{display:grid;place-content:center;flex:0 0 64px;height:52px;overflow:hidden;border-radius:5px;background:#0b111a}.item-thumb img,.item-thumb video{width:100%;height:100%;object-fit:cover}.item-copy{display:grid;align-content:center;min-width:0}.item-copy b,.item-copy small{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.item-copy b{font-size:.75rem}.item-copy small{color:#90a4b8;font-size:.65rem}.page-row{display:flex;align-items:center;justify-content:space-between;gap:4px;margin-top:1rem}.usage-options{display:flex;flex-direction:column;align-items:flex-start;gap:.5rem}@media(max-width:700px){.board-header{padding:1rem}.header-actions{margin-left:0}.board-title h1{max-width:65vw}.canvas-stage :deep(.vue-flow__controls){margin-bottom:52px}}
+.canvas-stage :deep(.vue-flow__handle.vue-flow__handle-left){left:-8px}.canvas-stage :deep(.vue-flow__handle.vue-flow__handle-right){right:-8px}.canvas-stage :deep(.vue-flow__edge-path){stroke:#73829a;stroke-width:1.5}.canvas-stage :deep(.vue-flow__edge.selected .vue-flow__edge-path){stroke:#b6c3ff;stroke-width:3}.canvas-stage :deep(.vue-flow__edge-text){fill:#cbd5e1;font-size:11px}.canvas-stage :deep(.vue-flow__edge-textbg){fill:#172231}.canvas-stage :deep(.vue-flow__controls){border-radius:9px;overflow:hidden}.library-panel{min-width:0}.library-tabs{display:flex;gap:4px;margin-bottom:.8rem}.library-tabs button{flex:1;padding:8px 4px;border:1px solid #334357;border-radius:7px;background:#1b2735;color:#bac9d8;cursor:pointer}.library-tabs button.active{border-color:#819bff;color:#fff}.panel-hint{color:#8fa1b5;font-size:.75rem;line-height:1.55}.library-items{display:grid;align-content:start;gap:6px;min-height:140px}.library-items button{display:flex;gap:9px;width:100%;padding:5px;border:1px solid #29394d;border-radius:8px;background:#172231;color:#eaf0f7;text-align:left;cursor:grab}.item-thumb{display:grid;place-content:center;flex:0 0 64px;height:52px;overflow:hidden;border-radius:5px;background:#0b111a}.item-thumb img,.item-thumb video{width:100%;height:100%;object-fit:cover}.item-copy{display:grid;align-content:center;min-width:0}.item-copy b,.item-copy small{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.item-copy b{font-size:.75rem}.item-copy small{color:#90a4b8;font-size:.65rem}.page-row{display:flex;align-items:center;justify-content:space-between;gap:4px;margin-top:1rem}.usage-options{display:flex;flex-direction:column;align-items:flex-start;gap:.5rem}@media(max-width:700px){.board-header{padding:1rem}.header-actions{margin-left:0}.board-title h1{max-width:65vw}.canvas-stage .flow{height:calc(100% - 86px)}}
 </style>

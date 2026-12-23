@@ -240,7 +240,7 @@
           <el-form-item>
             <template #label><span class="form-label-tip">默认模型</span></template>
             <el-select v-model="form.default_model" clearable style="width: 100%">
-              <el-option v-for="m in formModelList" :key="m" :label="m" :value="m" />
+              <el-option v-for="m in formModelList" :key="m" :label="configModelLabel(m)" :value="m" />
             </el-select>
             <p class="field-tip">实际调用时使用的模型，可从预设列表中选择。</p>
           </el-form-item>
@@ -336,7 +336,7 @@
           </el-select>
         </el-form-item>
         <!-- 接口规范：仅图片/分镜/视频类型显示，预设厂商自动填充；自定义厂商必选 -->
-        <el-form-item v-if="form.service_type !== 'text' && form.service_type !== 'tts' && form.service_type !== 'jimeng2_character_auth' && form.service_type !== 'video_postprocess'">
+        <el-form-item v-if="form.provider !== 'linkcredit' && form.service_type !== 'text' && form.service_type !== 'tts' && form.service_type !== 'jimeng2_character_auth' && form.service_type !== 'video_postprocess'">
           <template #label>
             <span class="form-label-tip">接口规范
               <el-icon class="tip-icon" style="cursor:pointer;color:#409eff" @click="showProtocolHelp = true"><QuestionFilled /></el-icon>
@@ -556,7 +556,10 @@ input_reference = (图片文件，可选)</pre>
               </el-tooltip>
             </span>
           </template>
-          <el-input
+          <el-select v-if="form.provider === 'linkcredit'" v-model="form.base_url" aria-label="LinkCredit 站点" @change="form.api_key = ''">
+            <el-option v-for="site in linkCreditSites" :key="site.url" :label="site.name + ' · ' + site.url" :value="site.url" />
+          </el-select>
+          <el-input v-else
             v-model="form.base_url"
             :disabled="!!form.provider_connection_id"
             :placeholder="form.provider === 'richbest_asset_v3' ? 'https://api.richbest.cn' : (form.service_type === 'jimeng2_character_auth' ? '如 https://your-gateway.com' : '选择预设厂商后自动填充，可修改')"
@@ -794,7 +797,9 @@ input_reference = (图片文件，可选)</pre>
         </template>
 
         <!-- 端点配置：视频必填（自定义厂商）；图片/分镜在使用代理或特殊厂商时填写 -->
-        <template v-if="form.service_type !== 'text' && form.service_type !== 'tts' && form.service_type !== 'jimeng2_character_auth'">
+        <el-alert v-if="form.provider === 'linkcredit'" class="linkcredit-info" type="info" :closable="false"
+          :title="form.provider_connection_id ? '请使用该连接已开通的 Engine ID。' : '请填写模型列表中的 Engine ID。广州和硅谷的密钥、余额相互独立。'" />
+        <template v-else-if="form.service_type !== 'text' && form.service_type !== 'tts' && form.service_type !== 'jimeng2_character_auth'">
           <el-form-item>
             <template #label>
               <span class="form-label-tip">提交端点
@@ -834,7 +839,14 @@ input_reference = (图片文件，可选)</pre>
         </template>
 
         <!-- 接口地址预览：选择厂商/协议后自动展示，帮助用户核对 -->
-        <div v-if="endpointPreviewInfo" class="endpoint-preview-box" :class="{ 'ep-box-gemini': endpointPreviewInfo.isGemini }">
+        <div v-if="form.provider === 'linkcredit'" class="linkcredit-address">
+          <code>{{ endpointPreviewInfo.submit }}</code>
+          <template v-if="endpointPreviewInfo.edit">
+            <span>有参考图时自动切换到编辑接口</span>
+            <code>{{ endpointPreviewInfo.edit }}</code>
+          </template>
+        </div>
+        <div v-else-if="endpointPreviewInfo" class="endpoint-preview-box" :class="{ 'ep-box-gemini': endpointPreviewInfo.isGemini }">
           <div class="ep-preview-header">
             <span>📌 系统将使用以下接口地址</span>
             <span v-if="endpointPreviewInfo.isGemini" class="ep-auto-badge ep-badge-gemini">Gemini 固定模式</span>
@@ -880,7 +892,7 @@ input_reference = (图片文件，可选)</pre>
               style="width: 220px; margin-bottom: 8px"
               @change="onPresetModelSelect"
             >
-              <el-option v-for="m in availableModels" :key="m" :label="m" :value="m" />
+              <el-option v-for="m in availableModels" :key="m" :label="configModelLabel(m)" :value="m" />
             </el-select>
           </div>
           <el-input v-model="form.modelText" type="textarea" :rows="2" placeholder="选择预设厂商后自动填入，可编辑；多个用逗号或换行分隔" />
@@ -899,7 +911,7 @@ input_reference = (图片文件，可选)</pre>
             clearable
             style="width: 100%"
           >
-            <el-option v-for="m in formModelList" :key="m" :label="m" :value="m" />
+            <el-option v-for="m in formModelList" :key="m" :label="configModelLabel(m)" :value="m" />
           </el-select>
           <p v-if="form.service_type === 'video_postprocess'" class="field-tip">超分与插帧共用此连接；是否启用由镜头设置决定。</p>
         </el-form-item>
@@ -1202,8 +1214,9 @@ input_reference = (图片文件，可选)</pre>
     <el-dialog v-model="testVisible" title="测试连接" width="420px">
       <p v-if="testResult === null">正在测试…</p>
       <template v-else-if="testResult">
+        <el-alert v-if="testSummary" type="success" title="检查成功" :description="testSummary" show-icon :closable="false" />
         <el-alert
-          v-if="testServiceType === 'image' || testServiceType === 'storyboard_image' || testServiceType === 'video'"
+          v-else-if="testServiceType === 'image' || testServiceType === 'storyboard_image' || testServiceType === 'video'"
           type="success"
           title="连接成功"
           description="API Key 有效，网络已连通。"
@@ -1255,9 +1268,10 @@ input_reference = (图片文件，可选)</pre>
 
 <script setup>
 import request from '@/utils/request'
-import { readAuthUser } from '@/utils/authUser'
 import ModelCatalog from './ModelCatalog.vue'
 import ProviderConnections from './ProviderConnections.vue'
+import { readAuthUser } from '@/utils/authUser'
+import { linkCreditProvider, linkCreditSites } from '@/constants/linkCredit'
 import { ref, computed, onMounted, watch } from 'vue'
 import { ElMessage, ElMessageBox, ElTable, ElTableColumn } from 'element-plus'
 import { Plus, MagicStick, QuestionFilled, Download, Upload, Delete, ChatDotRound, Picture, Film, VideoCamera, Key, Microphone, Folder } from '@element-plus/icons-vue'
@@ -1293,6 +1307,11 @@ function catalogModels(type, provider) {
   const providerFamily = value => ['volces', 'volc'].includes(value) ? 'volcengine' : value
   return catalogRows.value.filter(row => row.service_type === type && row.status !== 'retired'
     && row.connections.some(connection => providerFamily(connection.provider) === providerFamily(provider))).map(row => row.model)
+}
+function configModelLabel(id) {
+  if (form.value.provider !== 'linkcredit') return id
+  const name = catalogRows.value.find(row => row.model === id && row.service_type === form.value.service_type)?.display_name
+  return name && name !== id ? `${name}（${id}）` : id
 }
 const importFileRef = ref(null)
 
@@ -1537,6 +1556,7 @@ const rules = computed(() => ({
 }))
 const testVisible = ref(false)
 const testResult = ref(null)
+const testSummary = ref('')
 const testServiceType = ref('')
 const testError = ref('')
 const oneKeyTongyiVisible = ref(false)
@@ -1554,6 +1574,7 @@ const providerConfigs = computed(() => {
   const providers = {
   text: [
     { id: 'openai', name: 'OpenAI' },
+    linkCreditProvider,
     { id: 'volcengine', name: '火山引擎（方舟）' },
 
     { id: 'gemini', name: 'Google Gemini' },
@@ -1563,6 +1584,7 @@ const providerConfigs = computed(() => {
   ],
   image: [
     { id: 'volcengine', name: '火山引擎（方舟）' },
+    linkCreditProvider,
     { id: 'kling', name: '可灵 Kling' },
     { id: 'nano_banana', name: 'NanoBanana' },
 
@@ -1574,6 +1596,7 @@ const providerConfigs = computed(() => {
   ],
   storyboard_image: [
     { id: 'dashscope', name: '通义万象' },
+    linkCreditProvider,
     { id: 'volcengine', name: '火山引擎（方舟）' },
     { id: 'kling', name: '可灵 Kling' },
     { id: 'nano_banana', name: 'NanoBanana' },
@@ -1620,6 +1643,7 @@ const providerConfigs = computed(() => {
 
 /** 厂商 id → 默认接口规范（api_protocol） */
 const providerProtocolMap = {
+  linkcredit: 'openai',
   // 瑞池中转：显式写 api_protocol，避免被按模型名猜成火山/兼容接口
   richbest: 'richbest',
   // image / storyboard_image
@@ -1661,6 +1685,7 @@ function getBaseUrlForProvider(provider) {
   if (p === 'volcengine_mediakit') return 'https://mediakit.cn-beijing.volces.com'
   if (p === 'las') return 'https://operator.las.cn-beijing.volces.com'
   if (p === 'openai') return 'https://api.openai.com/v1'
+  if (p === 'linkcredit') return linkCreditSites[0].url
   if (p === 'deepseek') return 'https://api.deepseek.com'
   if (p === 'dashscope') return 'https://dashscope.aliyuncs.com'
   if (p === 'qwen_image') return 'https://dashscope.aliyuncs.com'
@@ -1745,6 +1770,10 @@ const endpointPreviewInfo = computed(() => {
   const p = String(provider || '').toLowerCase()
   const proto = api_protocol || providerProtocolMap[p] || ''
   const base = (base_url || '').replace(/\/$/, '')
+  if (p === 'linkcredit') {
+    return service_type === 'text' ? { submit: `${base}/chat/completions` }
+      : { submit: `${base}/images/generations`, edit: `${base}/images/edits` }
+  }
 
   if (service_type === 'video_postprocess') {
     const root = base || 'https://mediakit.cn-beijing.volces.com'
@@ -1900,6 +1929,11 @@ const endpointPreviewInfo = computed(() => {
 })
 
 function onProviderChange(providerId) {
+  if (providerId === 'linkcredit' || linkCreditSites.some(site => site.url === form.value.base_url)) {
+    form.value.api_key = ''
+    form.value.endpoint = ''
+    form.value.query_endpoint = ''
+  }
   if (providerId === CUSTOM_PROVIDER_SENTINEL) {
     form.value.provider = ''
     form.value.api_protocol = ''
@@ -2390,6 +2424,7 @@ async function openTest(row) {
   }
   testVisible.value = true
   testResult.value = null
+  testSummary.value = ''
   testError.value = ''
   testServiceType.value = row.service_type || 'text'
   try {
@@ -2400,6 +2435,7 @@ async function openTest(row) {
       service_type: row.service_type,
       settings: row.settings
     })
+    if (row.provider === 'linkcredit') testSummary.value = summary?.message || '已核对模型列表，未生成内容'
     testResult.value = true
     if (summary?.models?.total != null) {
       const byModality = Object.entries(summary.models.by_modality || {})
@@ -2684,6 +2720,9 @@ onMounted(() => {
 </style>
 
 <style scoped>
+.linkcredit-info { margin-top: 8px; }
+.linkcredit-address { display: grid; gap: 6px; margin: 10px 0 18px; font-size: 13px; color: var(--text-muted); }
+.linkcredit-address code { overflow-wrap: anywhere; min-width: 0; color: var(--text-secondary); }
 .config-tabs { min-width: 0; grid-template-columns: minmax(0, 1fr); }
 .config-tabs :deep(.el-tabs__header), .config-tabs :deep(.el-tabs__content) { min-width: 0; max-width: 100%; }
 

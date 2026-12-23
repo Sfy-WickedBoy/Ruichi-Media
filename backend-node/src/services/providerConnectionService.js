@@ -1,4 +1,5 @@
 const capability = require('./modelCapabilityService');
+const linkCredit = require('./linkCredit');
 const now = () => new Date().toISOString();
 
 function get(db, id) {
@@ -16,6 +17,7 @@ function view(db, row) {
   return { id: row.id, name: row.name, provider: row.provider, base_url: row.base_url, has_api_key: !!row.api_key,
     is_active: !!row.is_active, owner_tenant_id: row.owner_tenant_id,
     bindings: bindings(db, row.id).map(config => ({ id: config.id, name: config.name, service_type: config.service_type, model: config.model,
+      ...(linkCredit.isProvider(config) ? { display_names: Object.fromEntries(config.model.map(id => [id, linkCredit.displayName(id)])) } : {}),
       default_model: config.default_model, billing_key: config.billing_key, is_active: config.is_active })) };
 }
 
@@ -26,8 +28,9 @@ function save(db, actorId, input, id) {
   if (id && !existing) throw new Error('供应商连接不存在');
   const value = { ...existing, ...input };
   const name = String(value.name || '').trim();
-  const provider = String(value.provider || '').trim();
-  const base = String(value.base_url || '').trim().replace(/\/+$/, '');
+  const link = linkCredit.isProvider(value);
+  const provider = link ? 'linkcredit' : String(value.provider || '').trim();
+  const base = link ? linkCredit.baseUrl(value.base_url) : String(value.base_url || '').trim().replace(/\/+$/, '');
   if (!name || !provider || name.length > 200 || provider.length > 80) throw new Error('请填写连接名称和供应商');
   let url;
   try { url = new URL(base); } catch { throw new Error('Base URL 无效'); }
@@ -35,7 +38,11 @@ function save(db, actorId, input, id) {
   // Existing bindings keep their transport. Changing provider would require
   // reviewing each model's protocol and endpoint, so use a new connection.
   if (existing && provider !== existing.provider && bindings(db, id).length) throw new Error('已有模型的连接不能更换供应商，请新增连接');
-  const key = input.api_key === undefined || input.api_key === '' ? existing?.api_key || '' : String(input.api_key).trim();
+  const rawKey = input.api_key === undefined || input.api_key === '' ? existing?.api_key || '' : String(input.api_key).trim();
+  const key = link ? linkCredit.normalizedKey(rawKey) : rawKey;
+  if (link && key.includes('****')) throw new Error('请填写该站点的 API Key');
+  if (existing && (link || linkCredit.isProvider(existing)) && (provider !== existing.provider || base !== existing.base_url)
+      && (!key || linkCredit.normalizedKey(key) === linkCredit.normalizedKey(existing.api_key))) throw new Error('切换 LinkCredit 站点或供应商时请同时更换 API Key');
   const at = now();
   return db.transaction(() => {
     let connectionId = Number(id);
@@ -135,7 +142,7 @@ function importModels(db, actorId, id, input, log) {
   const models = [...new Set(input.models)];
   const rows = models.map(model => {
     if (typeof model !== 'string' || !model || model.length > 200 || /[\s,，\x00-\x1f]/.test(model)) throw new Error('模型 ID 无效');
-    return { model, type: capability.resolve(model, input.capabilities?.[model]) };
+    return { model, type: capability.resolve(model, input.capabilities?.[model], shared) };
   });
   return db.transaction(() => {
     const ai = require('./aiConfigService');

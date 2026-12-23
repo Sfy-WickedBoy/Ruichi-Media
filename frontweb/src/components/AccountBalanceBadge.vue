@@ -1,6 +1,7 @@
 <template>
   <button v-if="visible" class="account-balance" type="button" :title="balanceUnavailable ? '余额更新失败，点击打开账户中心' : '打开账户中心'" @click="openAccount">
-    <span>{{ account?.account_scope === 'organization' ? '共享额度' : '可用余额' }}</span>
+    <span v-if="gpt" class="gpt-unit">GPT 积分</span>
+    <span v-else>{{ account?.account_scope === 'organization' ? '共享额度' : '可用余额' }}</span>
     <strong>{{ displayCredits }}{{ balanceUnavailable && account ? ' · 待更新' : '' }}</strong>
     <small v-if="frozen > 0">冻结 {{ frozen }}</small>
   </button>
@@ -12,6 +13,7 @@ import { useRoute, useRouter } from 'vue-router'
 import { accountAPI } from '@/api/account'
 import { readSessionToken } from '@/utils/authUser'
 
+const props = defineProps({ gpt: Boolean })
 const route = useRoute()
 const router = useRouter()
 const account = ref(null)
@@ -23,8 +25,9 @@ let refreshQueued = false
 let accountSession = ''
 
 const visible = computed(() => !route.meta.public && hasSession.value)
-const available = computed(() => Number(account.value?.available ?? account.value?.balance ?? 0))
-const frozen = computed(() => Number(account.value?.frozen ?? 0))
+const payer = computed(() => props.gpt ? account.value?.gpt : account.value)
+const available = computed(() => Number(payer.value?.available ?? payer.value?.balance ?? 0))
+const frozen = computed(() => Number(payer.value?.frozen ?? 0))
 const displayCredits = computed(() => account.value && Number.isFinite(available.value) ? available.value.toLocaleString('zh-CN', { maximumFractionDigits: 4 }) : '—')
 
 function openAccount() {
@@ -96,5 +99,9 @@ onUnmounted(() => {
 .account-balance:hover { border-color:var(--primary-color); }
 .account-balance span,.account-balance small { color:var(--text-muted); font-size:12px; white-space:nowrap; }
 .account-balance strong { color:var(--primary-color); font-size:15px; font-variant-numeric:tabular-nums; white-space:nowrap; }
-@media (max-width: 720px) { .account-balance span,.account-balance small { display:none; } }
+@media (max-width: 720px) {
+  .account-balance span:not(.gpt-unit),.account-balance small { display:none; }
+  .account-balance:has(.gpt-unit) { flex-wrap:wrap;gap:3px 6px;justify-content:center;max-width:45vw; }
+  .account-balance:has(.gpt-unit) strong { font-size:13px;white-space:normal;overflow-wrap:anywhere; }
+}
 </style>

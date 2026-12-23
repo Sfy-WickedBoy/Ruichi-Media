@@ -25,12 +25,18 @@
       <div v-for="row in legacy" :key="row.id" class="legacy-row"><div><strong>{{ row.name }}</strong><small>{{ row.provider }} · {{ types[row.service_type] || row.service_type }}</small></div><el-button :disabled="locked || converting !== null" :loading="converting === row.id" @click="convert(row)">转换为共享连接</el-button></div>
       <p v-if="!legacy.length">没有可转换的旧配置。</p>
     </details>
-    <el-dialog v-model="editing" :title="form.id ? '编辑供应商连接' : '添加供应商连接'" class="provider-connection-dialog" width="min(600px, 94vw)" top="5vh" append-to-body :close-on-click-modal="false">
+    <el-dialog v-model="editing" :title="form.id ? '编辑供应商连接' : '添加供应商连接'" class="provider-connection-dialog" width="min(600px, 94vw)" top="5vh" append-to-body :close-on-click-modal="false" @closed="form.api_key = ''">
       <el-form label-position="top" @submit.prevent="save">
         <el-form-item label="连接名称"><el-input v-model="form.name" aria-label="连接名称" maxlength="200" /></el-form-item>
         <el-form-item label="供应商"><el-select v-model="form.provider" filterable allow-create default-first-option :disabled="!!form.id" aria-label="供应商" @change="selectProvider"><el-option v-for="preset in presets" :key="preset.value" :label="preset.label" :value="preset.value" /></el-select></el-form-item>
-        <el-form-item label="Base URL"><el-input v-model="form.base_url" aria-label="连接地址" /></el-form-item>
-        <el-form-item label="API Key"><el-input v-model="form.api_key" type="password" show-password autocomplete="new-password" :placeholder="form.id ? '留空保留已保存凭据' : '填写供应商凭据'" aria-label="连接凭据" /></el-form-item>
+        <el-form-item v-if="form.provider === 'linkcredit'" label="站点">
+          <el-select v-model="form.base_url" aria-label="LinkCredit 站点" @change="form.api_key = ''">
+            <el-option v-for="site in linkCreditSites" :key="site.url" :value="site.url" :label="site.name + ' · ' + site.url" />
+          </el-select>
+          <div class="site-hint">两站的密钥和余额相互独立。切换站点后请填写该站点的密钥。</div>
+        </el-form-item>
+        <el-form-item v-else label="Base URL"><el-input v-model="form.base_url" aria-label="连接地址" /></el-form-item>
+        <el-form-item label="API Key"><el-input v-model="form.api_key" type="password" show-password autocomplete="new-password" :placeholder="form.id && !siteChanged ? '留空保留已保存凭据' : '填写供应商凭据'" aria-label="连接凭据" /></el-form-item>
         <el-switch v-model="form.is_active" active-text="启用连接" />
         <p v-if="form.id" class="connection-key">地址与凭据的修改会用于此连接下所有模型的新请求。</p>
         <p v-if="formError" role="alert" class="connection-error">{{ formError }}</p>
@@ -61,11 +67,12 @@
 </template>
 
 <script setup>
-import { onMounted, ref } from 'vue'
+import { computed, onMounted, ref } from 'vue'
 import { ElMessage } from 'element-plus'
 import { aiAPI } from '@/api/ai'
 import { providerConnectionsAPI as api } from '@/api/providerConnections'
 import { modelDiscoveryAPI } from '@/api/modelDiscovery'
+import { linkCreditProvider, linkCreditSites } from '@/constants/linkCredit'
 import ModelDiscoveryDialog from './ModelDiscoveryDialog.vue'
 defineProps({ locked: Boolean })
 const emit = defineEmits(['changed', 'binding', 'catalog'])
@@ -76,15 +83,19 @@ function capabilityGroups(bindings) {
     const type = binding.service_type === 'storyboard_image' ? 'image' : binding.service_type
     if (!groups.has(type)) groups.set(type, { type, models: [], bindings: [] })
     const group = groups.get(type)
-    group.models = [...new Set([...group.models, ...binding.model])]
+    const models = binding.model.map(id => binding.display_names?.[id] ? `${binding.display_names[id]}（${id}）` : id)
+    group.models = [...new Set([...group.models, ...models])]
     group.bindings.push(binding)
   }
   return [...groups.values()]
 }
 const presets = [{ value: 'richbest', label: '瑞池中转 API（api.richbest.cn）', url: 'https://api.richbest.cn/v1' }, { value: 'volcengine', label: '火山方舟', url: 'https://ark.cn-beijing.volces.com/api/v3' }, { value: 'openai', label: 'OpenAI / OpenAI 兼容', url: 'https://api.openai.com/v1' }, { value: 'agnes', label: 'Agnes', url: 'https://apihub.agnes-ai.com/v1' }, { value: 'qwen', label: '通义千问', url: 'https://dashscope.aliyuncs.com/compatible-mode/v1' }, { value: 'gemini', label: 'Google Gemini', url: 'https://generativelanguage.googleapis.com' }]
+presets.push({ value: linkCreditProvider.id, label: linkCreditProvider.name, url: linkCreditSites[0].url })
 const rows = ref([]); const legacy = ref([]); const loading = ref(false); const error = ref(''); const formError = ref('')
 const editing = ref(false); const adding = ref(false); const saving = ref(false); const converting = ref(null)
 const form = ref({}); const newModel = ref(''); const newCapability = ref(''); const selectedId = ref(null)
+const siteChanged = computed(() => form.value.provider === 'linkcredit' && form.value.id &&
+  rows.value.find(row => row.id === form.value.id)?.base_url !== form.value.base_url)
 const discovering = ref(false); const discoveryId = ref(null)
 const attaching = ref(false); const attachmentTarget = ref(null); const candidates = ref([]); const attachmentSelection = ref([])
 const attachmentLoading = ref(false); const attachmentSaving = ref(false); const attachmentError = ref('')
@@ -112,7 +123,16 @@ async function load() {
 }
 async function changed() { await load(); emit('changed') }
 function edit(row) { const fallback = presets.find(item => item.value === 'volcengine'); form.value = row ? { id: row.id, name: row.name, provider: row.provider, base_url: row.base_url, api_key: '', is_active: row.is_active } : { name: '', provider: 'volcengine', base_url: fallback?.url || '', api_key: '', is_active: true }; formError.value = ''; editing.value = true }
-function selectProvider(value) { const preset = presets.find(item => item.value === value); if (preset) form.value.base_url = preset.url }
+function selectProvider(value) {
+  // Element Plus offers the typed text as a custom provider before its
+  // filtered presets. Enter on the exact name should select the same site.
+  const link = String(value).trim().toLowerCase() === linkCreditProvider.id
+  const preset = presets.find(item => item.value === (link ? linkCreditProvider.id : value))
+  const wasLinkCredit = linkCreditSites.some(site => site.url === form.value.base_url)
+  if (link) form.value.provider = linkCreditProvider.id
+  if (wasLinkCredit || link) form.value.api_key = ''
+  if (preset || wasLinkCredit) form.value.base_url = preset?.url || ''
+}
 async function save() { saving.value = true; formError.value = ''; try { await api.save(form.value, form.value.id); editing.value = false; await changed(); ElMessage.success('连接已保存') } catch (e) { formError.value = e.message || '保存失败' } finally { saving.value = false } }
 async function convert(row) { converting.value = row.id; error.value = ''; try { await api.convert(row.id); await changed(); ElMessage.success('已转换，原配置与默认值已保留；现在可以按能力导入模型') } catch (e) { error.value = e.message || '转换失败' } finally { converting.value = null } }
 function discover(row) { discoveryId.value = `provider-${row.id}`; discovering.value = true }
@@ -127,6 +147,7 @@ defineExpose({ load })
 </script>
 
 <style scoped>
+.site-hint{color:var(--text-muted);font-size:13px;line-height:1.6;margin-top:.4rem}
 .binding-settings summary{cursor:pointer;color:var(--el-color-primary);padding:.2rem 0}.binding-settings .el-button{display:block;margin:.4rem 0;max-width:100%;white-space:normal;height:auto}
 .attachment-intro{line-height:1.7;color:var(--text-muted)}.attachment-target{overflow-wrap:anywhere}.attachment-actions{display:flex;align-items:center;gap:.6rem;flex-wrap:wrap;margin:1rem 0}.attachment-actions .el-button{margin-left:0}.attachment-actions span{color:var(--text-muted);font-size:13px}.attachment-list{min-height:70px}.attachment-row{display:flex;gap:.8rem;align-items:flex-start;padding:1rem 0;border-top:1px solid var(--el-border-color);cursor:pointer}.attachment-row>div{min-width:0;overflow-wrap:anywhere;flex:1}.attachment-row small{display:block;margin-top:.3rem;color:var(--text-muted);line-height:1.5}.attachment-row .el-checkbox{margin:0;flex-shrink:0}.attachment-unavailable{cursor:default}.attachment-row .attachment-reason{color:var(--el-color-warning)}
 .provider-connections{max-width:1200px;margin:0 auto;width:100%;box-sizing:border-box;padding:1.25rem}.connections-heading,.connection-card>header{display:flex;justify-content:space-between;align-items:flex-start;gap:1rem}.connections-heading h2,.connection-card h3{margin:0 0 .5rem}.connections-heading p,.connection-card p,.legacy-connections p{margin:.3rem 0 .8rem;color:var(--text-muted);line-height:1.6;overflow-wrap:anywhere}.connection-actions,.connection-card footer{display:flex;gap:.6rem;flex-wrap:wrap}.connection-actions{flex-shrink:0}.connection-actions .el-button,.connection-card footer .el-button{margin-left:0}.connection-guide{display:flex;gap:1.5rem;flex-wrap:wrap;padding:1rem 0;color:var(--text-secondary)}.connection-card{border:1px solid var(--el-border-color);border-radius:12px;padding:1.2rem;margin:1rem 0;background:var(--bg-secondary)}.connection-card header>div{min-width:0}.connection-card h3{overflow-wrap:anywhere}.connection-models>div{display:flex;gap:.8rem;padding:.6rem 0;border-top:1px solid var(--el-border-color);align-items:flex-start;flex-wrap:wrap}.connection-models strong{min-width:4rem}.connection-models span{flex:1;min-width:10rem;overflow-wrap:anywhere;line-height:1.6}.connection-card footer{margin-top:1rem}.connection-key{font-size:13px}.connection-error{padding:.8rem;border:1px solid var(--el-color-danger);color:var(--el-color-danger);border-radius:8px;overflow-wrap:anywhere}.legacy-connections{margin:1.5rem 0;border-top:1px solid var(--el-border-color);padding-top:1rem}.legacy-connections summary{cursor:pointer;font-weight:600;padding:.6rem 0}.legacy-row{display:flex;justify-content:space-between;gap:1rem;align-items:center;padding:.8rem 0;border-bottom:1px solid var(--el-border-color)}.legacy-row>div{min-width:0;overflow-wrap:anywhere}.legacy-row small{display:block;color:var(--text-muted);margin-top:.3rem}.connection-empty{padding:2rem 0;color:var(--text-muted)}@media(max-width:600px){.provider-connections{padding:.75rem}.connections-heading{flex-direction:column}.legacy-row{flex-wrap:wrap}.connection-guide{gap:.5rem}.connection-guide span{width:100%}}

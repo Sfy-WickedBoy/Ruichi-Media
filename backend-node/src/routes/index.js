@@ -145,6 +145,7 @@ function setupRouter(cfg, db, log) {
 
   // ---------- billing (self-service) ----------
   r.get('/billing/me', billing.me);
+  r.get('/billing/gpt', require('./gptBilling').personal(db));
   r.get('/billing/usage', billing.usage);
   r.get('/billing/usage-members', billing.usageMembers);
   r.get('/billing/transactions', billing.transactions);
@@ -179,6 +180,7 @@ function setupRouter(cfg, db, log) {
   // ---------- administration ----------
   const adminRouter = express.Router();
   adminRouter.use(requireAdmin);
+  adminRouter.use('/gpt', require('./gptBilling').admin(db));
   adminRouter.use('/costs', require('./costs')(db));
   adminRouter.use('/ownership', require('./operationsOwnership')(db));
   adminRouter.get('/users', admin.users);

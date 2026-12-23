@@ -5,6 +5,9 @@ export const imagesAPI = {
   list(params, options) {
     return request.get('/images', { timeout: 15000, ...options, params: params || {} })
   },
+  get(id) {
+    return request.get(`/images/${id}`)
+  },
   create(data) {
     return request.post('/images', { ...data, idempotency_key: data?.idempotency_key || createClientRequestId() })
   },

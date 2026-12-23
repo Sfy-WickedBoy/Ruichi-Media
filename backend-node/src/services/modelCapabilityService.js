@@ -1,7 +1,9 @@
 const turbo22 = require('./volcengineTurbo22');
+const linkCredit = require('./linkCredit');
 const capabilities = ['text', 'image', 'video', 'tts'];
 
-function infer(model) {
+function infer(model, config) {
+  if (linkCredit.isProvider(config)) return linkCredit.capability(model);
   const name = String(model || '').trim().toLowerCase();
   if (require('./happywanVideo').MODELS.includes(name)) return 'video';
   if (turbo22.modelFamily(name)) return 'text';
@@ -15,8 +17,8 @@ function infer(model) {
 
 function canonical(type) { return type === 'storyboard_image' ? 'image' : type; }
 
-function resolve(model, selected) {
-  const known = infer(model);
+function resolve(model, selected, config) {
+  const known = infer(model, config);
   if (selected && !capabilities.includes(selected)) throw new Error(`模型 ${model} 的能力无效`);
   if (known && selected && selected !== known) throw new Error(`模型 ${model} 的能力是 ${known}，不能导入为 ${selected}`);
   if (!known && !selected) throw new Error(`无法判断模型 ${model} 的能力，请选择文本、图片、视频或语音`);

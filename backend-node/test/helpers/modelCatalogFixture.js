@@ -29,8 +29,13 @@ async function modelCatalogFixture(port = 0) {
   }
   async function stop() { if (server) { await new Promise(resolve => server.close(resolve)); server = null; } closeDb(); }
   async function request(method, route, body, cookie, headers = {}) {
-    const result = await fetch(base + route, { method, headers: { 'content-type': 'application/json', ...(cookie ? { cookie } : {}), ...headers }, ...(body === undefined ? {} : { body: JSON.stringify(body) }) });
-    return { status: result.status, body: await result.json(), cookie: result.headers.get('set-cookie')?.split(';')[0] };
+    const multipart = body instanceof FormData;
+    const result = await fetch(base + route, {
+      method, headers: { ...(!multipart && { 'content-type': 'application/json' }), ...(cookie && { cookie }), ...headers },
+      body: multipart ? body : JSON.stringify(body),
+    });
+    const payload = result.headers.get('content-type')?.startsWith('text/csv') ? await result.text() : await result.json();
+    return { status: result.status, body: payload, cookie: result.headers.get('set-cookie')?.split(';')[0] };
   }
   await start();
   const admin = auth.createUser(db, { username: 'catalog-admin', password: 'fixture-password', account_kind: 'platform_admin' }, null);

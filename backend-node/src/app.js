@@ -61,6 +61,10 @@ function createApp() {
   // This sweep makes the timeout release deterministic even if no request follows it.
   const billingService = require('./services/billingService');
   require('./services/submissionDispatch').recover(db);
+  try {
+    const result = require('./services/linkCredit').recoverInterrupted(db);
+    if (result.pending || result.released) logger.warn('recovered interrupted LinkCredit reservations', result);
+  } catch (error) { logger.warn('LinkCredit recovery failed', { error: error.message }); }
   try { billingService.recoverInterruptedImageReconciliations(db); }
   catch (error) { logger.warn('interrupted image billing recovery failed', { error: error.message }); }
   try {

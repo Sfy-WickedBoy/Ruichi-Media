@@ -260,7 +260,13 @@ function settleBilling(db, run, actualUsage, providerRequestId, responseUsages =
     } catch (_) {}
   }
 }
-function voidBilling(db, run, reason) { if (!run?.owner_user_id || !run?.billing_authorization_id) return; try { require('./billingService').voidAuthorization(db, { id: run.owner_user_id, role: 'admin' }, run.billing_authorization_id, reason); } catch (_) {} }
+function voidBilling(db, run, reason) {
+  if (!run?.owner_user_id || !run?.billing_authorization_id) return;
+  const billing = require('./billingService');
+  const id = run.billing_authorization_id;
+  if (billing.getAuthorization(db, id)?.snapshot.linkcredit && require('./linkCredit').reconcileSubmitted(db, id, reason)) return;
+  try { billing.voidAuthorization(db, { id: run.owner_user_id, role: 'admin' }, id, reason); } catch (_) {}
+}
 function set(db, id, values) {
   const old = get(db, id, true);
   if (!old) throw new Error('工具运行不存在');

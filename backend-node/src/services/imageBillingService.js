@@ -37,7 +37,7 @@ function createResourceImageBilling(db, { model, dramaId, sourceId, size, image_
   const authorization = billing.createAuthorization(db, actor, {
     idempotency_key: ctx.resource_image_task ? `resource-image:${ctx.resource_image_task}` : `resource-image:${randomUUID()}`,
     service_type: 'image',
-    model: billingTarget.billing_key, provider_model: billingTarget.provider_model, provider: billingTarget.provider,
+    model: billingTarget.billing_key, provider_model: billingTarget.provider_model, provider: billingTarget.provider, config_id: billingTarget.config_id,
     usage: { image: 1 },
     pricing_context: imagePricingContext({ size, image_url, reference_images, reference_image_urls }),
     reference_type: 'image_generation',
@@ -49,6 +49,7 @@ function createResourceImageBilling(db, { model, dramaId, sourceId, size, image_
   const authorizationId = authorization.authorization_id;
   return {
     authorizationId,
+    provider: authorization.snapshot.linkcredit ? 'linkcredit' : undefined,
     settle(log, providerRequestId, result = {}) {
       try {
         billing.settleAuthorization(db, actor, billing.imageAuthorization(db, authorizationId).id, {
@@ -56,6 +57,7 @@ function createResourceImageBilling(db, { model, dramaId, sourceId, size, image_
           provider_request_id: result.billing_usage ? result.provider_request_id : providerRequestId,
         });
       } catch (err) {
+        if (authorization.snapshot.linkcredit) require('./linkCredit').reconcileSubmitted(db, authorizationId, err.message);
         log?.error?.('[billing] resource image settlement failed', { authorization_id: authorizationId, error: err.message });
       }
     },
@@ -91,7 +93,7 @@ function quoteResourceImages(db, user, input = {}) {
   const billing = require('./billingService');
   const quoteGroup = (request, quantity) => {
     const single = billing.quote(db, user, request);
-    if (single.rates.some(rate => require('./seedreamProPricing').enabled(rate.conditions))) {
+    if (single.linkcredit || single.rates.some(rate => require('./seedreamProPricing').enabled(rate.conditions))) {
       return { ...single, usage: { image: quantity }, amount_micro: single.amount_micro * quantity, amount: single.amount * quantity };
     }
     return quantity === 1 ? single : billing.quote(db, user, { ...request, usage: { image: quantity } });
@@ -118,6 +120,7 @@ function quoteResourceImages(db, user, input = {}) {
   return {
     model,
     billing_model: target.billing_key,
+    ...(groups[0]?.linkcredit ? { account_scope: 'gpt' } : {}),
     count,
     image_input_count: imageInputCount,
     amount_micro: amountMicro,

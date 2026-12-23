@@ -1,5 +1,6 @@
 const billing = require('./billingService');
 const turbo22 = require('./volcengineTurbo22');
+const linkCredit = require('./linkCredit');
 
 const serviceTypes = ['text', 'image', 'storyboard_image', 'video', 'video_postprocess', 'tts'];
 const now = () => new Date().toISOString();
@@ -21,7 +22,10 @@ function requiredMeters(type, items) {
   if (type === 'tts') return ['character'];
   return [];
 }
-function priceReady(type, items) {
+function priceReady(type, items, provider) {
+  if (provider === 'linkcredit') {
+    return require('./gptBillingService').priceReady(type, items);
+  }
   if (type === 'video' && !items.some(item => ['request', 'second', 'input_token', 'output_token'].includes(item.meter))) return false;
   if (type === 'video_postprocess' && !items.some(item => item.meter === 'millisecond')) return false;
   return items.length > 0 && requiredMeters(type, items).every((meter) => items.some((item) => item.meter === meter));
@@ -32,6 +36,10 @@ function effective(book) {
 }
 // Only suggest units. Amounts must come from reviewed prices, never a model preset.
 function priceTemplate(type, model, linked) {
+  if (linked.length && linked.every(linkCredit.isProvider)) {
+    const gpt = require('./gptBillingService');
+    return { provider: 'linkcredit', meters: gpt.tokenMeters(type), unit_size: 1000000, points_per_yuan: gpt.pointsPerYuan };
+  }
   if (type !== 'text' || !turbo22.isVersion(model) || !linked.length ||
       !linked.every(config => require('./providerConnectionService').providerFamily(config.provider) === 'volcengine')) return null;
   return { provider: 'volcengine', meters: ['input_token', 'cache_token', 'output_token'], unit_size: 1000000 };
@@ -57,7 +65,7 @@ function list(db) {
     const keys = [...new Set(linked.map((config) => config.billing_key || row.model))];
     const prices = priceGroups(db, row.service_type, keys.length ? keys : [row.model], books);
     const ready = keys.length > 0 && keys.every(key => prices.some(book => effective(book) && compatibleBook(book, template)
-      && priceReady(row.service_type, book.items.filter(item => item.model === key))));
+      && priceReady(row.service_type, book.items.filter(item => item.model === key), template?.provider)));
     return {
       ...row, ...(template ? { price_template: template } : {}),
       connections: linked.map((config) => ({
@@ -65,9 +73,12 @@ function list(db) {
         provider_connection_name: config.provider_connection_name, provider: config.provider, is_active: config.is_active,
         default_model: config.default_model || config.model[0], billing_key: config.billing_key || row.model,
       })),
-      prices, price_ready: ready, connection_ready: linked.some((config) => config.is_active), managed: row.status !== 'legacy',
+      prices, price_ready: ready, connection_ready: linked.some(connectionReady), managed: row.status !== 'legacy',
     };
   }).sort((a, b) => `${a.service_type}/${a.model}`.localeCompare(`${b.service_type}/${b.model}`));
+}
+function connectionReady(config) {
+  return config.is_active && (!linkCredit.isProvider(config) || linkCredit.hasKey(config));
 }
 function save(db, actorId, input, log) {
   const model = String(input.model || '').trim();
@@ -88,11 +99,11 @@ function save(db, actorId, input, log) {
     const linked = connections(db).filter((config) => config.service_type === type && config.model.includes(model));
     if (!linked.length) throw new Error('请先选择一个供应商连接');
     if (status === 'active') {
-      if (!linked.some((config) => config.is_active)) throw new Error('请先启用供应商连接');
+      if (!linked.some(connectionReady)) throw new Error('请先启用供应商连接并保存凭据');
       const template = priceTemplate(type, model, linked);
       for (const config of linked.filter((item) => item.is_active)) {
         const groups = priceGroups(db, type, [config.billing_key || model]);
-        if (!groups.some((book) => effective(book) && compatibleBook(book, template) && priceReady(type, book.items))) throw new Error('请先发布完整价格，再上架模型');
+        if (!groups.some((book) => effective(book) && compatibleBook(book, template) && priceReady(type, book.items, template?.provider))) throw new Error('请先发布完整价格，再上架模型');
       }
     }
     if (status === 'retired' || (status === 'draft' && db.prepare("SELECT 1 FROM ai_model_catalog WHERE service_type=? AND model=? AND status='active'").get(type, model))) {
@@ -104,7 +115,7 @@ function save(db, actorId, input, log) {
     const at = now();
     db.prepare(`INSERT INTO ai_model_catalog(service_type,model,display_name,status,created_at,updated_at) VALUES (?,?,?,?,?,?)
       ON CONFLICT(service_type,model) DO UPDATE SET display_name=excluded.display_name,status=excluded.status,updated_at=excluded.updated_at`)
-      .run(type, model, String(input.display_name || model).trim(), status, at, at);
+      .run(type, model, String(input.display_name || (linked.some(linkCredit.isProvider) && linkCredit.displayName(model)) || model).trim(), status, at, at);
     billing.audit(db, actorId, 'model_catalog.save', 'model', model, { service_type: type, status });
     return list(db).find((row) => row.service_type === type && row.model === model);
   })();
@@ -120,7 +131,7 @@ function registerNewModels(db, config, previousModels = [], displayNames = {}) {
   const insert = db.prepare("INSERT OR IGNORE INTO ai_model_catalog(service_type,model,display_name,status,created_at,updated_at) VALUES (?,?,?,'draft',?,?)");
   for (const model of config.model) {
     if (previousModels.includes(model) || others.some(item => item.model.includes(model))) continue;
-    const fallback = turbo22.isDirect(config, model) ? turbo22.displayName(model) : model;
+    const fallback = linkCredit.isProvider(config) ? linkCredit.displayName(model) : turbo22.isDirect(config, model) ? turbo22.displayName(model) : model;
     insert.run(config.service_type, model, String(displayNames[model] || fallback).slice(0, 200), at, at);
   }
 }
@@ -130,11 +141,12 @@ function filterConfigs(db, configs, userId) {
     const model = config.model.filter((model) => {
       if (turbo22.needsApiKey(config, model)) return false;
       const row = managed.get(`${config.service_type}\0${model}`);
+      if (linkCredit.isProvider(config) && (!row || !connectionReady(config))) return false;
       if (!row) return true;
       if (row.status !== 'active') return false;
       if (!userId) return true;
       const meters = billing.activeMeters(db, { id: userId }, config.service_type, config.billing_key || model, config.provider);
-      return priceReady(config.service_type, meters.map((meter) => ({ meter })));
+      return priceReady(config.service_type, meters.map((meter) => ({ meter })), config.provider);
     });
     const displayNames = Object.fromEntries(model.flatMap((id) => {
       const name = managed.get(`${config.service_type}\0${id}`)?.display_name;
@@ -152,12 +164,23 @@ function createPriceDraft(db, actorId, input) {
   if (!row) throw new Error('模型不存在');
   const books = billing.listPriceBooks(db);
   const base = books.find((book) => book.id === Number(input.price_book_id) && effective(book));
-  if (!base) throw new Error('请选择当前已发布价目表');
-  if (!compatibleBook(base, row.price_template)) throw new Error('请选择与模型供应商匹配的价目表');
+  const firstGptBook = row.price_template?.provider === 'linkcredit' && input.create_provider_book === true && !input.price_book_id;
+  if (firstGptBook && books.some(book => effective(book) && book.provider === 'linkcredit')) {
+    throw new Error('已有 GPT 价目表，请刷新后选择当前版本');
+  }
+  if (!base && !firstGptBook) throw new Error('请选择当前已发布价目表');
+  if (!firstGptBook && !compatibleBook(base, row.price_template)) throw new Error('请选择与模型供应商匹配的价目表');
   const key = String(input.billing_key || row.connections[0]?.billing_key || row.model);
   if (!row.connections.some((config) => config.billing_key === key)) throw new Error('无效的计费关联');
   const items = (input.items || []).map((item) => ({ ...item, service_type: row.service_type, model: key }));
-  if (!priceReady(row.service_type, items)) throw new Error('请填写完整计价项');
+  if (!priceReady(row.service_type, items, row.price_template?.provider)) throw new Error('请填写完整计价项');
+  if (row.price_template?.provider === 'linkcredit') {
+    const legacy = items.every(item => item.meter === 'image') && !firstGptBook;
+    if (!legacy && (items.length !== row.price_template.meters.length ||
+        items.some(item => item.conditions_json?.unit_size !== 1000000 || !row.price_template.meters.includes(item.meter)))) {
+      throw new Error('请按百万 token 填写完整的 GPT 刊例价');
+    }
+  }
   if (items.some((item) => !Number.isFinite(Number(item.unit_price)) || Number(item.unit_price) < 0)) throw new Error('价格必须为非负数');
   for (const item of items) {
     if (!item.is_free && Number(item.unit_price) === 0) throw new Error('零价格必须显式勾选免费');
@@ -166,9 +189,13 @@ function createPriceDraft(db, actorId, input) {
     if (conditions?.unit_size != null && (!Number.isSafeInteger(conditions.unit_size) || conditions.unit_size <= 0)) throw new Error('计量数量必须为正整数');
   }
   return db.transaction(() => {
+    if (firstGptBook) return billing.savePriceBook(db, actorId, { name: 'LinkCredit GPT', provider: 'linkcredit', items });
     const proposed = [...base.items.filter((item) => item.service_type !== row.service_type || item.model !== key), ...items];
     require('./priceBookRuleService').assertEdit(db, base, proposed);
-    const draft = billing.savePriceBook(db, actorId, { name: `${base.name} · ${row.display_name} 调价`, provider: base.provider, items: proposed });
+    const name = base.provider === 'linkcredit'
+      ? `LinkCredit GPT · v${Number(base.version || 1) + 1}`
+      : `${base.name} · ${row.display_name} 调价`;
+    const draft = billing.savePriceBook(db, actorId, { name, provider: base.provider, items: proposed });
     db.prepare('UPDATE billing_price_books SET parent_price_book_id=?,version=?,system_managed=?,owner_user_id=? WHERE id=?').run(base.id, Number(base.version || 1) + 1, base.system_managed ? 1 : 0, base.owner_user_id, draft.id);
     require('./priceBookRuleService').capture(db, draft.id);
     return billing.listPriceBooks(db).find((book) => book.id === draft.id);

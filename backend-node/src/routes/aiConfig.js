@@ -1,5 +1,6 @@
 const aiConfigService = require('../services/aiConfigService');
 const turbo22 = require('../services/volcengineTurbo22');
+const linkCredit = require('../services/linkCredit');
 const response = require('../response');
 
 // 回显统一脱敏：只保留前 4 位 + 后 4 位。真实 Key 仅留在后端内部使用。
@@ -78,7 +79,7 @@ function create(db, log, cfg) {
       // 新建的全局配置要立即补绑到 legacy 项目组,否则在这些组里不可见,
       // 生成与计费解析也选不到它(表现:添加成功但列表不显示、模型不走计费)。
       else require('../services/tenantService').bindGlobalConfigToLegacyTenants(db, config);
-      if (body.catalog_managed === true) require('../services/modelCatalogService').registerNewModels(db, config);
+      if (body.catalog_managed === true || linkCredit.isProvider(config)) require('../services/modelCatalogService').registerNewModels(db, config);
       response.created(res, maskConfig(config));
     } catch (err) {
       log.errorw('Create AI config failed', { error: err.message });
@@ -141,7 +142,7 @@ function update(db, log, cfg) {
     // 仅当配置真正归属该组时才更新分组绑定;bindOwnedConfig 会拒绝
     // 绑定全局配置(legacy 视图编辑全局配置的场景)。
     if (tenantId && !editingGlobalFromTenantView) require('../services/tenantService').bindOwnedConfig(db, tenantId, config, { is_default: req.body?.is_default !== false, priority: req.body?.priority });
-    if (body.catalog_managed === true) require('../services/modelCatalogService').registerNewModels(db, config, owned.model);
+    if (body.catalog_managed === true || linkCredit.isProvider(config)) require('../services/modelCatalogService').registerNewModels(db, config, owned.model);
     response.success(res, maskConfig(config));
   };
 }
@@ -204,6 +205,12 @@ function testConnection(db, log) {
     }
     try {
       const model = Array.isArray(input.model) ? input.model[0] : input.model;
+      if (linkCredit.isProvider(input)) {
+        if (!body.config_id) return response.badRequest(res, '请先保存 LinkCredit 连接，再检查模型权限');
+        const result = await require('../services/modelDiscoveryService').discover(db, req.auth.id, body.config_id);
+        if (!result.models.some(row => row.id === model)) return response.badRequest(res, '当前 LinkCredit 连接未开放所选 GPT 引擎');
+        return response.success(res, { message: '已在 LinkCredit 列表中找到此引擎，未生成内容', provider_request_id: result.provider_request_id });
+      }
       if (turbo22.isArk(input) && turbo22.modelFamily(model)) {
         // The legacy connectivity probe posts an unbilled chat request. Only
         // check visibility using the key on the saved Ark connection.

@@ -416,7 +416,7 @@
         <el-form :disabled="projectSession.enabled && !projectSession.canEdit" label-position="top">
           <el-form-item label="图像模型" required>
             <el-select :disabled="projectSession.enabled && !projectSession.canEdit" v-model="resourceBatchImageModel" filterable placeholder="选择图像模型" style="width:100%">
-              <el-option v-for="model in resourceImageModels" :key="model" :label="model" :value="model" />
+              <el-option v-for="model in resourceImageModels" :key="model" :label="modelLabel(resourceImageModelNames, model)" :value="model" :title="model" />
             </el-select>
             <small v-if="!resourceImageModels.length" class="resource-batch-image-hint">请先在 AI 配置中启用图像模型。</small>
           </el-form-item>
@@ -424,7 +424,8 @@
         <div class="resource-batch-image-quote" :class="{ error: resourceBatchImageQuoteError }" role="status">
           <span v-if="resourceBatchImageQuoteLoading">正在计算积分…</span>
           <template v-else-if="resourceBatchImageQuote">
-            <b>预计消耗 {{ resourceBatchImageQuote.amount }} 积分</b>
+            <b v-if="resourceBatchImageQuote.account_scope === 'gpt'">预计冻结 {{ resourceBatchImageQuote.amount }} GPT 积分</b>
+            <b v-else>预计消耗 {{ resourceBatchImageQuote.amount }} 积分</b>
             <small>共 {{ resourceBatchImageQuote.count }} 张，其中 {{ resourceBatchImageQuote.image_input_count }} 张使用参考图。</small>
           </template>
           <span v-else>{{ resourceBatchImageQuoteError || '选择模型后显示积分预估。' }}</span>
@@ -1311,6 +1312,7 @@ import { useCharacters } from '@/composables/filmCreate/useCharacters'
 import { useProps as usePropsComposable } from '@/composables/filmCreate/useProps'
 import { useScenes } from '@/composables/filmCreate/useScenes'
 import { useModelOptions } from '@/composables/useModelOptions'
+import { modelLabel } from '@/utils/modelDisplayNames'
 
 const route = useRoute()
 const router = useRouter()
@@ -1621,7 +1623,8 @@ const workbenchContent = ref(null)
 // 嵌入的分镜工作台(FreeCreate)实例:外部 AI 生成分镜时调用其 refreshProjectShots 实时渲染
 const freeCreateRef = ref(null)
 // 资源阶段生成角色/场景/道具图使用的图像模型(留空走 AI 配置默认)
-const resourceImageModels = useModelOptions('image')
+const resourceImageModelNames = ref({})
+const resourceImageModels = useModelOptions('image', resourceImageModelNames)
 const showResourceBatchImageDialog = ref(false)
 const resourceBatchImageType = ref('character')
 const resourceBatchImageModel = ref('')

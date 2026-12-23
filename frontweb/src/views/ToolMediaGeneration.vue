@@ -9,7 +9,7 @@
         </router-link>
         <span class="breadcrumb-sep">›</span>
         <span class="page-title">{{ media === 'image' ? '单图生成' : '单视频生成' }}</span>
-        <div class="topbar-actions"><router-link to="/ai-tools">返回 AI 工具箱</router-link><AccountBalanceBadge /></div>
+        <div class="topbar-actions"><router-link to="/ai-tools">返回 AI 工具箱</router-link><AccountBalanceBadge :gpt="isGptImage" /></div>
       </div>
     </header>
 
@@ -62,13 +62,14 @@
                 <ToolAssetSelector v-model="lastFrameAssetId" :drama-id="media === 'image' ? Number(dramaId) || null : null" :types="['image']" :prompt-draggable="media === 'video'" label="尾帧（可选）" @selected="applyLastFrame" @assets-loaded="mergeLibraryAssets" />
               </div>
             </template>
-            <ToolAssetSelector v-else-if="mode === 'image'" v-model="selectedAssetId" :drama-id="media === 'image' ? Number(dramaId) || null : null" :types="['image']" :prompt-draggable="media === 'video'" label="起始参考图" @selected="applySelectedAsset" @assets-loaded="mergeLibraryAssets" />
-            <ToolAssetSelector v-else v-model="selectedAssetIds" multiple :max-selections="assetLimit" :drama-id="media === 'image' ? Number(dramaId) || null : null" :types="media === 'image' ? ['image'] : ['image', 'video', 'audio']" :prompt-draggable="media === 'video'" :label="mode === 'text' ? '可选素材（选用后自动切换多参考）' : '参考素材'" @selection-change="applyMultiAssets" @assets-loaded="mergeLibraryAssets" />
+            <ToolAssetSelector v-else-if="mode === 'image'" ref="referencePicker" v-model="selectedAssetId" :drama-id="media === 'image' ? Number(dramaId) || null : null" :types="['image']" :prompt-draggable="media === 'video'" label="起始参考图" @selected="applySelectedAsset" @assets-loaded="mergeLibraryAssets" />
+            <ToolAssetSelector v-else ref="referencePicker" v-model="selectedAssetIds" multiple :max-selections="assetLimit" :drama-id="media === 'image' ? Number(dramaId) || null : null" :types="media === 'image' ? ['image'] : ['image', 'video', 'audio']" :prompt-draggable="media === 'video'" :label="mode === 'text' ? '可选素材（选用后自动切换多参考）' : '参考素材'" @selection-change="applyMultiAssets" @assets-loaded="mergeLibraryAssets" />
             <div v-if="media === 'video'" class="material-routing" aria-live="polite">
               <p class="material-routing-result">已选 {{ materialRouting.selected.total }} 项：图片 {{ materialRouting.selected.image }}、视频 {{ materialRouting.selected.video }}、音频 {{ materialRouting.selected.audio }}<span v-if="!materialRouting.withinLimits">（超出模型上限，请减少素材）</span></p>
               <p v-if="currentCapability && !currentCapability.supports?.video_reference" class="material-routing-warning">视频参考仅取画面帧，动作与节奏不会保留。</p>
             </div>
-            <details class="external-reference">
+            <p v-if="isGptImage && reference.trim()" class="material-routing-warning">GPT 不会使用外部链接，请将图片上传到素材库后选择。</p>
+            <details v-if="!isGptImage" class="external-reference">
               <summary>使用公开素材链接</summary>
               <label class="field-label">公开链接
                 <el-input v-model="reference" type="url" inputmode="url" name="public_reference_url" autocomplete="off" :placeholder="mode === 'first_last' ? '首帧 URL, 尾帧 URL' : '多个链接用英文逗号分隔…'" />
@@ -81,7 +82,7 @@
           <div class="input-section settings-section">
             <div class="section-heading"><h2 id="tool-media-settings-title">生成规格</h2></div>
             <label v-if="media === 'image'" class="field-label">模型
-              <el-select v-model="model" clearable placeholder="使用当前默认模型"><el-option v-for="item in imageModelOptions" :key="item" :label="item" :value="item" /></el-select>
+              <el-select v-model="model" clearable placeholder="使用当前默认模型"><el-option v-for="item in imageModelOptions" :key="item" :label="modelLabel(imageModelNames, item)" :value="item" :title="item" /></el-select>
             </label>
             <GenerationSettings v-else v-model="videoSettings" :max-duration="15" include-generation-quote :has-video-input="quoteHasVideoInput" :has-audio-input="quoteHasAudioInput" />
           </div>
@@ -139,8 +140,9 @@ import ToolMediaPrompt from '@/components/toolMedia/ToolMediaPrompt.vue'
 import ToolMediaPreview from '@/components/toolMedia/ToolMediaPreview.vue'
 import ToolMediaHistory from '@/components/toolMedia/ToolMediaHistory.vue'
 import { useModelOptions } from '@/composables/useModelOptions'
+import { modelLabel } from '@/utils/modelDisplayNames'
 import { isSeedanceOmniReferenceModel, materialRoutingPreview } from '@/utils/mediaRoutingPreview'
-import { chooseToolMediaFeatured, toolMediaDisplayId, toolMediaHistoryKey } from '@/utils/toolMediaHistory'
+import { chooseToolMediaFeatured, loadToolImages, toolMediaDisplayId, toolMediaHistoryKey } from '@/utils/toolMediaHistory'
 import { localVideoUrl } from '@/utils/shotPreview'
 import { getDefaultCapabilityModel } from '@/utils/modelSelection'
 
@@ -149,16 +151,20 @@ const router = useRouter()
 const prompt = ref(''), promptDocument = ref({ text: '', refs: [], unresolved: [] }), libraryAssets = ref([]), model = ref(''), reference = ref(''), selectedAssetId = ref(null), selectedAsset = ref(null), selectedAssetIds = ref([]), selectedAssets = ref([]), firstFrameAssetId = ref(null), lastFrameAssetId = ref(null), firstFrameAsset = ref(null), lastFrameAsset = ref(null)
 const videoSettings = ref({ video_model: '', duration: 15, resolution: '720p', aspect_ratio: '16:9', upscale_resolution: null, target_fps: null })
 const running = ref(false), importing = ref(false), historyLoading = ref(false), historyExpanded = ref(false), items = ref([]), mode = ref('text'), featured = ref(null), currentSubmissionKey = ref(''), projects = ref([]), capabilities = ref([]), dramaId = ref(null)
-const imageModelOptions = useModelOptions('image')
+const imageModelNames = ref({})
+const imageProviders = ref(new Map())
+const imageModelOptions = useModelOptions('image', imageModelNames, imageProviders)
+const isGptImage = computed(() => props.media === 'image' && imageProviders.value.get(model.value || '') === 'linkcredit')
+const referencePicker = ref(null)
 const activeStatuses = new Set(['pending', 'processing', 'sd2_waiting', 'upscale_pending', 'upscaling', 'interpolation_pending', 'interpolating', 'persisting', 'billing_reconciliation'])
 let pollTimer = null
-let disposed = false
 let historyVersion = 0
+let disposed = false
 
 const modes = computed(() => props.media === 'image' ? [
   { label: '文生图', value: 'text', hint: '只使用提示词', rule: '不需要参考素材。' },
-  { label: '单图参考', value: 'image', hint: '保持主体或构图', rule: '选择一张项目图片。' },
-  { label: '多图参考', value: 'multi', hint: '融合多个元素', rule: '可选择多张项目图片。' },
+  { label: '单图参考', value: 'image', hint: '保持主体或构图', rule: '请选择一张项目或个人图片。' },
+  { label: '多图参考', value: 'multi', hint: '融合多个元素', rule: '可选择多张项目或个人图片。' },
 ] : [
   { label: '文生视频', value: 'text', hint: '只使用提示词', rule: '不需要参考素材。' },
   { label: '图生视频', value: 'image', hint: '从一张图片起镜', rule: '选择一张图片作为起始参考。' },
@@ -172,7 +178,7 @@ const chosenAssetIds = computed(() => new Set([selectedAssetId.value, firstFrame
 const materialRouting = computed(() => materialRoutingPreview(requestAssets(), currentCapability.value, { audioStrategy: 'reference_only' }))
 const quoteHasVideoInput = computed(() => materialRouting.value.sent.video > 0)
 const quoteHasAudioInput = computed(() => materialRouting.value.sent.audio > 0)
-const externalRefs = computed(() => reference.value.split(',').map((item) => item.trim()).filter(Boolean))
+const externalRefs = computed(() => isGptImage.value ? [] : reference.value.split(',').map((item) => item.trim()).filter(Boolean))
 const hasRequiredAssets = computed(() => {
   if (mode.value === 'text' || mode.value === 'batch') return true
   if (mode.value === 'image') return !!selectedAsset.value || externalRefs.value.length > 0
@@ -258,7 +264,7 @@ function modeAvailable(value) { return props.media === 'image' || value !== 'fir
 function clearPoll() { window.clearTimeout(pollTimer); pollTimer = null }
 function schedulePoll() {
   clearPoll()
-  if (props.media === 'video' && (items.value.some((item) => activeStatuses.has(item.status)) || activeStatuses.has(featured.value?.status))) pollTimer = window.setTimeout(() => load(true), 4000)
+  if (!disposed && (items.value.some((item) => activeStatuses.has(item.status)) || activeStatuses.has(featured.value?.status))) pollTimer = window.setTimeout(() => load(true), 4000)
 }
 async function load(silent = false, preferredFeatured = null) {
   if (disposed) return
@@ -267,15 +273,16 @@ async function load(silent = false, preferredFeatured = null) {
   if (!silent) historyLoading.value = true
   try {
     if (props.media === 'image') {
-      const out = await imagesAPI.list({ page_size: 30, drama_id: 0 })
-      if (disposed || historyVersion !== version) return
-      items.value = (out.items || out || []).slice(0, 30)
+      const tracked = preferredFeatured || featured.value
+      const rows = await loadToolImages(imagesAPI, dramaId.value, activeStatuses.has(tracked?.status) ? tracked.id : null)
+      if (version !== historyVersion) return
+      items.value = rows
     } else {
       const [omniResult, legacyResult] = await Promise.allSettled([
         omniVideoAPI.list({ tool_only: 1 }),
         videosAPI.list({ page_size: 30, tool_only: 1 }),
       ])
-      if (disposed || historyVersion !== version) return
+      if (version !== historyVersion) return
       const omniItems = omniResult.status === 'fulfilled' ? (omniResult.value.items || omniResult.value || []).map((item) => ({ ...item, history_kind: 'omni' })) : []
       const omniGenerationIds = new Set(omniItems.map((item) => Number(item.video_generation_id)).filter(Boolean))
       const legacyItems = legacyResult.status === 'fulfilled' ? (legacyResult.value.items || legacyResult.value || []).filter((item) => !omniGenerationIds.has(Number(item.id))).map((item) => ({ ...item, history_kind: 'legacy', video_generation_id: item.id })) : []
@@ -289,10 +296,9 @@ async function load(silent = false, preferredFeatured = null) {
       keyOf: historyKey,
       activeStatuses,
     })
-  } catch (error) {
-    if (!disposed && version === historyVersion && !silent) ElMessage.error(error.message || '生成记录加载失败')
-  } finally {
-    if (!disposed && version === historyVersion) {
+  } catch (error) { if (version === historyVersion && !silent) ElMessage.error(error.message || '生成记录加载失败') }
+  finally {
+    if (version === historyVersion) {
       historyLoading.value = false
       schedulePoll()
     }
@@ -300,6 +306,8 @@ async function load(silent = false, preferredFeatured = null) {
 }
 async function submit() {
   if (!canSubmit.value) return
+  const submissionMedia = props.media
+  const submissionProject = dramaId.value
   const previousFeatured = featured.value
   featured.value = null
   running.value = true
@@ -307,11 +315,17 @@ async function submit() {
     let created = null
     if (props.media === 'image') {
       const refs = requestAssets().map((asset) => asset.asset_id ? assetUrl(selectedAssets.value.find((item) => Number(item.id) === Number(asset.asset_id)) || selectedAsset.value) : asset.url).filter(Boolean)
-      created = await imagesAPI.create({ drama_id: Number(dramaId.value), prompt: prompt.value.trim(), model: model.value || undefined, image_url: mode.value === 'image' ? refs[0] : undefined, reference_images: mode.value === 'multi' ? refs : undefined })
+      created = await imagesAPI.create({
+        source_context: 'single_image_tool', drama_id: Number(dramaId.value),
+        prompt: prompt.value.trim(), model: model.value || undefined,
+        image_url: mode.value === 'image' ? refs[0] : undefined,
+        reference_images: mode.value === 'multi' ? refs : undefined,
+      })
     } else {
       const settings = videoSettings.value || {}
       created = await omniVideoAPI.create({ source_context: 'single_video_tool', prompt: prompt.value.trim(), prompt_document: promptDocument.value, asset_selection_policy: 'all_selected', creation_mode: mode.value === 'first_last' ? 'first_last_frame' : 'multi_reference', model: settings.video_model, duration: settings.duration, resolution: settings.resolution || '720p', aspect_ratio: settings.aspect_ratio || '16:9', upscale_resolution: settings.upscale_resolution || null, target_fps: settings.target_fps || null, audio_strategy: 'reference_only', assets: requestAssets() })
     }
+    if (disposed || submissionMedia !== props.media || submissionProject !== dramaId.value) return
     const submittedPreview = props.media === 'video'
       ? { ...created, id: created?.omni_job_id || created?.id, history_kind: 'omni', prompt: prompt.value.trim(), model: created?.resolved_model, created_at: new Date().toISOString(), updated_at: new Date().toISOString() }
       : created
@@ -319,7 +333,10 @@ async function submit() {
     featured.value = submittedPreview
     ElMessage.success('任务已提交，结果会自动刷新')
     await load(true, submittedPreview)
-  } catch (error) { featured.value = previousFeatured; ElMessage.error(error.message || '任务提交失败') }
+  } catch (error) {
+    if (!disposed && submissionMedia === props.media && submissionProject === dramaId.value) featured.value = previousFeatured
+    ElMessage.error(error.message || '任务提交失败')
+  }
   finally { running.value = false }
 }
 async function importAsset() {
@@ -328,6 +345,7 @@ async function importAsset() {
     const generationId = props.media === 'video' ? featured.value?.video_generation_id || featured.value?.id : featured.value?.id
     const path = props.media === 'image' ? `/assets/import/image/${generationId}` : `/assets/import/video/${generationId}`
     const asset = await request.post(path)
+    if (props.media === 'image') void referencePicker.value?.refresh()
     ElMessage.success('已保存到素材库')
     return asset
   } catch (error) { ElMessage.error(error.message || '保存素材失败'); return null }
@@ -347,24 +365,27 @@ function downloadResult() {
 function clearReferences() { selectedAssetId.value = null; selectedAsset.value = null; selectedAssetIds.value = []; selectedAssets.value = []; firstFrameAssetId.value = null; lastFrameAssetId.value = null; firstFrameAsset.value = null; lastFrameAsset.value = null; reference.value = '' }
 
 watch(() => props.media, () => { featured.value = null; currentSubmissionKey.value = ''; mode.value = 'text'; clearReferences(); load() })
-watch(dramaId, clearReferences)
+watch(dramaId, () => {
+  clearReferences()
+  if (props.media !== 'image') return
+  items.value = []
+  featured.value = null
+  currentSubmissionKey.value = ''
+  load()
+})
 watch(() => videoSettings.value.video_model, () => { if (!modeAvailable(mode.value)) mode.value = 'multi' })
 onMounted(async () => {
-  void load()
-  if (props.media === 'image') {
-    const data = await dramaAPI.list({ page_size: 100 }).catch(() => [])
-    if (!disposed) projects.value = data?.items || data || []
-    return
-  }
-  const modelCapabilities = await omniVideoAPI.capabilities().catch(() => [])
-  if (disposed) return
+  const [data, modelCapabilities] = await Promise.all([props.media === 'image' ? dramaAPI.list({ page_size: 100 }) : Promise.resolve([]), props.media === 'video' ? omniVideoAPI.capabilities().catch(() => []) : Promise.resolve([])])
+  projects.value = data?.items || data || []
   capabilities.value = Array.isArray(modelCapabilities) ? modelCapabilities : []
-  if (!capabilities.value.some((item) => item.model === videoSettings.value.video_model)) {
+  if (props.media === 'video' && !capabilities.value.some((item) => item.model === videoSettings.value.video_model)) {
     videoSettings.value = { ...videoSettings.value, video_model: getDefaultCapabilityModel(capabilities.value) }
   }
+  await load()
 })
 onBeforeUnmount(() => {
   disposed = true
+  historyVersion++
   clearPoll()
 })
 </script>

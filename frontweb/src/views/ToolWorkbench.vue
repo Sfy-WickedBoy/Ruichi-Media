@@ -1,6 +1,6 @@
 <template>
   <main class="tool-workbench">
-    <header class="workbench-header"><div><el-button text @click="$router.push('/ai-tools')">← AI 工具箱</el-button><p class="breadcrumb">结果自动保存 · 可导入项目</p></div><div class="workbench-title"><span class="title-mark">{{ config.symbol }}</span><div><h1>{{ config.title }}</h1><p>{{ config.description }}</p></div></div><AccountBalanceBadge /></header>
+    <header class="workbench-header"><div><el-button text @click="$router.push('/ai-tools')">← AI 工具箱</el-button><p class="breadcrumb">结果自动保存 · 可导入项目</p></div><div class="workbench-title"><span class="title-mark">{{ config.symbol }}</span><div><h1>{{ config.title }}</h1><p>{{ config.description }}</p></div></div><AccountBalanceBadge :gpt="textProviders.get(model || '') === 'linkcredit'" /></header>
     <section class="tool-layout">
       <form class="tool-form" @submit.prevent="run"><div class="panel-kicker"><span>01</span><div><b>创作输入</b></div></div>
         <label>运行标题<el-input v-model="title" :placeholder="`${config.title} · ${formatChinaDate(new Date())}`" /></label>
@@ -43,7 +43,8 @@ import { useModelOptions } from '@/composables/useModelOptions'
 import { modelLabel } from '@/utils/modelDisplayNames'
 const props=defineProps({ kind:{type:String,required:true} })
 const modelNames=ref({})
-const modelOptions=useModelOptions('text',modelNames)
+const textProviders=ref(new Map())
+const modelOptions=useModelOptions('text',modelNames,textProviders)
 const configs={script_analysis:{symbol:'◎',title:'剧本分析',description:'将剧本拆解为项目、角色、场景、道具与镜头建议。',action:'开始分析'},script_analysis_stream:{symbol:'≋',title:'剧本分析（流式）',description:'持续保存增量输出；断线后可从历史继续查看。',action:'开始流式分析'},script_writing:{symbol:'✦',title:'剧本创作',description:'从创意生成分集短剧正文，可再导入项目。',action:'生成剧本'},reverse_prompt:{symbol:'◌',title:'反推提示词',description:'分析图片的主体、构图、镜头、光影与完整提示词。',action:'开始反推'}}
 const config=computed(()=>configs[props.kind]||configs.script_analysis),runs=ref([]),active=ref(null),running=ref(false),title=ref(''),language=ref('zh'),model=ref(''),projectInfo=ref(''),content=ref(''),genre=ref(''),episodeCount=ref(1),assetId=ref(null),projects=ref([]),dramaId=ref(null)
 const isStreamRun=computed(()=>active.value?.tool_type==='script_analysis_stream')

@@ -3,6 +3,7 @@ const costTransport = require('./costTransport');
 const aiConfigService = require('./aiConfigService');
 const { applyDeepSeekChatOptions } = require('./deepseekConfig');
 const turbo22 = require('./volcengineTurbo22');
+const linkCredit = require('./linkCredit');
 const richbest = require('./richbestProvider');
 const https = require('https');
 const http = require('http');
@@ -310,18 +311,33 @@ function getConfigForModel(db, serviceType, modelName, options = {}) {
   for (const config of configs) {
     if (!config.is_active) continue;
     const models = Array.isArray(config.model) ? config.model : [config.model];
-    if (models.includes(modelName) && !turbo22.needsApiKey(config, modelName)) return config;
+    if (models.includes(modelName) && !turbo22.needsApiKey(config, modelName)
+        && (!linkCredit.isProvider(config) || linkCredit.hasKey(config))) return config;
   }
   return null;
 }
 
 function buildChatUrl(config) {
+  if (linkCredit.isProvider(config)) return linkCredit.baseUrl(config.base_url) + '/chat/completions';
   const base = (config.base_url || '').replace(/\/$/, '');
   let ep = config.endpoint || '/chat/completions';
   if (!ep.startsWith('/')) ep = '/' + ep;
   // 中转站的兼容路径挂在 /v1 下；管理员只填站点根地址时补齐，避免 404。
   if (richbest.isRichbest(config) && !/\/v\d+$/.test(base) && !ep.startsWith('/v1')) return base + '/v1' + ep;
   return base + ep;
+}
+
+function sendChat(db, config, ticket, url, body, timeout, onProgress, vision = false) {
+  const authorizationId = ticket?.authorization.authorization_id || require('./billingRequestContext').current()?.cost_authorization_id;
+  return costTransport.run(db, { config, model: body.model, service_type: 'text', authorization_id: authorizationId }, () => {
+    if (linkCredit.isProvider(config)) {
+      return require('./linkCreditClient').chat(db, config, authorizationId, body, timeout, onProgress);
+    }
+    const headers = { Authorization: 'Bearer ' + (config.api_key || '') };
+    return costTransport.submit(() => vision
+      ? postJSONNonStream(url, headers, body, timeout, !turbo22.isDirect(config, body.model))
+      : postJSONStream(url, headers, body, timeout, onProgress));
+  });
 }
 
 function getModelFromConfig(config, preferredModel) {
@@ -345,7 +361,7 @@ function createAutomaticTextAuthorization(db, config, model, userPrompt, systemP
   if (!Object.keys(usage).length) throw new Error(`文本模型 ${target.billing_key} 未配置可用计费项，已拒绝调用`);
   const authorization = billing.createAuthorization(db, context.actor, {
     idempotency_key: `text:${context.actor.id}:${context.resource_image_task || require('crypto').randomUUID()}`,
-    service_type: billingServiceType, model: target.billing_key, provider_model: target.provider_model, provider: target.provider, usage, reference_type: 'text_generation',
+    service_type: billingServiceType, model: target.billing_key, provider_model: target.provider_model, provider: target.provider, config_id: config.id, usage, reference_type: 'text_generation',
     // Project-scoped text flows place this data in the request context before
     // their asynchronous work starts. The authorization snapshot is then the
     // single source used by ledger, usage logs and administrator rollups.
@@ -388,6 +404,7 @@ function settleAutomaticTextAuthorization(ticket, providerUsage, providerRequest
 function voidAutomaticTextAuthorization(ticket, reason) {
   if (!ticket) return;
   if (require('./submissionDispatch').awaitingConfirmation(ticket.db, ticket.authorization.authorization_id)) return;
+  if (ticket.authorization.snapshot.linkcredit && linkCredit.reconcileSubmitted(ticket.db, ticket.authorization.authorization_id, reason)) return;
   try { ticket.billing.voidAuthorization(ticket.db, ticket.actor, ticket.authorization.authorization_id, reason || '文本模型调用失败'); } catch (_) {}
 }
 
@@ -510,7 +527,7 @@ async function generateText(db, log, serviceType, userPrompt, systemPrompt, opti
   const startMs = Date.now();
   log.info('AI generateText request', { url: url.slice(0, 60), model, max_tokens: finalMaxTokens ?? '(model default)', json_mode, stream: true });
   let res;
-  try { res = await costTransport.run(db, { config, model, service_type: 'text', authorization_id: billingTicket?.authorization.authorization_id }, () => costTransport.submit(() => postJSONStream(url, { Authorization: 'Bearer ' + (config.api_key || '') }, body, 60000, (receivedLen, event, accumulated) => {
+  try { res = await sendChat(db, config, billingTicket, url, body, 60000, (receivedLen, event, accumulated) => {
     if (event === 'first_token') {
       log.info('AI stream first token', { model, ttft_ms: Date.now() - startMs });
     } else if (receivedLen > 0 && receivedLen % 500 < 20) {
@@ -519,7 +536,7 @@ async function generateText(db, log, serviceType, userPrompt, systemPrompt, opti
     }
     // 调用者提供的流式回调（如分镜增量解析），传入当前已积累的完整文本
     if (streamCallback && accumulated) streamCallback(accumulated);
-  })));
+  });
   // 流式模式下 res.body 已是拼接好的完整文本内容（非 JSON）
   const content = res.body;
   const elapsedMs = Date.now() - startMs;
@@ -630,9 +647,7 @@ async function streamGenerateText(db, log, serviceType, userPrompt, systemPrompt
   });
   let lastLen = 0;
   let res;
-  try { res = await costTransport.run(db, { config, model, service_type: 'text', authorization_id: billingTicket?.authorization.authorization_id }, () => costTransport.submit(() => postJSONStream(
-    url,
-    { Authorization: 'Bearer ' + (config.api_key || '') },
+  try { res = await sendChat(db, config, billingTicket, url,
     body,
     silenceMs,
     (receivedLen, event, accumulated) => {
@@ -644,7 +659,7 @@ async function streamGenerateText(db, log, serviceType, userPrompt, systemPrompt
       lastLen = accumulated.length;
       if (onDelta && delta) onDelta(delta);
     }
-  )));
+  );
   const content = res.body;
   if (!content) {
     throw new Error('AI 返回内容为空');
@@ -752,7 +767,7 @@ async function generateTextWithVision(db, log, serviceType, userPrompt, systemPr
   let config = preferredModel
     ? getConfigForModel(db, serviceType, preferredModel, tenantOptions)
     : getDefaultConfig(db, serviceType, tenantOptions);
-  if (!config) config = turbo22.isVersion(preferredModel)
+  if (!config) config = turbo22.isVersion(preferredModel) || linkCredit.displayName(preferredModel)
     ? getConfigForModel(db, 'text', preferredModel, tenantOptions)
     : getDefaultConfig(db, 'text', tenantOptions);
   if (!config) throw new Error(`未配置文本模型，请在「AI 配置」中添加 ${serviceType} 类型的配置`);
@@ -800,15 +815,15 @@ async function generateTextWithVision(db, log, serviceType, userPrompt, systemPr
     ...(isReasoningModel ? {} : { temperature: Number(temperature) }),
   });
 
-  const billingTicket = createAutomaticTextAuthorization(db, config, model, mergedUserText, systemPrompt, maxTok, serviceType);
+  const billingTicket = createAutomaticTextAuthorization(db, config, model, mergedUserText, systemPrompt, maxTok,
+    linkCredit.isProvider(config) ? config.service_type : serviceType);
   const directTurbo = turbo22.isDirect(config, model);
 
   const startMs = Date.now();
   let res;
   try {
     // 使用非流式请求：视觉分析响应短，且流式对推理模型（o1/o3/o4）和部分代理兼容性差
-    res = await costTransport.run(db, { config, model, service_type: 'text', authorization_id: billingTicket?.authorization.authorization_id }, () =>
-      costTransport.submit(() => postJSONNonStream(url, { Authorization: 'Bearer ' + (config.api_key || '') }, body, 120000, !directTurbo)));
+    res = await sendChat(db, config, billingTicket, url, body, 120000, null, true);
   } catch (httpErr) {
     voidAutomaticTextAuthorization(billingTicket, httpErr.message);
     log.error('[Vision] HTTP 请求失败', { model, url: url.slice(0, 80), error: httpErr.message });

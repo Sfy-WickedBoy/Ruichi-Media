@@ -7,6 +7,17 @@ function list(db, query) {
   if (query.owner_user_id) {
     sql += ` AND ${require('./projectAccessService').generationPredicate(db, query.owner_user_id, 'image_generations')}`;
   }
+  // The standalone tool now bills to a project. Only show the submitter's
+  // own standalone requests, plus their earlier project-zero history.
+  if (String(query.tool_only) === '1' || query.tool_only === 'true') {
+    sql += ` AND owner_user_id = ? AND board_id IS NULL AND (drama_id = 0 OR (
+      storyboard_id IS NULL AND scene_id IS NULL AND character_id IS NULL AND frame_type IS NULL
+      AND EXISTS (SELECT 1 FROM billing_transactions a
+        WHERE a.id = image_generations.billing_authorization_id AND a.type = 'authorization'
+          AND a.user_id = image_generations.owner_user_id AND a.source_kind = 'image_generation'
+          AND a.drama_id = image_generations.drama_id AND a.source_id = CAST(a.drama_id AS TEXT))))`;
+    params.push(query.owner_user_id || null);
+  }
   if (query.drama_id) {
     sql += ' AND drama_id = ?';
     params.push(query.drama_id);
@@ -548,13 +559,13 @@ function create(db, log, req) {
   const sceneId = req.scene_id != null ? Number(req.scene_id) : null;
   const refImagesJson =
     req.reference_images && Array.isArray(req.reference_images)
-      ? JSON.stringify(req.reference_images.slice(0, 10))
+      ? JSON.stringify(req.reference_images.slice(0, req.provider === 'linkcredit' ? 16 : 10))
       : null;
   if (req.reference_images && Array.isArray(req.reference_images)) {
     log.info('reference_images 完整路径（请求入参）', {
       image_gen_create: true,
       count: req.reference_images.length,
-      reference_images: req.reference_images,
+      ...(req.provider === 'linkcredit' ? {} : { reference_images: req.reference_images }),
     });
   }
   const mergedPrompt = mergePromptWithStyle(req.prompt || '', req.style);
@@ -562,6 +573,12 @@ function create(db, log, req) {
   let reqSize = req.size || null;
   if (!reqSize && req.aspect_ratio) {
     reqSize = aspectRatioToSize(req.aspect_ratio) || null;
+  }
+  // Unconstrained tool edits should retain the returned pixels. Inheriting
+  // the project's video aspect ratio would bake black bars into the asset.
+  if (req.source_context === 'single_image_tool' && req.provider === 'linkcredit'
+      && req.reference_images?.length && !reqSize && !req.aspect_ratio && !req.storyboard_id && !sceneId && !frameType) {
+    reqSize = 'auto';
   }
   const useFirstFrameLayoutLock = resolveUseFirstFrameLayoutLock(req, frameType);
   const info = db.prepare(
@@ -609,7 +626,10 @@ function settleImageBilling(db, log, row, result = {}) {
     require('./billingService').settleAuthorization(db, { id: row.owner_user_id, role: 'admin' }, require('./billingService').imageAuthorization(db, row.billing_authorization_id).id, {
       usage: result.billing_usage || { image: 1 }, provider_request_id: result.billing_usage ? result.provider_request_id : `image-generation:${row.id}`,
     });
-  } catch (err) { log.error('[billing] image settlement failed', { image_gen_id: row.id, error: err.message }); }
+  } catch (err) {
+    if (row.provider === 'linkcredit') require('./linkCredit').reconcileSubmitted(db, row.billing_authorization_id, err.message);
+    log.error('[billing] image settlement failed', { image_gen_id: row.id, error: err.message });
+  }
 }
 
 function voidImageBilling(db, log, row, reason) {
@@ -757,6 +777,7 @@ async function processImageGeneration(db, log, imageGenId) {
         'failed', '未配置图片模型', new Date().toISOString(), imageGenId
       );
       if (row.task_id) taskService.updateTaskError(db, row.task_id, '未配置图片模型');
+      if (row.provider === 'linkcredit') voidImageBilling(db, log, row, 'LinkCredit 连接已停用或无权使用');
       return;
     }
     log.info('[图生] Step1 AI配置', {
@@ -1432,6 +1453,7 @@ async function processImageGeneration(db, log, imageGenId) {
       quality: row.quality,
       drama_id: row.drama_id,
       character_id: row.character_id,
+      scene_id: row.scene_id,
       image_gen_id: imageGenId,
       billing_authorization_id: row.billing_authorization_id,
       imageServiceType,
@@ -1498,7 +1520,12 @@ async function processImageGeneration(db, log, imageGenId) {
         await normalizeSavedImageToTargetPixels(absNorm, imageSize, log, { id: imageGenId, size: imageSize });
       }
     } catch (saveErr) {
+      if (row.provider === 'linkcredit') throw new Error('LinkCredit 图片无法保存到本地，等待对账');
       log.warn('[图生] Step5 保存失败（不影响结果）', { id: imageGenId, err: saveErr.message, elapsed: elapsed() });
+    }
+    if (row.provider === 'linkcredit') {
+      const file = require('../utils/storagePath').resolveStorageFile(storageLocalPath, localPath);
+      await require('sharp')(fs.readFileSync(file)).metadata();
     }
 
     // 入库的 image_url：优先指向本地静态路径，避免前端仍用 Gemini 返回的 data URL

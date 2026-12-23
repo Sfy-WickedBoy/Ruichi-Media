@@ -40,7 +40,7 @@ test('任务工具显示 Coze 的目录名称，提交日期版本，旧 ID 可�
   assert.equal(modelLabel(names, model), 'Coze-2.2-Turbo')
   assert.equal(modelLabel(names, 'older-model'), 'older-model')
   const page = await read('../src/views/ToolWorkbench.vue')
-  assert.match(page, /useModelOptions\('text',\s*modelNames\)/)
+  assert.match(page, /useModelOptions\('text',\s*modelNames,\s*textProviders\)/)
   assert.match(page, /:label="modelLabel\(modelNames, item\)" :value="item"/)
   assert.match(page, /:title="runItem.model".*modelLabel\(modelNames, runItem.model\)/, '历史记录应使用该次运行的模型')
 })

@@ -15,7 +15,9 @@ module.exports = function billingRoutes(db) {
   }
 
   return {
-    me: (req, res) => { try { response.success(res, billing.publicAccount(billing.payerAccount(db, req.auth.id))); } catch (e) { response.badRequest(res, e.message); } },
+    me: (req, res) => { try { const data = billing.publicAccount(billing.payerAccount(db, req.auth.id));
+      const gpt = require('../services/gptBillingService').currentAccount(db, req.auth.id);
+      response.success(res, gpt ? { ...data, gpt } : data); } catch (e) { response.badRequest(res, e.message); } },
     usage: (req, res) => response.success(res, billing.pagedUsage(db, scopedQuery(req))),
     usageMembers: (req, res) => {
       const organizations = require('../services/customerOrganizationService');

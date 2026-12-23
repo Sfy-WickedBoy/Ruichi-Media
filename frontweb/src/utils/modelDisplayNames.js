@@ -16,3 +16,18 @@ export function modelLabel(names, model) {
   if (!id) return '未选择'
   return names?.[id] || id
 }
+
+// The server returns configurations in dispatch order. Preserve the first
+// active binding, including the default selection when the input is cleared.
+export function modelProviders(configs) {
+  const providers = new Map()
+  for (const config of configs || []) {
+    if (config.is_active === false) continue
+    const models = Array.isArray(config.model) ? config.model : [config.model]
+    for (const id of models.filter(Boolean)) {
+      if (!providers.has('')) providers.set('', config.provider)
+      if (!providers.has(id)) providers.set(id, config.provider)
+    }
+  }
+  return providers
+}

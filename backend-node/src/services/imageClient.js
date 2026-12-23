@@ -15,6 +15,7 @@ const postJSONWithTimeout = (...args) => costTransport.submit(() => postJSONRaw(
 const seedance2AssetGuards = require('../utils/seedance2AssetGuards');
 const assetSd2Service = require('./assetSd2Service');
 const richbest = require('./richbestProvider');
+const linkCredit = require('./linkCredit');
 
 /** 图生 POST 使用 Node http(s)，默认 10 分钟，避免 undici fetch 大包体/慢链路下模糊失败 */
 const IMAGE_HTTP_TIMEOUT_MS = 600000;
@@ -111,6 +112,7 @@ function resolveImageStorageRoot() {
  */
 function inferProtocol(provider, model) {
   const p = String(provider || '').toLowerCase();
+  if (p === 'linkcredit') return p;
   // 中转站的别名与火山重名，必须先于任何模型名正则判定，否则会落到 volcengine 分支。
   if (p === richbest.PROVIDER) return richbest.PROVIDER;
   if (p === 'dashscope' || p === 'qwen_image') return 'dashscope';
@@ -140,7 +142,7 @@ function getDefaultImageConfig(db, preferredModel, preferredProvider, imageServi
   if (configs.length === 0 && serviceType === 'storyboard_image') {
     configs = aiConfigService.listConfigs(db, 'image', scope);
   }
-  let active = configs.filter((c) => c.is_active);
+  let active = configs.filter((c) => c.is_active && (!linkCredit.isProvider(c) || linkCredit.hasKey(c)));
   if (active.length === 0) return null;
   if (preferredProvider && String(preferredProvider).trim()) {
     const want = String(preferredProvider).trim().toLowerCase();
@@ -152,6 +154,7 @@ function getDefaultImageConfig(db, preferredModel, preferredProvider, imageServi
       const models = Array.isArray(c.model) ? c.model : (c.model != null ? [c.model] : []);
       if (models.includes(preferredModel)) return c;
     }
+    if (linkCredit.displayName(preferredModel)) return null;
   }
   // 显式使用前端设置的「默认」：优先 is_default，再按 priority 降序（listConfigs 已按 is_default DESC, priority DESC 排序，取第一个即可）
   const defaultOne = active.find((c) => c.is_default);
@@ -1525,6 +1528,7 @@ async function executeImageApi(db, log, opts, ownerUserId) {
   const imageBillingService = require('./billingService');
   const authorizationId = opts.billing_authorization_id;
   const authorization = authorizationId ? imageBillingService.imageAuthorization(db, authorizationId) : null;
+  if (authorization?.snapshot.linkcredit && !linkCredit.isProvider(config)) throw new Error('LinkCredit 模型绑定已变化，请重新选择');
   const proPricing = authorization?.snapshot.rates?.some(rate => require('./seedreamProPricing').enabled(rate.conditions));
   if (proPricing && (!['volcengine', 'openai'].includes(protocol) || opts.layer_decomposition === true || model !== authorization.snapshot.provider_model)) {
     throw new Error('此价格规则仅支持 Seedream 单图生成');
@@ -1569,6 +1573,12 @@ async function executeImageApi(db, log, opts, ownerUserId) {
   const autoNegativePrompt = (refCountForNeg > 1 || isVolcOrSeedream) ? ANTI_SPLIT_NEGATIVE_PROMPT : '';
   const userNegFragment = (user_negative_prompt && String(user_negative_prompt).trim()) || '';
   const mergedNegativePrompt = mergeNegativePromptFragments(autoNegativePrompt, userNegFragment);
+
+  if (linkCredit.isProvider(config)) {
+    return require('./linkCreditClient').image(db, config, log, {
+      ...opts, model, prompt: appendNegativePromptToMainPrompt(effectivePrompt, mergeNegativePromptFragments(mergedNegativePrompt, opts.negative_prompt)),
+    });
+  }
 
   if (protocol === 'richbest') {
     return callRichbestImageApi(db, config, log, {
@@ -1853,7 +1863,7 @@ function createAndGenerateImage(db, log, opts) {
       ownerUserId,
       tenantId,
       imageBilling.authorizationId,
-      provider || 'openai',
+      imageBilling.provider || provider || 'openai',
       prompt || '',
       negRow,
       model || null,
@@ -1888,6 +1898,7 @@ function createAndGenerateImage(db, log, opts) {
         quality,
         drama_id: drama_id,
         character_id: character_id,
+        scene_id,
         image_type,
         image_gen_id: imageGenId,
         billing_authorization_id: imageBilling?.authorizationId,

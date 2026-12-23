@@ -16,6 +16,11 @@
         <article><span>冻结积分</span><strong>{{ account.frozen ?? 0 }}</strong><small>按实际用量结算；失败自动退还。</small></article>
         <article><span>累计消费</span><strong>{{ account.total_consumed ?? 0 }}</strong></article>
       </section>
+      <section v-if="account.gpt" class="gpt-available">
+        <div><b>GPT 积分</b><span>本月可用 {{ formatCredits(account.gpt.available) }} / {{ formatCredits(account.gpt.monthly_credits) }}</span></div>
+        <el-button @click="showGpt = true">查看明细</el-button>
+      </section>
+      <GptBillingPanel v-if="showGpt" @close="showGpt = false" @account="account.gpt = $event" />
     </div>
     <div v-show="accountTab === 'recharge'" class="account-view recharge-view">
       <section v-if="paymentOptions.blocked_reason" class="panel recharge-blocked"><h2>企业共享额度</h2><p>{{ paymentOptions.blocked_reason }}</p><small>请联系企业管理员调整共享额度。</small></section>
@@ -98,7 +103,7 @@
               <el-table-column label="服务" min-width="110"><template #default="{ row }">{{ serviceLabel(row.service_type) }}</template></el-table-column>
               <el-table-column prop="model" label="模型" min-width="170" show-overflow-tooltip />
               <el-table-column label="状态" width="92"><template #default><el-tag type="success" effect="plain">已结算</el-tag></template></el-table-column>
-              <el-table-column label="实际积分" width="110" align="right"><template #default="{ row }"><strong class="charged-value">{{ formatCredits(row.charged) }}</strong></template></el-table-column>
+              <el-table-column label="实际积分" width="110" align="right"><template #default="{ row }"><strong class="charged-value">{{ formatCredits(row.charged) }}{{ row.snapshot?.account_scope === 'gpt' ? ' GPT' : '' }}</strong></template></el-table-column>
             </el-table>
           </div>
           <el-pagination v-if="usagePage.total > usagePage.page_size" class="log-pagination" background layout="prev, pager, next, total" :current-page="usagePage.page" :page-size="usagePage.page_size" :total="usagePage.total" @current-change="loadUsage" />
@@ -117,6 +122,7 @@ import { ElDatePicker, ElMessage, ElTable, ElTableColumn } from 'element-plus'
 import QRCode from 'qrcode'
 import { accountAPI } from '@/api/account'
 import BillingTransactionTable from '@/components/BillingTransactionTable.vue'
+import GptBillingPanel from '@/components/GptBillingPanel.vue'
 import EmailRecoveryForm from '@/components/EmailRecoveryForm.vue'
 import { clearPasswordSession } from '@/utils/passwordRecovery'
 import AccountBalanceBadge from '@/components/AccountBalanceBadge.vue'
@@ -128,6 +134,7 @@ import { readAuthUser, writeAuthUser } from '@/utils/authUser'
 const route = useRoute()
 const router = useRouter()
 const account = ref({})
+const showGpt = ref(false)
 const transactions = ref([])
 const transactionPage = reactive({ page: 1, page_size: 20, total: 0 })
 const usageRows = ref([])
@@ -299,6 +306,9 @@ onBeforeUnmount(() => {
 </script>
 
 <style scoped>
+.gpt-available,.gpt-available>div { display:flex;align-items:center;gap:.7rem;flex-wrap:wrap; }
+.gpt-available { justify-content:space-between;align-self:start;padding:1rem 0;border-block:1px solid var(--border-subtle); }
+.gpt-available span { font-size:.9rem;color:var(--text-secondary);font-variant-numeric:tabular-nums; }
 .page { min-height: 100vh; max-width: 1100px; margin: auto; padding: 32px 20px 48px; }
 .page header, .header-actions { display: flex; align-items: center; gap: 12px; }
 .page header { justify-content: space-between; gap: 20px; }

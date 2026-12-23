@@ -24,6 +24,16 @@ export const accountAPI = {
   changeDisplayName: (data) => request.patch('/auth/display-name', data),
 }
 
+export const gptAPI = {
+  mine: params => request.get('/billing/gpt', { params }),
+  members: params => request.get('/admin/gpt', { params }),
+  usage: params => request.get('/admin/gpt/usage', { params }),
+  exportUsage: params => request.get('/admin/gpt/usage.csv', { params, responseType: 'blob', timeout: 60000 }),
+  setAllowances: data => request.post('/admin/gpt/allowances', data),
+  setRate: data => request.put('/admin/gpt/rate', data),
+  confirmPayments: data => request.post('/admin/gpt/payments', data),
+}
+
 export const adminAPI = {
   resetPassword: (id) => request.post(`/admin/users/${id}/reset-password`, { confirm: true }),
   users: () => request.get('/admin/users'),

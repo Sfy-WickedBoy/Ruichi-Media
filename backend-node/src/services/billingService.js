@@ -7,7 +7,8 @@ function json(v) { return JSON.stringify(v == null ? {} : v); }
 function parse(v, fallback = {}) { try { return v ? JSON.parse(v) : fallback; } catch (_) { return fallback; } }
 // 100 points = CNY 1. Store integer micro-points so small real usage is not
 // rounded down to zero points.
-const POINT_SCALE = 10000;
+const gpt = require('./gptBillingService');
+const POINT_SCALE = gpt.pointScale;
 function microToCredits(v) { return Number(v || 0) / POINT_SCALE; }
 function creditsToMicro(v) {
   const raw = String(v ?? '').trim();
@@ -53,6 +54,11 @@ function payerAccount(db, userId) {
 }
 
 function payerAccountForAuthorization(db, authorization) {
+  const original = authorization.snapshot || parse(authorization.snapshot_json);
+  if (original.account_scope === 'gpt') {
+    if (original.gpt?.version !== 1) throw new Error('GPT 账本版本不匹配');
+    return gpt.originalAccount(db, authorization.user_id, original.gpt.period);
+  }
   if (Number(authorization?.organization_id) > 0) {
     const organizations = require('./customerOrganizationService');
     const organization = organizations.organizationDetail(db, authorization.organization_id);
@@ -69,6 +75,7 @@ function payerAccountForAuthorization(db, authorization) {
 }
 
 function updatePayerAccount(db, payer, fields) {
+  if (payer.account_scope === 'gpt') return gpt.updateAccount(db, payer, fields);
   const entries = Object.entries(fields);
   if (!entries.length) return;
   const table = payer.account_scope === 'organization' ? 'organization_billing_accounts' : 'billing_accounts';
@@ -217,8 +224,15 @@ function quote(db, user, input) {
   const serviceType = String(input.service_type || '').trim(); const model = String(input.model || '').trim();
   if (!serviceType || !model) throw new Error('service_type 和 model 必填');
   require('./modelCatalogService').assertAvailable(db, serviceType, input.provider_model || model);
-  const usage = normalizeUsage(input.usage);
-  const rows = activePriceItems(db, user.id, serviceType, model, input.provider || null);
+  let usage = normalizeUsage(input.usage);
+  let rows = activePriceItems(db, user.id, serviceType, model, input.provider || null);
+  const link = require('./linkCredit');
+  const binding = link.isProvider(input) ? link.billingBinding(db, user.id, input) : null;
+  // Never combine price categories from different versions for a GPT quote.
+  if (binding) rows = rows.filter(item => item.price_book_id === rows[0].price_book_id);
+  if (binding && !require('./modelCatalogService').priceReady(serviceType, rows, 'linkcredit')) {
+    throw new Error('当前项目组的 LinkCredit 价格不完整，已拒绝调用');
+  }
   // A project may have a different book from the one used to publish the model.
   // Recheck its current meters even for callers submitting a saved model ID.
   if (serviceType === 'text' && require('./volcengineTurbo22').isDirect(input, input.provider_model || model)
@@ -227,6 +241,14 @@ function quote(db, user, input) {
   }
   const byMeter = new Map(); for (const row of rows) if (!byMeter.has(row.meter)) byMeter.set(row.meter, row);
   let pricingContext = input.pricing_context || {};
+  if (binding) {
+    usage = gpt.reservation(serviceType, usage, pricingContext, byMeter);
+    for (const [meter, row] of byMeter) {
+      const unit = Number(parseConditions(row.conditions_json)?.unit_size || 1);
+      if (meter !== 'image' && unit !== 1000000) throw new Error('GPT 价格请按每百万 token 设置');
+      if (!row.is_free && row.unit_price_micro <= 0) throw new Error('GPT 单价尚未确认');
+    }
+  }
   // 4K is a newly selectable native Seedance 2.5 output. Older published
   // price books must not silently reuse their 480p/720p fallback rate.
   if (serviceType === 'video'
@@ -278,7 +300,9 @@ function quote(db, user, input) {
   }
   if (serviceType === 'video' && require('./relayVideoBillingService').modelProfile(input.provider_model || model)
       && !rates.some(rate => rate.conditions?.relay_video_billing_version === 1)) throw new Error('Vega 新调用需要已核实的视频秒计费规则，请先同步并发布中转站价格');
-  return { user_id: user.id, service_type: serviceType, model, provider_model: input.provider_model || model, usage, pricing_context: pricingContext, amount_micro: amountMicro, amount: microToCredits(amountMicro), rates, quoted_at: now() };
+  return { user_id: user.id, service_type: serviceType, model, provider_model: input.provider_model || model,
+    ...(binding ? { linkcredit: binding, account_scope: 'gpt' } : {}),
+    usage, pricing_context: pricingContext, amount_micro: amountMicro, amount: microToCredits(amountMicro), rates, quoted_at: now() };
 }
 
 function projectSnapshot(db, userId, input = {}) {
@@ -298,8 +322,10 @@ function createAuthorization(db, user, input) {
   const tenantId = require('./tenantService').tenantForUser(db, user.id)?.id || null;
   const project = projectSnapshot(db, user.id, input);
   const execute = db.transaction(() => {
-    const acct = payerAccount(db, user.id); const available = safeMicroAdd(acct.balance_micro, -acct.frozen_micro);
-    if (available < priced.amount_micro) throw new Error('余额不足');
+    if (priced.linkcredit) priced.gpt = gpt.snapshot(at);
+    const acct = priced.gpt ? gpt.reserveAccount(db, user.id, priced.gpt.period, at) : payerAccount(db, user.id);
+    const available = safeMicroAdd(acct.balance_micro, -acct.frozen_micro);
+    if (available < priced.amount_micro) throw new Error(priced.gpt ? 'GPT 积分余额不足，请联系管理员' : '余额不足');
     const frozenAfter = safeMicroAdd(acct.frozen_micro, priced.amount_micro);
     updatePayerAccount(db, acct, { frozen_micro: frozenAfter });
     const sourceKind = input.source_kind || input.reference_type || null;
@@ -313,6 +339,7 @@ function createAuthorization(db, user, input) {
     db.prepare(`INSERT INTO billing_transactions (id, user_id, tenant_id, organization_id, drama_id, project_title_snapshot, source_kind, source_id, type, amount_micro, balance_after_micro, frozen_after_micro, authorization_id, idempotency_key, reference_type, reference_id, reason, snapshot_json, created_at)
       VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'authorization', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
       .run(id, user.id, tenantId, acct.organization_id || null, project.drama_id, project.project_title_snapshot, sourceKind, sourceId == null ? null : String(sourceId), priced.amount_micro, acct.balance_micro, frozenAfter, id, idempotencyKey, input.reference_type || null, input.reference_id || null, input.reason || null, json(snapshot), at);
+    if (priced.gpt) gpt.register(db, id, snapshot, user.id, at);
   });
   execute();
   return { authorization_id: id, amount_micro: priced.amount_micro, amount: microToCredits(priced.amount_micro), snapshot: priced };
@@ -333,6 +360,9 @@ function voidImageAuthorization(db, user, authorizationId, reason) {
   const auth = imageAuthorization(db, authorizationId);
   if (!auth || (auth.user_id !== user.id && user.role !== 'admin')) throw new Error('预授权不存在');
   if (require('./submissionDispatch').awaitingConfirmation(db, auth.id)) return { authorization_id: auth.id, pending_reconciliation: true };
+  if (auth.snapshot.linkcredit && require('./linkCredit').reconcileSubmitted(db, auth.id, reason)) {
+    return { authorization_id: auth.id, pending_reconciliation: true };
+  }
   if (require('./relayModelPolicy').kind(auth.snapshot) && db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='relay_model_jobs'").get()) {
     const job=db.prepare('SELECT state FROM relay_model_jobs WHERE authorization_id=?').get(auth.id);
     if(job&&job.state!=='failed')return markPendingReconciliation(db,user,auth.id,{reason:'通用图片任务状态不能证明中转调用失败，保留原预授权待核对'});
@@ -428,7 +458,8 @@ function settleAuthorization(db, user, authorizationId, input = {}) {
   if (snapshot.rates?.some(rate => seedreamPricing.enabled(rate.conditions)) && !snapshot.image_request_finalized) {
     throw new Error('图片请求未提交，不能结算');
   }
-  const actual = calculateFromSnapshot(snapshot, input.usage); const at = now(); const id = uuid();
+  const quantities = snapshot.gpt?.version === 1 ? gpt.verifiedSettlement(db, auth, snapshot, input) : input.usage;
+  const actual = calculateFromSnapshot(snapshot, quantities); const at = now(); const id = uuid();
   // The authorization is an estimate, not a settlement cap. Once a provider
   // returns verifiable usage we must charge that real usage, including the
   // supplemental amount above the reservation. Do this atomically only when
@@ -461,6 +492,7 @@ function settleAuthorization(db, user, authorizationId, input = {}) {
     db.prepare(`INSERT INTO billing_usage_logs (id, user_id, tenant_id, organization_id, drama_id, project_title_snapshot, source_kind, source_id, transaction_id, authorization_id, service_type, model, usage_json, charged_micro, provider_request_id, reference_type, reference_id, snapshot_json, created_at)
       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
       .run(uuid(), auth.user_id, auth.tenant_id || null, auth.organization_id || null, auth.drama_id || null, auth.project_title_snapshot || null, auth.source_kind || auth.reference_type || null, auth.source_id || auth.reference_id || null, id, authorizationId, snapshot.service_type, snapshot.model, json(actual.usage), chargedMicro, input.provider_request_id || null, auth.reference_type, auth.reference_id, json(snapshot), at);
+    if (snapshot.gpt?.version === 1 && input.reconciliation_case_id) gpt.recordManualUsage(db, authorizationId, actual);
     if (snapshot.image_request_finalized) db.prepare("UPDATE billing_reconciliation_cases SET status='resolved',resolved_at=?,resolved_by=?,resolution_json=? WHERE authorization_id=? AND status='pending'")
       .run(at, user.id, json({ transaction_id: id, charged_micro: chargedMicro, usage: actual.usage }), authorizationId);
   });
@@ -982,6 +1014,7 @@ function settleReconciliationCase(db, actor, caseId, input = {}) {
   if (!row) throw new Error('待对账记录不存在');
   if (row.status !== 'pending') return publicReconciliationCase(row);
   const settled = settleAuthorization(db, actor, row.authorization_id, {
+    reconciliation_case_id: row.id,
     usage: input.usage, provider_request_id: input.provider_request_id || row.provider_request_id,
     reason: input.reason || '管理员补录供应商可核验用量',
   });
@@ -1664,4 +1697,4 @@ function pagedAuditLogs(db, filters = {}) {
   return { items, total, page: meta.page, page_size: meta.page_size };
 }
 
-module.exports = { snapshotCalculation, account, payerAccount, publicAccount, audit, backfillTenantSnapshots, backfillProjectSnapshots, quote, activeMeters, createAuthorization, getAuthorization, imageAuthorization, voidImageAuthorization, authorizeImageRequest, settleAuthorization, historicalSettlementSupplementCandidates, collectSettlementSupplement, collectHistoricalSettlementSupplements, voidAuthorization, markPendingReconciliation, recoverInterruptedImageReconciliations, recoverCompletedVideoReconciliations, recoverInterruptedTextReconciliations, recoverStuckStageAuthorizations, recoverResolvedVideoReconciliations, recoverResolvedLasReconciliations, syncLasReconciliationOutcome, recordVideoReconciliationRecovery, listReconciliationCases, pagedReconciliationCases, settleReconciliationCase, waiveReconciliationCase, expireReconciliationCases, adjustBalance, setBalance, adjustOrganizationBalance, listUsers, listPriceBooks, savePriceBook, clonePriceBook, listTransactions, listUsage, pagedTransactions, pagedUsage, usageSummary, projectUsage, projectUsageDetail, projectUsageSection, unassignedProjectUsage, pagedAuditLogs };
+module.exports = { creditsToMicro, snapshotCalculation, account, payerAccount, publicAccount, audit, backfillTenantSnapshots, backfillProjectSnapshots, quote, activeMeters, createAuthorization, getAuthorization, imageAuthorization, voidImageAuthorization, authorizeImageRequest, settleAuthorization, historicalSettlementSupplementCandidates, collectSettlementSupplement, collectHistoricalSettlementSupplements, voidAuthorization, markPendingReconciliation, recoverInterruptedImageReconciliations, recoverCompletedVideoReconciliations, recoverInterruptedTextReconciliations, recoverStuckStageAuthorizations, recoverResolvedVideoReconciliations, recoverResolvedLasReconciliations, syncLasReconciliationOutcome, recordVideoReconciliationRecovery, listReconciliationCases, pagedReconciliationCases, settleReconciliationCase, waiveReconciliationCase, expireReconciliationCases, adjustBalance, setBalance, adjustOrganizationBalance, listUsers, listPriceBooks, savePriceBook, clonePriceBook, listTransactions, listUsage, pagedTransactions, pagedUsage, usageSummary, projectUsage, projectUsageDetail, projectUsageSection, unassignedProjectUsage, pagedAuditLogs };

@@ -2,6 +2,7 @@
 const fs = require('fs');
 const path = require('path');
 const { normalizeMaterialHubToken } = require('./jimengMaterialHubService');
+const linkCredit = require('./linkCredit');
 
 // 对外回显掩码：仅保留前 4 位与后 4 位，中间以 **** 代替。
 // 内部调用（aiClient / testConnection 等）仍使用真实 api_key，仅路由层回显时脱敏。
@@ -80,6 +81,13 @@ function validateConfigRequest(body = {}, { mode = 'create', existing = null } =
   const hasApiKey = Object.prototype.hasOwnProperty.call(body, 'api_key');
   const apiKey = body.api_key == null ? '' : String(body.api_key).trim();
   const masked = isMaskedApiKey(body.api_key);
+  if (linkCredit.isProvider(effective)) {
+    linkCredit.validateBinding(effective, modelList(effective.model));
+    if (mode === 'create' && masked) throw new Error('请填写该站点的 API Key');
+  }
+  if (existing && (linkCredit.isProvider(existing) || linkCredit.isProvider(effective))
+      && (existing.provider !== effective.provider || existing.base_url !== effective.base_url)
+      && (!apiKey || masked || linkCredit.normalizedKey(apiKey) === linkCredit.normalizedKey(existing.api_key))) throw new Error('切换站点或供应商时请同时更换 API Key');
   if ((mode === 'create' || hasApiKey) && !masked && !apiKey && !specialCredential) {
     throw new Error('api_key 不能为空；官方 AK/SK 配置可不填 API Key');
   }
@@ -203,6 +211,10 @@ function resolveBillingTarget(db, serviceType, model, configId, options = {}) {
   const providerModel = String(model || '').trim();
   const configs = listConfigs(db, serviceType, options).filter((config) => config.is_active);
   const config = configs.find((item) => Number(item.id) === Number(configId)) || configs.find((item) => item.model.includes(providerModel)) || configs[0] || null;
+  if (linkCredit.isProvider(config) || linkCredit.displayName(providerModel)) {
+    if (!config?.model.includes(providerModel)) throw new Error('所选模型未绑定到当前项目组，请重新选择');
+    if (linkCredit.isProvider(config) && !linkCredit.hasKey(config)) throw new Error('请先配置当前项目组的 LinkCredit API Key');
+  }
   return { config_id: config?.id || null, provider: config?.provider || null, provider_model: providerModel, billing_key: String(config?.billing_key || providerModel).trim() };
 }
 
@@ -234,13 +246,17 @@ function listOwnedTenantConfigs(db, tenantId, serviceType) {
 
 function createConfig(db, log, req) {
   const now = new Date().toISOString();
+  if (linkCredit.isProvider(req)) req = { ...req, provider: 'linkcredit', base_url: linkCredit.baseUrl(req.base_url),
+    api_protocol: 'openai', endpoint: '', query_endpoint: '' };
   const model = modelToDb(req.model);
   let endpoint = req.endpoint || '';
   let queryEndpoint = req.query_endpoint || '';
   if (!endpoint && req.provider) {
     const p = req.provider.toLowerCase();
     const st = (req.service_type || 'text').toLowerCase();
-    if (p === 'openai') {
+    if (p === 'linkcredit') {
+      endpoint = st === 'text' ? '/chat/completions' : '/images/generations';
+    } else if (p === 'openai') {
       if (st === 'text') endpoint = '/chat/completions';
       else if (st === 'image') endpoint = '/images/generations';
       else if (st === 'video') {
@@ -320,12 +336,18 @@ function createConfig(db, log, req) {
 function updateConfig(db, log, id, req) {
   const existing = getConfig(db, id);
   if (!existing) return null;
+  if (linkCredit.isProvider({ ...existing, ...req })) {
+    req = { ...req, api_protocol: 'openai', query_endpoint: '',
+      endpoint: (req.service_type || existing.service_type) === 'text' ? '/chat/completions' : '/images/generations' };
+    if (req.provider != null) req.provider = 'linkcredit';
+    if (req.base_url != null) req.base_url = linkCredit.baseUrl(req.base_url);
+  }
   if (existing.provider_connection_id) {
     if (req.service_type != null && req.service_type !== existing.service_type) throw new Error('模型绑定不能更换能力，请在供应商连接中重新导入');
     if (req.model != null) {
       const capability = require('./modelCapabilityService');
       for (const model of modelList(req.model).filter(model => !existing.model.includes(model))) {
-        const known = capability.infer(model);
+        const known = capability.infer(model, existing);
         if (known && known !== capability.canonical(existing.service_type)) throw new Error('模型能力与绑定不匹配，请在共享连接中导入模型');
       }
     }
@@ -502,6 +524,7 @@ function hasTable(db, table) {
  * @returns Promise<void> 成功 resolve，失败 reject(error)
  */
 async function testConnection(opts) {
+  if (linkCredit.isProvider(opts)) throw new Error('请使用已保存的 LinkCredit 连接获取模型列表');
   const base = (opts.base_url || '').replace(/\/$/, '');
   if (!base) throw new Error('base_url 必填');
   if (!opts.api_key) throw new Error('api_key 必填');

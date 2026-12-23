@@ -4,7 +4,9 @@ const ledger = require('./costLedgerService');
 const storage = new AsyncLocalStorage();
 
 function envelope(result, options = {}) {
-  let data = result?.body ?? result?.raw ?? result;
+  // LinkCredit returns decoded text as body. Model-generated JSON is never
+  // evidence of a charge. Only use the transport's measured usage and IDs.
+  let data = options.linkCredit ? {} : result?.body ?? result?.raw ?? result;
   let incomplete = false;
   if (typeof data === 'string') {
     try { data = JSON.parse(data); }
@@ -21,7 +23,7 @@ function envelope(result, options = {}) {
   return {
     // 5xx 不代表供应商没受理：对明确"不伪造证据"的供应商（中转站）记 unknown，
     // 让对账环节去核实，而不是在成本台账里断言这次调用没发生过。
-    status: (statusCode >= 500 && options.ambiguousOnServerError) || (incomplete && statusCode >= 200 && statusCode < 300)
+    status: (options.linkCredit && result?.ambiguous) || (statusCode >= 500 && options.ambiguousOnServerError) || (incomplete && statusCode >= 200 && statusCode < 300)
       ? 'unknown'
       : failed ? 'failed' : finished ? 'completed' : task || ['processing','pending','running','queued','submitted'].includes(phase) ? 'processing' : 'completed',
     usage: { ...(usage || {}), ...(!failed && !options.noMeterFabrication ? { request: 1 } : {}), ...(images ? { image: images } : {}) },
@@ -35,9 +37,10 @@ function envelope(result, options = {}) {
 // 中转站明确"上游没返回 usage 就不补计量"，对它不能沿用旧供应商的 request:1 兜底，
 // 否则成本台账会把一次无法核实的调用记成已观测到 1 次请求。
 function relayEvidenceOptions(input) {
-  const relay = require('./richbestProvider').isRichbest(input?.config);
+  const linkCredit = require('./linkCredit').isProvider(input?.config);
+  const relay = linkCredit || require('./richbestProvider').isRichbest(input?.config);
   const measuredVideo = relay || input?.config?.provider === 'qianwenai-happywan';
-  return { noMeterFabrication: measuredVideo, ambiguousOnServerError: measuredVideo };
+  return { noMeterFabrication: measuredVideo, ambiguousOnServerError: measuredVideo, linkCredit };
 }
 async function run(db, input, send) {
   const scope = { db, input, calls: [] };
@@ -71,6 +74,7 @@ async function submit(send, body) {
     scope.latest = error.cost_evidence ? envelope(error.cost_evidence, options) : { status: 'unknown', reason: '供应商提交未取得确定结果' };
     if (dispatch?.(error.cost_evidence, scope.latest)) scope.latest.status = 'unknown';
     ledger.record(scope.db, id, scope.latest);
+    if (options.linkCredit) require('./gptBillingService').recordResponse(scope.db, id, input.authorization_id, scope.latest.usage);
     throw error;
   }
   scope.latest = envelope(result, options);
@@ -79,6 +83,7 @@ async function submit(send, body) {
     scope.latest.status = 'unknown';
   }
   ledger.record(scope.db, id, scope.latest);
+  if (options.linkCredit) require('./gptBillingService').recordResponse(scope.db, id, input.authorization_id, scope.latest.usage);
   return result;
 }
 function observeResponse(result) {
