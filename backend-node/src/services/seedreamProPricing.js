@@ -3,8 +3,19 @@
 const VERSION = 'seedream-pro-v1';
 const FLASH_VERSION = 'seedream-flash-v1';
 const PIXEL_THRESHOLD = 2610000;
+const RELAY_MODEL = 'doubao-seedream-5.0-pro';
+const RELAY_STANDARD = 'doubao-seedream-4.0';
+
+function isRelaySeedream(conditions) {
+  return conditions?.star_proxy_image_version === 1 && conditions.provider === 'richbest' &&
+    (conditions.provider_model === RELAY_STANDARD || isRelayPro(conditions));
+}
 
 function isPro(conditions) { return conditions?.image_pricing_version === VERSION; }
+function isRelayPro(conditions) {
+  return isPro(conditions) && conditions.star_proxy_image_version === 1 &&
+    conditions.provider === 'richbest' && conditions.provider_model === RELAY_MODEL;
+}
 function isFlash(conditions) { return conditions?.image_pricing_version === FLASH_VERSION; }
 function enabled(conditions) { return isPro(conditions) || isFlash(conditions); }
 function billableQuantity(conditions, quantity) {
@@ -50,10 +61,19 @@ function validate(conditions, meter) {
     return;
   }
   if (meter === 'input_image') {
+    if (isRelayPro(conditions) && (conditions.rates?.length || conditions.usage_tiers?.length)) throw new Error('中转 Seedream Pro 输入图只能按固定单价计费');
     if (conditions.free_units !== 1 || Number(conditions.unit_size) !== 1) throw new Error('Seedream Pro 输入图必须按张计费，且每次请求首张免费');
   } else if (meter === 'image') {
     const rates = conditions.rates || [];
     if (conditions.free_units || Number(conditions.unit_size) !== 1) throw new Error('Seedream Pro 输出图必须按张计费');
+    if (isRelayPro(conditions)) {
+      if (conditions.usage_tiers?.length || rates.length !== 2 || ['small', 'large'].some(band =>
+        rates.filter(rate => rate.when?.image_scene === 'single' && rate.when?.pixel_band === band &&
+          Object.keys(rate.when).length === 2 && Number(rate.unit_size) === 1).length !== 1)) {
+        throw new Error('中转 Seedream Pro 需要且仅支持单图的两个像素档位');
+      }
+      return;
+    }
     if (rates.length !== 4 || ['single', 'layer'].some(scene => ['small', 'large'].some(band =>
       rates.filter(rate => rate.when?.image_scene === scene && rate.when?.pixel_band === band && Number(rate.unit_size) === 1).length !== 1))) {
       throw new Error('Seedream Pro 输出图需要完整的单图、图层及两个像素档位价格');
@@ -74,8 +94,11 @@ function validateItems(items) {
     }
     const companion = items.find(other => other.service_type === item.service_type && other.model === item.model && other.meter === (item.meter === 'image' ? 'input_image' : 'image'));
     const otherConditions = typeof companion?.conditions_json === 'string' ? JSON.parse(companion.conditions_json) : companion?.conditions_json;
-    if (!enabled(otherConditions)) throw new Error('Seedream Pro 输入图和输出图价目必须成对发布');
+    if (!isPro(otherConditions) || isRelayPro(conditions) !== isRelayPro(otherConditions)
+        || (isRelayPro(conditions) && conditions.provider_connection_id !== otherConditions.provider_connection_id)) {
+      throw new Error('Seedream Pro 输入图和输出图价目必须成对发布');
+    }
   }
 }
 
-module.exports = { VERSION, FLASH_VERSION, PIXEL_THRESHOLD, isPro, isFlash, enabled, billableQuantity, pixelBand, referenceCount, context, validate, validateItems };
+module.exports = { VERSION, FLASH_VERSION, PIXEL_THRESHOLD, RELAY_MODEL, RELAY_STANDARD, isPro, isRelayPro, isRelaySeedream, isFlash, enabled, billableQuantity, pixelBand, referenceCount, context, validate, validateItems };

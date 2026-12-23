@@ -8,7 +8,8 @@ const storageLayout = require('./storageLayout');
 const taskService = require('./taskService');
 const { loadConfig } = require('../config');
 const { postJSONWithTimeout: postJSONRaw } = require('./aiClient');
-const { setArkImageSafetyIdentifier } = require('./providerUserIdentifier');
+const { setArkImageSafetyIdentifier, hashUserId } = require('./providerUserIdentifier');
+const seedreamPricing = require('./seedreamProPricing');
 const billingRequestContext = require('./billingRequestContext');
 const costTransport = require('./costTransport');
 const postJSONWithTimeout = (...args) => costTransport.submit(() => postJSONRaw(...args), args[2]);
@@ -1436,12 +1437,12 @@ async function callImageApi(db, log, opts) {
 }
 /**
  * 中转站生图。供应商返回的是会过期的临时地址，所以在这里就完成本地转存，
- * 让所有消费方拿到的 image_url 已经是 /static/... 的持久结果；存不下来就按失败释放预授权，
+ * 让所有消费方拿到的 image_url 已经是 /static/... 的持久结果。新价目已接收的请求若无法保存则待对账，
  * 绝不能把供应商签名 URL 当完成结果入库。
  */
 async function callRichbestImageApi(db, config, log, opts) {
   if (require('./relayModelPolicy').family(opts.model) && opts.billing_authorization_id && require('./relayModelPolicy').kind(require('./billingService').imageAuthorization(db,opts.billing_authorization_id)?.snapshot)) throw Error('此模型需要专属计费与恢复流程，请从中转模型工作台生成');
-  const { model, size, image_gen_id, negative_prompt } = opts;
+  const { model, size, image_gen_id, negative_prompt, relayAuthorization } = opts;
   const rawRefs = Array.isArray(opts.reference_image_urls) ? opts.reference_image_urls.filter(Boolean) : [];
   const refs = rawRefs.map((r) => resolveImageRef(r, opts.files_base_url, opts.storage_local_path)).filter(Boolean);
   const prepared = richbest.assertImageSubmission({
@@ -1455,6 +1456,21 @@ async function callRichbestImageApi(db, config, log, opts) {
   if (prepared.dropped.length) {
     log.info('[中转站图生] 已剥离上游不转发或明确拒绝的参数', { image_gen_id, dropped: prepared.dropped.join(',') });
   }
+  const billing = require('./billingService');
+  let dispatchId = opts.billing_authorization_id;
+  if (relayAuthorization) {
+    if (refs.length !== rawRefs.length) throw new Error('中转参考图读取失败，未提交生成');
+    // The compatibility field identifies the user to Star Proxy only. Never trust a client-supplied user.
+    prepared.body.user = hashUserId(relayAuthorization.user_id);
+    const finalized = billing.authorizeImageRequest(db, dispatchId,
+      seedreamPricing.context({ size: prepared.body.size, reference_image_urls: refs }), image_gen_id);
+    dispatchId = finalized.authorization_id;
+  }
+  const pending = (reason, providerId, usage) => {
+    if (relayAuthorization) billing.markPendingReconciliation(db, { id: relayAuthorization.user_id }, dispatchId,
+      { reason, provider_request_id: providerId, observed_usage: usage });
+    return { error: reason, ambiguous: true, provider_request_id: providerId };
+  };
   const idempotencyKey = richbest.idempotencyKey('i', { id: image_gen_id, billing_authorization_id: opts.billing_authorization_id });
   const url = richbest.urlFor(config, richbest.PATHS.image);
   log.info('[中转站图生] 请求', {
@@ -1466,16 +1482,30 @@ async function callRichbestImageApi(db, config, log, opts) {
   } catch (error) {
     log.error('[中转站图生] 传输失败', { image_gen_id, error: error.message });
     // 请求已发出、响应没回来：中转站可能已经出图并计费，交由对账而不是释放预授权。
-    return { error: `中转站图片请求未能确定结果：${error.message}`, ambiguous: true };
+    return pending(`中转站图片请求未能确定结果：${error.message}`);
   }
   let payload = {};
   try { payload = out.raw ? JSON.parse(out.raw) : {}; } catch (_) {}
   if (out.statusCode < 200 || out.statusCode >= 300) {
     const err = richbest.errorFrom(out.statusCode, payload, out.headers);
     log.error('[中转站图生] 失败', { image_gen_id, status: out.statusCode, request_id: err.requestId, error: err.message });
-    return { error: err.message, ambiguous: err.ambiguous, provider_request_id: err.requestId };
+    const unresolved = out.statusCode === 408 || (out.statusCode === 409 &&
+      ['idempotency_request_in_progress', 'idempotency_outcome_unknown'].includes(err.code));
+    if (err.ambiguous || (relayAuthorization && unresolved)) return pending(err.message, err.requestId);
+    return { error: err.message, ambiguous: false, provider_request_id: err.requestId };
   }
   const parsed = richbest.parseImageResult(payload, out.headers);
+  let billingPending = false;
+  if (relayAuthorization) {
+    if (parsed.count !== 1 || !parsed.url) return pending('中转站单图结果数量或地址异常，等待对账', parsed.requestId, parsed.usage);
+    const usage = parsed.usage || {};
+    const mismatched = (usage.input_images != null && usage.input_images !== refs.length) ||
+      [usage.generated_images, usage.output_images].some(value => value != null && value !== 1);
+    billingPending = !parsed.requestId || mismatched || (model === seedreamPricing.RELAY_MODEL && refs.length > 1 && usage.input_images == null) ||
+      payload.platform_usage_status === 'pending' ||
+      usage.platform_usage_status === 'pending' || (usage.output_images == null && usage.generated_images == null);
+    pending(billingPending ? '中转站用量缺失或与请求不一致，等待对账' : '中转站已返回图片，等待保存和结算', parsed.requestId, parsed.usage);
+  }
   if (!parsed.url) {
     log.warn('[中转站图生] 响应中没有图片', { image_gen_id, request_id: parsed.requestId, keys: Object.keys(payload) });
     return { error: '中转站未返回图片地址' };
@@ -1489,12 +1519,25 @@ async function callRichbestImageApi(db, config, log, opts) {
   } catch (error) {
     log.error('[中转站图生] 本地转存失败', { image_gen_id, error: error.message });
   }
-  if (!localPath) return { error: '中转站图片未能保存到本地存储，本次不计数' };
+  if (!localPath) return relayAuthorization ? pending('中转站图片未保存到本地，等待对账', parsed.requestId)
+    : { error: '中转站图片未能保存到本地存储，本次不计数' };
+  let billingUsage;
+  if (relayAuthorization) {
+    try {
+      const metadata = await require('sharp')(fs.readFileSync(path.join(storageRoot, localPath))).metadata();
+      const imageSize = `${metadata.width}x${metadata.height}`;
+      seedreamPricing.pixelBand(imageSize);
+      billingUsage = { image: 1, image_size: imageSize };
+      if (!billingPending) db.prepare('UPDATE billing_reconciliation_cases SET observed_usage_json=? WHERE authorization_id=?')
+        .run(JSON.stringify({ ...parsed.usage, ...billingUsage }), dispatchId);
+    } catch (error) { return pending('中转站图片本地校验失败，等待对账', parsed.requestId); }
+  }
   log.info('[中转站图生] 完成', { image_gen_id, local_path: localPath, request_id: parsed.requestId });
   return {
     image_url: '/static/' + String(localPath).replace(/^\/+/, ''),
     local_path: localPath,
     provider_request_id: parsed.requestId,
+    ...(relayAuthorization ? { billing_usage: billingUsage, billing_pending: billingPending } : {}),
   };
 }
 
@@ -1529,8 +1572,14 @@ async function executeImageApi(db, log, opts, ownerUserId) {
   const authorizationId = opts.billing_authorization_id;
   const authorization = authorizationId ? imageBillingService.imageAuthorization(db, authorizationId) : null;
   if (authorization?.snapshot.linkcredit && !linkCredit.isProvider(config)) throw new Error('LinkCredit 模型绑定已变化，请重新选择');
-  const proPricing = authorization?.snapshot.rates?.some(rate => require('./seedreamProPricing').enabled(rate.conditions));
-  if (proPricing && (!['volcengine', 'openai'].includes(protocol) || opts.layer_decomposition === true || model !== authorization.snapshot.provider_model)) {
+  const proPricing = authorization?.snapshot.rates?.some(rate => seedreamPricing.enabled(rate.conditions));
+  const relayPrice = authorization?.snapshot.rates?.find(rate => rate.meter === 'image' && seedreamPricing.isRelaySeedream(rate.conditions))?.conditions;
+  if (relayPrice && (provider !== 'richbest' || protocol !== 'richbest' || model !== relayPrice.provider_model ||
+      (relayPrice.provider_connection_id && config.provider_connection_id !== relayPrice.provider_connection_id) ||
+      (ownerUserId && Number(ownerUserId) !== authorization.user_id))) {
+    throw new Error('中转模型、连接或预授权用户已变化，未提交生成');
+  }
+  if (proPricing && ((!relayPrice && !['volcengine', 'openai'].includes(protocol)) || opts.layer_decomposition === true || model !== authorization.snapshot.provider_model)) {
     throw new Error('此价格规则仅支持 Seedream 单图生成');
   }
 
@@ -1582,6 +1631,7 @@ async function executeImageApi(db, log, opts, ownerUserId) {
 
   if (protocol === 'richbest') {
     return callRichbestImageApi(db, config, log, {
+      relayAuthorization: relayPrice ? authorization : null,
       prompt: effectivePrompt, model, size, image_gen_id, drama_id,
       reference_image_urls: opts.reference_image_urls,
       files_base_url: opts.files_base_url,

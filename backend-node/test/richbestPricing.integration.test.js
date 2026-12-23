@@ -112,7 +112,7 @@ test('relay price sync compiles dimensions into tiers and rates instead of colla
   assert.equal(sync.status, 'completed');
   // 25 条上游价格 → 10 条候选：同一计量的分档必须编译成一条完整价目。
   assert.equal(sync.candidate_count, 10);
-  assert.equal(sync.mapped_count, 9);
+  assert.equal(sync.mapped_count, 10);
   const rows = sync.candidates;
 
   const plain = rowOf(rows, 'glm-5.2', 'input_tokens');
@@ -153,8 +153,12 @@ test('relay price sync compiles dimensions into tiers and rates instead of colla
   assert.deepEqual(conditionsOf(image).rates.map((rate) => [rate.when.pixel_band, rate.unit_price_points]), [['small', '30'], ['large', '60']]);
   assert.equal(image.unit_code, '张', '供应商价必须带计费单位，不能显示成"未知单位"');
   const afterFirst = rowOf(rows, 'doubao-seedream-5.0-pro', 'image（after_first）');
-  assert.equal(afterFirst.mapping_status, 'unmapped');
-  assert.match(afterFirst.error_summary, /首张输入图免费/);
+  assert.equal(afterFirst.mapping_status, 'mapped');
+  assert.equal(afterFirst.meter, 'input_image');
+  assert.equal(afterFirst.new_unit_price_micro, 20000);
+  assert.equal(conditionsOf(afterFirst).free_units, 1);
+  assert.equal(conditionsOf(image).star_proxy_image_version, 1);
+  assert.ok(conditionsOf(image).rates.every(rate => rate.when.image_scene === 'single'));
   // 上游有、但本项目没导入的模型不进清单（与火山侧 buildCandidateRows 直接 return [] 同源）
   assert.equal(rows.some((row) => row.provider_model === 'doubao-seedasr-2.0'), false);
   assert.equal(db.prepare('SELECT provider FROM provider_price_syncs WHERE id=?').get(sync.id).provider, 'richbest');
@@ -220,7 +224,7 @@ test('relay candidates review, draft and publish without cloning the Volcengine 
   assert.equal(draft.parent_price_book_id, null, '不能把火山书当作父版本');
   const models = draft.items.map((item) => `${item.model}/${item.meter}`).sort();
   assert.deepEqual(models, ['doubao-seed-2.0-code/cache_token', 'doubao-seed-2.0-code/input_token', 'doubao-seed-2.0-code/output_token', 'doubao-seedance-2.0-fast/output_token',
-    'doubao-seedance-2.0/output_token', 'doubao-seedream-5.0-pro/image', 'glm-5.2/cache_token', 'glm-5.2/input_token', 'glm-5.2/output_token']);
+    'doubao-seedance-2.0/output_token', 'doubao-seedream-5.0-pro/image', 'doubao-seedream-5.0-pro/input_image', 'glm-5.2/cache_token', 'glm-5.2/input_token', 'glm-5.2/output_token']);
   assert.equal(draft.items.find((item) => item.meter === 'input_token' && item.model === 'glm-5.2').unit_price_micro, 8000000, '¥8 按 1:1 落成 8,000,000 微积分');
   assert.equal(jsonOf(draft.items.find((item) => item.model === 'doubao-seed-2.0-code' && item.meter === 'input_token').conditions_json).usage_tiers.length, 3, '草稿必须带上分档条件');
   assert.equal(jsonOf(draft.items.find((item) => item.model === 'doubao-seedance-2.0').conditions_json).rates.length, 6, '草稿必须带上视频条件价');
@@ -248,10 +252,10 @@ test('relay candidates review, draft and publish without cloning the Volcengine 
   assert.equal(videoOut.amount_micro, 4600000, '¥46/百万 token × 10 万');
   const videoIn = billing.quote(db, { id: 1, role: 'admin' }, { service_type: 'video', model: 'doubao-seedance-2.0', usage: { output_token: 100000 }, pricing_context: { resolution: '480p', has_video_input: true } });
   assert.equal(videoIn.amount_micro, 2800000);
-  const small = billing.quote(db, { id: 1, role: 'admin' }, { service_type: 'image', model: 'doubao-seedream-5.0-pro', usage: { image: 1 }, pricing_context: { pixel_band: 'small' } });
+  const small = billing.quote(db, { id: 1, role: 'admin' }, { service_type: 'image', model: 'doubao-seedream-5.0-pro', usage: { image: 1 }, pricing_context: { image_scene: 'single', pixel_band: 'small', input_image_count: 1 } });
   assert.equal(small.amount_micro, 300000);
-  const large = billing.quote(db, { id: 1, role: 'admin' }, { service_type: 'image', model: 'doubao-seedream-5.0-pro', usage: { image: 1 }, pricing_context: { pixel_band: 'large' } });
-  assert.equal(large.amount_micro, 600000);
+  const large = billing.quote(db, { id: 1, role: 'admin' }, { service_type: 'image', model: 'doubao-seedream-5.0-pro', usage: { image: 1 }, pricing_context: { image_scene: 'single', pixel_band: 'large', input_image_count: 2 } });
+  assert.equal(large.amount_micro, 620000);
 }));
 
 const livePricing = () => JSON.parse(fs.readFileSync(path.join(__dirname, 'helpers', 'richbestPricingLive.json'), 'utf8'));
@@ -305,8 +309,9 @@ test('the captured live /v1/pricing payload compiles every graded price without 
   }
   const usableCount = new Map();
   for (const entry of entries) for (const price of entry.prices) {
-    const meter = relay.METERS[price.metric];
-    if (!meter || relay.parseDimension(meter, price.dimension).reason) continue;
+    const proInput = entry.id === 'doubao-seedream-5.0-pro' && price.dimension === 'input:after_first';
+    const meter = proInput ? 'input_image' : relay.METERS[price.metric];
+    if (!meter || (!proInput && relay.parseDimension(meter, price.dimension).reason)) continue;
     const key = `${entry.id}\u0000${meter}`;
     usableCount.set(key, (usableCount.get(key) || 0) + 1);
   }
@@ -324,11 +329,12 @@ test('the captured live /v1/pricing payload compiles every graded price without 
   assert.ok(cachedRows.length > 0 && cachedRows.every((row) => row.charge_type.startsWith('cached_input_tokens') && row.unit_code === '百万tokens'));
 
   // 生成的条件价必须通过内部价目校验，否则发布后会在报价时炸开
-  for (const row of grouped.values()) {
-    const book = billing.savePriceBook(db, 1, { name: 'live 条件校验', status: 'draft', items: [{
+  for (const model of new Set([...grouped.values()].map(row => row.billing_key))) {
+    const items = [...grouped.values()].filter(row => row.billing_key === model).map(row => ({
       service_type: row.service_type, model: row.billing_key, meter: row.meter,
       unit_price: row.new_unit_price_micro / 10000, conditions_json: JSON.parse(row.new_conditions_json),
-    }] });
+    }));
+    const book = billing.savePriceBook(db, 1, { name: 'live 条件校验', status: 'draft', items });
     assert.ok(book.id);
   }
 }));

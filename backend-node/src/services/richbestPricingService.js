@@ -85,7 +85,7 @@ function parseDimension(meter, dimension) {
     return { kind: 'rate', id: raw, when: { pixel_band: PIXEL_BAND_BY_OPERATOR[band[1]] } };
   }
   if (raw === 'input:after_first') {
-    return { kind: 'unsupported', reason: '上游把「首张输入图免费、之后按张」写成 image 的一个维度，内部价目没有该计量语义，需人工定价' };
+    return { kind: 'unsupported', reason: '首张输入图免费仅适用于已核实且具有完整分档的 Seedream Pro' };
   }
   return { kind: 'unknown', reason: `未识别的计价维度 ${raw}` };
 }
@@ -187,6 +187,8 @@ function pricePiece(entry, price, context = {}) {
   const model = String(entry?.id || '').trim();
   const family = require('./relayModelPolicy').family(model);
   let dimension = String(price?.dimension ?? '');
+  const proInput = model === seedream.RELAY_MODEL && metric === 'image' && dimension === 'input:after_first';
+  if (proInput) meter = 'input_image';
   // Live ModelTop exposes provider separately and returns text/image/null dimensions.
   // Preserve the earlier namespaced contract; normalize only the confirmed provider.
   if (family === 'gpt_image' && entry?.provider === 'modeltop' && ['text','image',''].includes(dimension)) dimension = `modeltop:${dimension}`;
@@ -221,7 +223,9 @@ function pricePiece(entry, price, context = {}) {
   else if (family === 'gpt_image' && metric === 'image' && !dimension) selector = { kind: 'base', relayKind: 'gpt_image_count' };
   else if (family === 'vega_image' && ((metric === 'image' && /^(domestic|international):output$/.test(dimension)) || meter === 'input_image')) selector = { kind: 'base', site: dimension.split(':')[0], relayKind: 'vega_image', freeUnits: meter === 'input_image' ? 3 : 0 };
   else if (family === 'vega_vl' && ['input_tokens','output_tokens','cached_input_tokens'].includes(metric) && ['domestic','international'].includes(dimension)) selector = { kind: 'base', site: dimension, relayKind: 'vega_vl' };
+  else if (proInput) selector = { kind: 'base' };
   else selector = parseDimension(meter, price?.dimension);
+  if (model === seedream.RELAY_MODEL && selector.when?.pixel_band) selector.when.image_scene = 'single';
   if (selector.kind === 'unsupported' || selector.kind === 'unknown') return { ...base, meter, reason: selector.reason };
   return { ...base, unit_size: unitSize, micro, points, selector };
 }
@@ -268,6 +272,15 @@ function compileGroup(entry, target, pieces, context) {
     if (current.micro < previous.micro) return pieces.map((piece) => unmappedRow(piece, `${label} 的更高用量档位价格低于前一档，与内部档位规则冲突，请人工定价`));
   }
   const conditions = conditionMeta(entry, target, syncId, discountBps);
+  if (pieces[0].provider_model === seedream.RELAY_MODEL) {
+    conditions.image_pricing_version = seedream.VERSION;
+    conditions.star_proxy_image_version = 1;
+    if (meter === 'input_image') conditions.free_units = 1;
+  }
+  if (context.connectionId && [seedream.RELAY_MODEL, seedream.RELAY_STANDARD].includes(pieces[0].provider_model)) {
+    conditions.star_proxy_image_version = 1;
+    conditions.provider_connection_id = context.connectionId;
+  }
   const sites = [...new Set(pieces.map(piece => piece.selector.site).filter(Boolean))];
   if (sites.length > 1) return pieces.map(piece => unmappedRow(piece, '同一业务 Key 返回多个站点价格，不能确定当前调用渠道；请核对中转项目绑定'));
   if (pieces[0].selector.relayKind) {
@@ -317,7 +330,7 @@ function compileGroup(entry, target, pieces, context) {
  * 一个 (模型, meter) 只产出一条候选：多条维度价格在 compileGroup 里编译成条件价。
  * configured:false 或空 prices 只产出 unmapped，绝不产出免费条目。
  */
-function buildCandidates(entries, { resolveTarget, discountBps, syncId = null } = {}) {
+function buildCandidates(entries, { resolveTarget, discountBps, syncId = null, connectionId = null } = {}) {
   const rows = [];
   for (const entry of Array.isArray(entries) ? entries : []) {
     const model = String(entry?.id || '').trim();
@@ -356,6 +369,25 @@ function buildCandidates(entries, { resolveTarget, discountBps, syncId = null } 
       if (!groups.has(key)) groups.set(key, []);
       groups.get(key).push(piece);
     }
+    if (connectionId && model === seedream.RELAY_STANDARD &&
+        (entry.configured !== true || entry.modality !== 'image' || entry.tax_inclusive === true ||
+          prices.length !== 1 || prices[0]?.metric !== 'image' || prices[0].dimension || Number(prices[0].unit_size) !== 1 ||
+          (prices[0].currency || entry.currency || 'CNY') !== 'CNY')) {
+      rows.push(...[...groups.values()].flat().map(piece => unmappedRow(piece, '中转 Seedream 4.0 必须提供唯一的人民币税前单张价格')));
+      continue;
+    }
+    if (model === seedream.RELAY_MODEL) {
+      // Reject the entire pair on contract drift, including an extra or duplicate tier.
+      const expected = ['input:after_first', `output:le${seedream.PIXEL_THRESHOLD}`, `output:gt${seedream.PIXEL_THRESHOLD}`];
+      const pieces = [...groups.values()].flat();
+      if (entry.configured !== true || entry.modality !== 'image' || entry.tax_inclusive === true ||
+          prices.length !== expected.length || !expected.every(dim => prices.some(price => price?.dimension === dim)) ||
+          prices.some(price => price?.metric !== 'image' || Number(price.unit_size) !== 1) ||
+          pieces.some(piece => piece.reason || piece.currency !== 'CNY')) {
+        rows.push(...pieces.map(piece => unmappedRow(piece, piece.reason || '中转 Seedream Pro 必须同时提供首张输入免费和两个输出像素档的人民币税前单价')));
+        continue;
+      }
+    }
     for (const pieces of groups.values()) {
       const meter = pieces[0].meter;
       if (!meter) {
@@ -368,7 +400,7 @@ function buildCandidates(entries, { resolveTarget, discountBps, syncId = null } 
         continue;
       }
       rows.push(...pieces.filter((piece) => piece.reason).map((piece) => unmappedRow(piece)));
-      if (usable.length) rows.push(compileGroup(entry, target, usable, { syncId, discountBps }));
+      if (usable.length) rows.push(compileGroup(entry, target, usable, { syncId, discountBps, connectionId }));
     }
   }
   return rows;
@@ -379,24 +411,29 @@ function buildCandidates(entries, { resolveTarget, discountBps, syncId = null } 
  *
  * 注意：中转站的价目与 discount_bps 都是**按项目**返回的，而同一套部署里可能同时存在多枚
  * 属于不同瑞池项目的 richbest Key（多租户各配各的）。同步产出的是平台级价目书，因此优先用
- * 平台级配置（未绑定租户的那条）；只有租户级配置时退而用第一枚，并把实际使用的 config_id
- * 落进同步批次（providerPriceService 已回填 source_config_id），便于事后核对是哪枚 Key 拉的价。
+ * 平台级配置。显式指定连接时绝不回退到别的项目或租户 Key。
  */
-function pricingContext(db) {
+function pricingContext(db, providerConnectionId) {
+  if (providerConnectionId != null && (!['string', 'number'].includes(typeof providerConnectionId) ||
+      !/^[1-9]\d*$/.test(String(providerConnectionId)) || !Number.isSafeInteger(Number(providerConnectionId)))) {
+    throw new Error('中转连接 ID 无效');
+  }
   const ai = require('./aiConfigService');
   const rows = db.prepare(`SELECT id FROM ai_service_configs WHERE deleted_at IS NULL AND provider=? AND is_active=1
     ORDER BY (COALESCE(owner_tenant_id, 0) = 0) DESC, is_default DESC, priority DESC, id ASC`)
     .all(PROVIDER).map((row) => ai.getConfig(db, row.id)).filter(Boolean);
-  const withKey = rows.filter((config) => !config.owner_tenant_id && String(config.api_key || '').trim());
+  const withKey = rows.filter(config => config.is_active && !config.owner_tenant_id && String(config.api_key || '').trim()
+    && (providerConnectionId == null || config.provider_connection_id === Number(providerConnectionId)));
   if (!withKey.length) throw new Error('未找到平台级瑞池中转配置；租户项目 Key 的价格不能发布为全局价目');
   return { config: withKey[0] };
 }
 
 async function fetchPricing(db, options = {}) {
-  const { config } = pricingContext(db);
+  const { config } = pricingContext(db, options.providerConnectionId);
   const result = await richbest.listPrices({ baseUrl: config.base_url, apiKey: config.api_key, fetchImpl: options.fetchImpl }, options.model);
   const payload = result.payload || {};
   if (!Array.isArray(payload.data)) throw new Error('中转站价目响应不包含 data 列表');
+  if ((payload.currency && payload.currency !== 'CNY') || payload.tax_inclusive === true) throw new Error('中转站仅支持人民币税前价目');
   return {
     items: payload.data,
     month: String(payload.month || '').trim() || null,
@@ -405,6 +442,8 @@ async function fetchPricing(db, options = {}) {
     billingEnabled: payload.billing_enabled === true,
     discountBps: Number.isSafeInteger(Number(payload.discount_bps)) ? Number(payload.discount_bps) : null,
     requestId: result.requestId,
+    requestIds: result.requestId ? [result.requestId] : [],
+    connectionId: config.provider_connection_id || null,
     configId: config.id,
   };
 }

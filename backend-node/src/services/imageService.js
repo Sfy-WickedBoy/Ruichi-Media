@@ -621,6 +621,7 @@ function resumePendingCreativeBoardImages(db, log) {
 }
 
 function settleImageBilling(db, log, row, result = {}) {
+  if (result.billing_pending) return;
   if (!row?.billing_authorization_id || !row.owner_user_id) return;
   try {
     require('./billingService').settleAuthorization(db, { id: row.owner_user_id, role: 'admin' }, require('./billingService').imageAuthorization(db, row.billing_authorization_id).id, {
@@ -648,7 +649,8 @@ function voidImageBilling(db, log, row, reason) {
 function markImageBillingReconciliation(db, log, row, reason, providerRequestId) {
   if (!row?.billing_authorization_id || !row.owner_user_id) return;
   try {
-    require('./billingService').markPendingReconciliation(db, { id: row.owner_user_id, role: 'admin' }, row.billing_authorization_id, {
+    const billing = require('./billingService');
+    billing.markPendingReconciliation(db, { id: row.owner_user_id, role: 'admin' }, billing.imageAuthorization(db, row.billing_authorization_id).id, {
       reason: `供应商提交未取得确定结果，不能判定是否已计费：${String(reason || '').slice(0, 180)}`,
       provider_request_id: providerRequestId || null,
     });

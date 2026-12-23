@@ -191,7 +191,9 @@ module.exports = function adminRoutes(db, log = console, cfg = {}) {
     providerPriceSync: async (req, res) => {
       const requested = priceSource(req);
       if (!requested) return response.badRequest(res, '不支持的价目来源');
-      try { response.success(res, await providerPrices.sync(db, req.auth.id, { triggerType: 'manual', provider: requested })); }
+      try { response.success(res, await providerPrices.sync(db, req.auth.id, {
+        triggerType: 'manual', provider: requested, providerConnectionId: req.body?.provider_connection_id,
+      })); }
       catch (error) {
         if (!error.publicCode) return response.badRequest(res, error.message);
         response.error(res, error.httpStatus, error.publicCode, error.publicMessage, {

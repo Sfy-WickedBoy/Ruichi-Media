@@ -73,6 +73,8 @@ function routes(db, cfg, log) {
         if (!model) return response.badRequest(res, '请选择图片模型后再生成');
         const billingTarget = require('../services/aiConfigService').resolveBillingTarget(db, body.service_type || 'image', model, body.ai_config_id, aiOptions);
         const link = require('../services/linkCredit').isProvider(billingTarget);
+        const seedream = require('../services/seedreamProPricing');
+        const starImage = billingTarget.provider === 'richbest' && [seedream.RELAY_MODEL, seedream.RELAY_STANDARD].includes(model);
         if (link) {
           if (!['image', 'storyboard_image'].includes(body.service_type || 'image') || (body.n != null && Number(body.n) !== 1)) {
             return response.badRequest(res, 'LinkCredit 图片接口每次只生成一张图');
@@ -112,20 +114,24 @@ function routes(db, cfg, log) {
         if (!String(body.idempotency_key || '').trim()) return response.badRequest(res, '图片生成请求缺少幂等键，请刷新后重试');
         const authorization = billing.createAuthorization(db, req.auth, {
           idempotency_key: String(body.idempotency_key).trim(),
-          service_type: link ? require('../services/aiConfigService').getConfig(db, billingTarget.config_id).service_type : body.service_type || 'image',
+          service_type: link || (starImage && body.service_type === 'storyboard_image')
+            ? require('../services/aiConfigService').getConfig(db, billingTarget.config_id).service_type : body.service_type || 'image',
           model: billingTarget.billing_key, provider_model: billingTarget.provider_model, provider: billingTarget.provider, config_id: billingTarget.config_id,
           usage: { image: 1 },
           pricing_context: require('../services/imageBillingService').imagePricingContext(body),
           reference_type: 'image_generation', reference_id: body.board_id || body.drama_id || null, drama_id: body.drama_id || null, source_kind: creativeBoard ? 'creative_board' : 'image_generation', source_id: body.board_id || body.storyboard_id || null,
         });
-        if (authorization.reused && (link || authorization.snapshot.linkcredit)) {
+        const relaySeedream = authorization.snapshot.rates?.some(rate => seedream.isRelaySeedream(rate.conditions));
+        if (authorization.reused && (link || authorization.snapshot.linkcredit || relaySeedream)) {
+          const id = relaySeedream ? billing.imageAuthorization(db, authorization.authorization_id)?.id : authorization.authorization_id;
           const prior = db.prepare(`SELECT id FROM image_generations WHERE billing_authorization_id=? AND owner_user_id=?
-            AND model=? AND drama_id IS ? AND storyboard_id IS ? AND deleted_at IS NULL`).get(
-            authorization.authorization_id, req.auth.id, model, body.drama_id ?? null, body.storyboard_id ?? null);
+            AND model=? AND drama_id IS ? AND storyboard_id IS ? AND board_id IS ? AND deleted_at IS NULL`).get(
+            id, req.auth.id, model, body.drama_id ?? null, body.storyboard_id ?? null, body.board_id ?? null);
           if (!prior) return response.badRequest(res, '此请求 ID 已使用，请勿重复提交');
           return response.success(res, imageService.getById(db, prior.id));
         }
         const rec = imageService.create(db, log, { ...body, ...(link ? { provider: 'linkcredit' } : {}),
+          ...(relaySeedream ? { provider: 'richbest' } : {}),
           model, owner_user_id: req.auth.id, tenant_id: tenant?.id || null, billing_authorization_id: authorization.authorization_id });
         response.created(res, rec);
       } catch (err) {

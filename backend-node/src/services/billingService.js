@@ -266,6 +266,18 @@ function quote(db, user, input) {
     pricingContext = { ...pricingContext, happywan_seconds_version: 1 };
   }
   const imageConditions = parseConditions(byMeter.get('image')?.conditions_json);
+  if (seedreamPricing.isRelaySeedream(imageConditions)) {
+    if ((input.provider && input.provider !== 'richbest') || (input.provider_model || model) !== imageConditions.provider_model ||
+        (input.config_id && imageConditions.provider_connection_id &&
+          require('./aiConfigService').getConfig(db, input.config_id)?.provider_connection_id !== imageConditions.provider_connection_id)) {
+      throw new Error('中转模型与价目来源连接不一致，已拒绝调用');
+    }
+    if (seedreamPricing.isRelayPro(imageConditions)) {
+      const pair = [byMeter.get('image'), byMeter.get('input_image')];
+      if (!pair[1] || pair[0].price_book_id !== pair[1].price_book_id) throw new Error('中转 Seedream Pro 需要同一本价目的输入图和输出图价格');
+      seedreamPricing.validateItems(pair);
+    }
+  }
   if (seedreamPricing.enabled(imageConditions)) {
     const count = input.pricing_context?.input_image_count;
     if (!Number.isSafeInteger(count) || count < 0 || count > 10) throw new Error('Seedream 需要每次请求的输入图数量，最多 10 张');
@@ -377,13 +389,15 @@ function voidImageAuthorization(db, user, authorizationId, reason) {
 // before dispatch, retaining its prices and payer and leaving the ledger intact.
 function authorizeImageRequest(db, authorizationId, context, imageGenerationId) {
   const original = getAuthorization(db, authorizationId);
-  if (!original || !original.snapshot.rates?.some(rate => seedreamPricing.enabled(rate.conditions))) return null;
+  if (!original || !original.snapshot.rates?.some(rate => seedreamPricing.enabled(rate.conditions) || seedreamPricing.isRelaySeedream(rate.conditions))) return null;
   return db.transaction(() => {
     if (original.snapshot.image_request_finalized || imageAuthorization(db, authorizationId)?.id !== original.id) {
       throw new Error('图片请求已提交或等待对账，不能重复调用供应商');
     }
     if (db.prepare("SELECT 1 FROM billing_transactions WHERE authorization_id=? AND type IN ('void','settlement')").get(original.id)) throw new Error('图片预授权已结束');
-    if (!Number.isSafeInteger(context.input_image_count) || context.input_image_count < 0 || context.input_image_count > 10) throw new Error('输入图数量无效，最多 10 张');
+    const limit = original.snapshot.rates.some(rate => seedreamPricing.isRelaySeedream(rate.conditions) &&
+      rate.conditions.provider_model === seedreamPricing.RELAY_STANDARD) ? 14 : 10;
+    if (!Number.isSafeInteger(context.input_image_count) || context.input_image_count < 0 || context.input_image_count > limit) throw new Error(`输入图数量无效，最多 ${limit} 张`);
     const usage = { image: 1 };
     if (original.snapshot.rates.some(rate => rate.meter === 'input_image' && seedreamPricing.isPro(rate.conditions))) usage.input_image = context.input_image_count;
     const rates = original.snapshot.rates.map(previous => {
@@ -455,7 +469,7 @@ function settleAuthorization(db, user, authorizationId, input = {}) {
     throw error;
   }
   const snapshot = parse(auth.snapshot_json);
-  if (snapshot.rates?.some(rate => seedreamPricing.enabled(rate.conditions)) && !snapshot.image_request_finalized) {
+  if (snapshot.rates?.some(rate => seedreamPricing.enabled(rate.conditions) || seedreamPricing.isRelaySeedream(rate.conditions)) && !snapshot.image_request_finalized) {
     throw new Error('图片请求未提交，不能结算');
   }
   const quantities = snapshot.gpt?.version === 1 ? gpt.verifiedSettlement(db, auth, snapshot, input) : input.usage;

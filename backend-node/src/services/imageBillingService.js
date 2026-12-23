@@ -51,6 +51,7 @@ function createResourceImageBilling(db, { model, dramaId, sourceId, size, image_
     authorizationId,
     provider: authorization.snapshot.linkcredit ? 'linkcredit' : undefined,
     settle(log, providerRequestId, result = {}) {
+      if (result.billing_pending) return;
       try {
         billing.settleAuthorization(db, actor, billing.imageAuthorization(db, authorizationId).id, {
           usage: result.billing_usage || { image: 1 },

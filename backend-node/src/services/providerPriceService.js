@@ -282,17 +282,17 @@ function providerMatches(configProvider, provider) {
   const name = String(configProvider || '').toLowerCase();
   return isRelay(provider) ? name === RELAY_PROVIDER : /(?:volc|doubao|火山)/i.test(name);
 }
-function pricingConfigurations(db, provider = PROVIDER) {
+function pricingConfigurations(db, provider = PROVIDER, connectionId = null) {
   const ai = require('./aiConfigService');
   return db.prepare('SELECT id FROM ai_service_configs WHERE deleted_at IS NULL ORDER BY id').all()
-    .map(row => ai.getConfig(db, row.id)).filter(config => config.is_active && providerMatches(config.provider, provider))
+    .map(row => ai.getConfig(db, row.id)).filter(config => config.is_active && providerMatches(config.provider, provider)
+      && (!connectionId || (config.provider_connection_id === connectionId && !config.owner_tenant_id)))
     .map(config => ({ id: config.id, service_type: config.service_type, provider: config.provider,
       model: JSON.stringify(config.model), billing_key: config.billing_key }));
 }
 
-function configuredTargets(db, providerModel, provider = PROVIDER) {
+function configuredTargets(db, providerModel, provider = PROVIDER, rows = pricingConfigurations(db, provider)) {
   const needle = normalizeName(providerModel);
-  const rows = pricingConfigurations(db, provider);
   const targets = [];
   for (const row of rows) {
     if (!providerMatches(row.provider, provider)) continue;
@@ -423,6 +423,8 @@ function priceCore(value) {
   const conditions = typeof value === 'string' ? parse(value, {}) : (value || {});
   return stable({
     image_pricing_version: conditions.image_pricing_version ?? null,
+    star_proxy_image_version: conditions.star_proxy_image_version ?? null,
+    provider_connection_id: conditions.provider_connection_id ?? null,
     free_units: conditions.free_units ?? null,
     unit_size: conditions.unit_size ?? null,
     default_rate_id: conditions.default_rate_id ?? null,
@@ -668,11 +670,11 @@ function listSyncs(db, limit = 30, provider = null) {
 }
 
 /** 与火山同源：已导入的中转模型若上游价目里没有条目，必须显式提醒，不能静默消失。 */
-function relayMissingConfiguredModelRows(db, items) {
+function relayMissingConfiguredModelRows(items, configs) {
   const upstream = new Set(items.map((item) => normalizeName(item?.id)).filter(Boolean));
   const seen = new Set();
   const warnings = [];
-  for (const row of pricingConfigurations(db, RELAY_PROVIDER)) {
+  for (const row of configs) {
     const configured = parse(row.model, null);
     for (const value of Array.isArray(configured) ? configured : String(row.model || '').split(',')) {
       const model = String(value || '').trim();
@@ -692,13 +694,14 @@ function relayMissingConfiguredModelRows(db, items) {
 /** 中转价目候选：模型必须精确对到 richbest 配置自己的 billing_key，不做同族前缀匹配。 */
 function relayCandidateRows(db, fetched, syncId, at) {
   const relay = require('./richbestPricingService');
-  const configs = pricingConfigurations(db, RELAY_PROVIDER);
+  const configs = pricingConfigurations(db, RELAY_PROVIDER, fetched.connectionId);
   const rows = relay.buildCandidates(fetched.items, {
+    connectionId: fetched.connectionId,
     discountBps: fetched.discountBps,
     syncId,
     at,
     resolveTarget: (model) => {
-      const targets = configuredTargets(db, model, RELAY_PROVIDER);
+      const targets = configuredTargets(db, model, RELAY_PROVIDER, configs);
       const unique = [...new Map(targets.map((item) => [item.billing_key, item])).values()];
       if (!unique.length) return null;
       return { billing_key: unique[0].billing_key, configuredTypes: [...new Set(configs.filter((row) => {
@@ -717,7 +720,7 @@ function relayCandidateRows(db, fetched, syncId, at) {
       conditions_changed: samePriceCore(current.conditions_json, JSON.parse(row.new_conditions_json)) ? 0 : 1,
       change_ratio: current.unit_price_micro ? (row.new_unit_price_micro - current.unit_price_micro) / current.unit_price_micro : null };
   });
-  return [...rows, ...relayMissingConfiguredModelRows(db, fetched.items)];
+  return [...rows, ...relayMissingConfiguredModelRows(fetched.items, configs)];
 }
 
 async function sync(db, actorId, options = {}) {
@@ -731,7 +734,7 @@ async function sync(db, actorId, options = {}) {
     if (relay) {
       const pricing = require('./richbestPricingService');
       // 先解析凭据再落 processing 行：拉取失败时也必须留下可查的失败批次与 request ids。
-      pricing.pricingContext(db);
+      credential = { configId: pricing.pricingContext(db, options.providerConnectionId).config.id };
     } else {
       credential = credentials(db);
     }
@@ -750,7 +753,8 @@ async function sync(db, actorId, options = {}) {
     db.prepare('UPDATE provider_price_syncs SET source_config_id=? WHERE id=? AND source_config_id IS NULL').run(fetched.configId || null, id);
     const currentPrice = db.prepare('SELECT id,unit_price_micro,is_free,conditions_json FROM billing_price_book_items WHERE id=?');
     const baseline = rows.map(row => row.current_price_book_item_id ? currentPrice.get(row.current_price_book_item_id) : null);
-    const responseHash = sha256(`${JSON.stringify(stable(clean))}|${relay ? 'relay-pricing-v4-live-modeltop' : MAPPING_RULE_VERSION}|${JSON.stringify(pricingConfigurations(db, provider))}|${JSON.stringify(stable(baseline))}`);
+    const rules = relay ? `relay-pricing-v5-seedream:${fetched.configId}:${fetched.connectionId || 0}:${fetched.month}:${fetched.discountBps}` : MAPPING_RULE_VERSION;
+    const responseHash = sha256(`${JSON.stringify(stable(clean))}|${rules}|${JSON.stringify(pricingConfigurations(db, provider, fetched.connectionId))}|${JSON.stringify(stable(baseline))}`);
     const existing = db.prepare(`SELECT id FROM provider_price_syncs WHERE provider=? AND response_hash=? AND status='completed' AND id<>? LIMIT 1`).get(provider, responseHash, id);
     if (existing) {
       db.prepare(`UPDATE provider_price_syncs SET status='unchanged',response_hash=?,provider_request_ids_json=?,raw_response_json=?,fetched_at=?,updated_at=? WHERE id=?`)
@@ -771,7 +775,7 @@ async function sync(db, actorId, options = {}) {
   } catch (error) {
     const exists = db.prepare('SELECT 1 FROM provider_price_syncs WHERE id=?').get(id);
     if (exists) db.prepare(`UPDATE provider_price_syncs SET status='failed',error_summary=?,provider_request_ids_json=?,updated_at=? WHERE id=?`)
-      .run(`${error.action || 'sync'} ${error.code || 'ERROR'}: ${error.message || error}`.slice(0, 1000), json(error.requestIds || []), now(), id);
+      .run(`${error.action || 'sync'} ${error.code || 'ERROR'}: ${error.message || error}`.slice(0, 1000), json(error.requestIds || (error.requestId ? [error.requestId] : [])), now(), id);
     error.syncId = exists ? id : null;
     throw error;
   } finally { releaseLock(db, token, provider); }

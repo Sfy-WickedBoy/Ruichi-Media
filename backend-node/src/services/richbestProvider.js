@@ -345,7 +345,7 @@ function requestIdFrom(payload, headers) {
     payload?.request_id || payload?.requestId
     || payload?.error?.requestId
     || payload?.ResponseMetadata?.RequestId
-    || headers?.['x-request-id'] || ''
+    || headers?.['x-request-id'] || headers?.get?.('x-request-id') || ''
   ).trim() || null;
 }
 
