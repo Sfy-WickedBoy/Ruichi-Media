@@ -19,7 +19,7 @@ function handle(action) {
 function personal(db) {
   return handle(req => reports.details(db, req.query, { self: req.auth.id }));
 }
-function admin(db) {
+function admin(db, cfg) {
   const r = Router();
   r.get(
     '/',
@@ -28,6 +28,14 @@ function admin(db) {
   r.get(
     '/usage',
     handle(req => reports.details(db, req.query))
+  );
+  r.post(
+    '/trials',
+    handle(req => {
+      if (require('../services/aiConfigService').getVendorLockStatus(cfg).enabled)
+        throw new Error('厂商锁定模式不允许调整试用连接');
+      return require('../services/gptTrialService').stage(db, req.auth.id, req.body || {});
+    })
   );
   r.post(
     '/allowances',

@@ -90,6 +90,7 @@ async function discover(db, actorId, configId, input = {}) {
   const source = input.source || defaultSource(config);
   if (!sources.has(source)) throw new Error('不支持此模型列表来源');
   const link = linkCredit.isProvider(config);
+  if (link) require('./gptTrialService').binding(db, config);
   if (link !== (source === 'linkcredit_models')) throw new Error('请使用与供应商连接匹配的模型列表来源');
   const versionSource = source === 'volcengine_versions';
   const requestedFoundation = String(input.foundation_model || '').trim();

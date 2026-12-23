@@ -212,7 +212,7 @@ function resolveBillingTarget(db, serviceType, model, configId, options = {}) {
   const configs = listConfigs(db, serviceType, options).filter((config) => config.is_active);
   const config = configs.find((item) => Number(item.id) === Number(configId)) || configs.find((item) => item.model.includes(providerModel)) || configs[0] || null;
   if (linkCredit.isProvider(config) || linkCredit.displayName(providerModel)) {
-    if (!config?.model.includes(providerModel)) throw new Error('所选模型未绑定到当前项目组，请重新选择');
+    if (!config?.model.includes(providerModel)) throw Object.assign(new Error('所选模型未绑定到当前项目组，请重新选择'), { code: 'GPT_BINDING' });
     if (linkCredit.isProvider(config) && !linkCredit.hasKey(config)) throw new Error('请先配置当前项目组的 LinkCredit API Key');
   }
   return { config_id: config?.id || null, provider: config?.provider || null, provider_model: providerModel, billing_key: String(config?.billing_key || providerModel).trim() };
@@ -245,6 +245,7 @@ function listOwnedTenantConfigs(db, tenantId, serviceType) {
 }
 
 function createConfig(db, log, req) {
+  if (req.api_key) require('./gptTrialService').assertUniqueKey(db, req.api_key);
   const now = new Date().toISOString();
   if (linkCredit.isProvider(req)) req = { ...req, provider: 'linkcredit', base_url: linkCredit.baseUrl(req.base_url),
     api_protocol: 'openai', endpoint: '', query_endpoint: '' };
@@ -334,6 +335,7 @@ function createConfig(db, log, req) {
 }
 
 function updateConfig(db, log, id, req) {
+  if (req.api_key) require('./gptTrialService').assertUniqueKey(db, req.api_key);
   const existing = getConfig(db, id);
   if (!existing) return null;
   if (linkCredit.isProvider({ ...existing, ...req })) {

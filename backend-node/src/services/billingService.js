@@ -57,6 +57,7 @@ function payerAccountForAuthorization(db, authorization) {
   const original = authorization.snapshot || parse(authorization.snapshot_json);
   if (original.account_scope === 'gpt') {
     if (original.gpt?.version !== 1) throw new Error('GPT 账本版本不匹配');
+    if (original.linkcredit?.trial_id) return require('./gptTrialService').account(db, authorization.user_id, original.linkcredit.trial_id);
     return gpt.originalAccount(db, authorization.user_id, original.gpt.period);
   }
   if (Number(authorization?.organization_id) > 0) {
@@ -335,7 +336,7 @@ function createAuthorization(db, user, input) {
   const project = projectSnapshot(db, user.id, input);
   const execute = db.transaction(() => {
     if (priced.linkcredit) priced.gpt = gpt.snapshot(at);
-    const acct = priced.gpt ? gpt.reserveAccount(db, user.id, priced.gpt.period, at) : payerAccount(db, user.id);
+    const acct = priced.gpt ? gpt.reserveAccount(db, user.id, priced.gpt.period, at, priced) : payerAccount(db, user.id);
     const available = safeMicroAdd(acct.balance_micro, -acct.frozen_micro);
     if (available < priced.amount_micro) throw new Error(priced.gpt ? 'GPT 积分余额不足，请联系管理员' : '余额不足');
     const frozenAfter = safeMicroAdd(acct.frozen_micro, priced.amount_micro);
@@ -507,6 +508,7 @@ function settleAuthorization(db, user, authorizationId, input = {}) {
       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
       .run(uuid(), auth.user_id, auth.tenant_id || null, auth.organization_id || null, auth.drama_id || null, auth.project_title_snapshot || null, auth.source_kind || auth.reference_type || null, auth.source_id || auth.reference_id || null, id, authorizationId, snapshot.service_type, snapshot.model, json(actual.usage), chargedMicro, input.provider_request_id || null, auth.reference_type, auth.reference_id, json(snapshot), at);
     if (snapshot.gpt?.version === 1 && input.reconciliation_case_id) gpt.recordManualUsage(db, authorizationId, actual);
+    if (snapshot.linkcredit?.trial_id) require('./gptTrialService').stopIfSpent(db, authorizationId);
     if (snapshot.image_request_finalized) db.prepare("UPDATE billing_reconciliation_cases SET status='resolved',resolved_at=?,resolved_by=?,resolution_json=? WHERE authorization_id=? AND status='pending'")
       .run(at, user.id, json({ transaction_id: id, charged_micro: chargedMicro, usage: actual.usage }), authorizationId);
   });

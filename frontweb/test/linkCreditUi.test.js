@@ -105,3 +105,21 @@ test('工具箱余额跟随实际优先级，重名和停用的模型不会把�
   assert.match(await read('components/ToolAssetSelector.vue'), /defineExpose\(\{ refresh: load \}\)/)
   assert.match(await read('components/AccountBalanceBadge.vue'), /props.gpt \? account.value\?\.gpt : account.value/)
 })
+
+test('一次性 GPT 试用在停用期间不展示为可用余额，启用须单独确认范围', async () => {
+  const { trialLabel } = await import('../src/utils/billingPresentation.js')
+  const grant = { credits: 250, available: 0, status: 'paused' }
+  assert.equal(trialLabel(grant), '一次性试用 250 分 · 暂未开启')
+  assert.equal(trialLabel({ ...grant, status:'active', available:124.6 }), '一次性试用 250 分 · 可用 124.6 分')
+  assert.equal(trialLabel({ ...grant, status:'stopped' }), '一次性试用 250 分 · 已结束')
+  const form = await read('components/ProviderConnections.vue')
+  assert.match(form, /needsTrialConfirm && !form\.confirm_trial_cap/)
+  assert.match(form, /form\.confirm_trial_cap = false/)
+  assert.match(form, /:disabled="!!trial\?\.stopped"/)
+  assert.match(form, /!row\.trial \|\| row\.is_active/)
+  assert.match(await read('components/GptBillingPanel.vue'), /@click="toggleTrial"/)
+  for (const view of ['components/GptBillingPanel.vue','views/AccountCenter.vue']) {
+    const markup = await read(view)
+    assert.match(markup,/trialLabel\(grant\)/)
+  }
+})

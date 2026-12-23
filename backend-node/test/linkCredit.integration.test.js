@@ -1365,3 +1365,270 @@ test('Existing non-GPT project assets and personal uploads work in GPT edits, an
   for (const item of [previous, edited]) assert.ok(all.some(a => a.id === item.id && a.local_path === item.local_path));
   assert.equal(calls.filter(c => c.method === 'POST').length, 1);
 });
+
+async function stageTrial(t, members = 1, total = '2.5') {
+  const ctx = await setup(t);
+  const { f, user, connection, admin } = ctx;
+  const patch = (input, expected = 200) => admin('PATCH', '/admin/provider-connections/' + connection.id, input, expected);
+  await patch({ is_active: false });
+  const memberIds = [user.id];
+  if (members > 1) memberIds.push(f.admin.id);
+  while (memberIds.length < members) {
+    const person = auth.createUser(
+      f.db,
+      { username: 'trial-' + memberIds.length, password: 'fixture-password' },
+      f.admin.id
+    );
+    memberIds.push(person.id);
+  }
+  for (const uid of memberIds)
+    f.db
+      .prepare('INSERT INTO operations_internal_members(user_id,added_by,added_at) VALUES(?,?,?)')
+      .run(uid, f.admin.id, new Date().toISOString());
+  const payload = {
+    connection_id: connection.id,
+    user_ids: memberIds,
+    limit_yuan: total,
+    reason: '隔离试用',
+    idempotency_key: 'trial-limit',
+  };
+  const stage = (extra = {}, status = 200) => admin('POST', '/admin/gpt/trials', { ...payload, ...extra }, status);
+  const view = async () => (await admin('GET', '/admin/provider-connections')).find(c => c.id === connection.id);
+  const open = async () => patch({ is_active: true, confirm_trial_cap: true });
+  return { ...ctx, patch, open, view, payload, stage, memberIds };
+}
+
+test('GPT trial stages 20 yuan for eight internal accounts exactly once and stays disabled until confirmed', async t => {
+  const { stage, f, patch, creator, admin, memberIds, payload, view, calls, route } = await stageTrial(t, 8, '20');
+  await creator('POST', '/admin/gpt/trials', payload, 403);
+  const outsider = auth.createUser(f.db, { username: 'outside-trial', password: 'fixture-password' }, f.admin.id);
+  await stage({ user_ids: [...memberIds, outsider.id] }, 400);
+  assert.equal((await view()).trial, undefined);
+  assert.equal(f.db.prepare('SELECT COUNT(*) n FROM gpt_trial_members').get().n, 0);
+  const plan = await stage();
+  assert.equal(plan.reused, false);
+  assert.equal(plan.credits_each, 250);
+  assert.equal(plan.allocated_credits, 2000);
+  assert.equal(plan.member_count, 8);
+  assert.equal((await stage({ user_ids: [...memberIds].reverse() })).reused, true);
+  await stage({ limit_yuan: '21' }, 400);
+  await stage({ idempotency_key: 'another-plan' }, 400);
+  await stage({ user_ids: [memberIds[0], memberIds[0]] }, 400);
+  const member = (await creator('GET', '/billing/me')).gpt;
+  assert.equal(member.trial.credits, 250);
+  assert.equal(member.available, 0);
+  assert.equal(member.trial.status, 'paused');
+  assert.equal(member.monthly_credits, 0);
+  assert.ok(!JSON.stringify(member).includes('credential_digest'));
+  assert.ok(!JSON.stringify(member).includes('limit_yuan'));
+  assert.equal((await admin('GET', '/admin/gpt')).items.filter(r => r.trials?.[0].credits === 250).length, 8);
+  assert.equal(f.db.prepare('SELECT COUNT(*) n FROM gpt_monthly_accounts').get().n, 0);
+  assert.equal(f.db.prepare("SELECT COUNT(*) n FROM billing_audit_logs WHERE action='billing.gpt.trial.stage'").get().n, 1);
+  await patch({ is_active: true }, 400);
+  await patch({ api_key: 'replacement-for-a-paused-trial' }, 400);
+  await patch({ base_url: 'https://api-us.linkcretech.com/v1', api_key: 'replacement' }, 400);
+  await admin(
+    'POST',
+    '/admin/provider-connections',
+    { name: '另建连接', provider: 'linkcredit', base_url: base, api_key: 'Bearer ' + key },
+    400
+  );
+  await admin('POST', route + '/fetch', {}, 400);
+  await f.restart();
+  const restored = await view();
+  assert.equal(restored.is_active, false);
+  assert.equal(restored.trial.remaining_credits, 2000);
+  assert.equal(restored.trial.confirmed, false);
+  assert.equal(calls.length, 0);
+});
+
+test('GPT trial atomically holds once across month boundaries, stops at the ceiling and never spends monthly points', async t => {
+  const day = new Date();
+  const boundary = Date.UTC(day.getUTCFullYear(), day.getUTCMonth() + 1, 0, 16);
+  t.mock.timers.enable({ apis: ['Date'], now: boundary - 10000 });
+  const { f, stage, open, admin, view, creator, importAll, enable, responses, generate, calls, finish, fund, user, patch } =
+    await stageTrial(t);
+  await stage();
+  await open();
+  await importAll();
+  await enable(imageModel, { firstBook: true, tokenImage: true, rateOverride: 10000 });
+  const paid = () => calls.filter(c => c.method === 'POST').length;
+  const current = async () => (await creator('GET', '/billing/me')).gpt;
+  const before = await current();
+  assert.equal(before.available, 250);
+  const active = Promise.withResolvers();
+  responses.push(active.promise);
+  const started = await generate('trial-one');
+  try {
+    for (let i = 0; responses.length && i < 160; i++) await delay(20);
+    assert.equal(paid(), 1);
+    assert.equal((await current()).frozen, 30.72);
+    await generate('trial-two', {}, 400);
+    t.mock.timers.tick(12000);
+    const next = await current();
+    assert.notEqual(next.period, before.period);
+    assert.equal(next.frozen, 30.72);
+    assert.equal(next.available, 219.28);
+  } finally {
+    active.resolve(await picture('trial-image', { input_tokens: 10000, output_tokens: 15000, total_tokens: 25000 }));
+  }
+  const done = await finish('/images/' + started.id);
+  assert.equal(done.status, 'completed', done.error_msg);
+  const exhausted = await view();
+  assert.equal(exhausted.is_active, false);
+  assert.equal(exhausted.trial.stopped, true);
+  assert.equal(exhausted.trial.remaining_credits, 0);
+  assert.equal((await current()).trial.used, 250);
+  assert.equal((await current()).trial.available, 0);
+  await patch({ is_active: true, confirm_trial_cap: true }, 400);
+  await fund(200);
+  await generate('trial-three', {}, 400);
+  assert.equal((await current()).available, 200);
+  await f.restart();
+  assert.equal((await view()).trial.stopped, true);
+  assert.equal((await current()).trials[0].used, 250);
+  assert.equal((await current()).available, 200);
+  assert.equal(paid(), 1);
+  assert.equal((await admin('GET', '/admin/gpt/usage?period=' + before.period + '&user_id=' + user.id)).items.length, 1);
+});
+
+test('GPT trial rejects outsiders, releases explicit rejection and pauses new attempts after uncertain delivery', async t => {
+  const { f, stage, open, user, admin, view, creator, importAll, enable, responses, generate, calls, image, patch } =
+    await stageTrial(t);
+  await stage();
+  await open();
+  await importAll();
+  await enable(imageModel, { firstBook: true, tokenImage: true });
+  const current = async () => (await creator('GET', '/billing/me')).gpt;
+  // Even a valid monthly allowance cannot authorize access to another member’s trial.
+  await admin('POST', '/admin/gpt/allowances', {
+    user_ids: [f.admin.id],
+    monthly_credits: 500,
+    idempotency_key: 'ordinary-month',
+    reason: '隔离月度积分',
+  });
+  const project = await admin('POST', '/dramas', { title: '独立项目' }, 201);
+  await admin(
+    'POST',
+    '/images',
+    { model: imageModel, idempotency_key: 'outside', prompt: '测试', drama_id: project.id, size: '64x64' },
+    400
+  );
+  assert.equal(calls.filter(c => c.method === 'POST').length, 0);
+  responses.push(Response.json({ error: { code: 'forbidden' } }, { status: 403 }));
+  assert.equal((await image('trial-rejected')).status, 'failed');
+  assert.equal((await current()).available, 250);
+  assert.equal((await view()).trial.remaining_credits, 250);
+  responses.push(new Response(null, { status: 503 }));
+  assert.equal((await image('trial-uncertain')).status, 'failed');
+  assert.ok((await current()).frozen > 0);
+  assert.equal((await view()).trial.pending, 1);
+  await f.restart();
+  await generate('trial-next', {}, 400);
+  const statement = await admin('GET', '/admin/gpt/usage?user_id=' + user.id);
+  const held = statement.items.find(row => row.status === 'pending');
+  assert.ok(held?.call_id);
+  await admin('POST', '/admin/gpt/payments', {
+    period: statement.period,
+    items: [{ call_id: held.call_id, provider_request_id: held.provider_request_id, paid_yuan: '2.5' }],
+  });
+  assert.equal((await view()).trial.stopped, true);
+  assert.equal((await current()).total_consumed, 0);
+  await patch({ is_active: true, confirm_trial_cap: true }, 400);
+  assert.equal(calls.filter(c => c.method === 'POST').length, 2);
+});
+
+test('GPT trial shares stay independent across text and image submissions. One-time spending is pooled without borrowing or resetting', async t => {
+  const {
+    f,
+    user,
+    stage,
+    open,
+    patch,
+    admin,
+    creator,
+    connection,
+    importAll,
+    view,
+    enable,
+    responses,
+    image,
+    generate,
+    calls,
+  } = await stageTrial(t, 2, '5');
+  await stage();
+  await open();
+  await importAll();
+  await enable(imageModel, { tokenImage: true, firstBook: true, rateOverride: 10000 });
+  await enable(textModel, { rateOverride: 10000 });
+  const project = await admin('POST', '/dramas', { title: '试用项目' }, 201);
+  responses.push(await picture('trial-a', { input_tokens: 100, output_tokens: 24900, total_tokens: 25000 }));
+  const saved = await image('take-my-share');
+  assert.equal(saved.status, 'completed', saved.error_msg);
+  const mid = await view();
+  assert.equal(mid.trial.remaining_credits, 250);
+  assert.equal(mid.is_active, true);
+  assert.equal((await creator('GET', '/billing/me')).gpt.available, 0);
+  assert.equal((await admin('GET', '/billing/me')).gpt.available, 250);
+  await generate('take-second-share', {}, 400);
+  await patch({ is_active: false });
+  assert.equal((await admin('GET', '/billing/me')).gpt.available, 0);
+  await patch({ is_active: true }, 400);
+  await open();
+  assert.equal((await admin('GET', '/billing/me')).gpt.available, 250);
+  responses.push(
+    stream('trial-b', [chunk, { usage: { prompt_tokens: 2000, completion_tokens: 23000, total_tokens: 25000 } }])
+  );
+  const started = await admin(
+    'POST',
+    '/tools/script_analysis/runs',
+    { drama_id: project.id, model: textModel, idempotency_key: 'last-share', input: { script: '纸船的一天' } },
+    201
+  );
+  let result;
+  for (let i = 0; i < 150; i++) {
+    result = await admin('GET', '/tool-runs/' + started.id);
+    if (['completed', 'failed'].includes(result.status)) break;
+    await delay(30);
+  }
+  assert.equal(result.status, 'completed', result.error_msg);
+  assert.ok((await view()).trial.stopped);
+  assert.equal((await view()).is_active, false);
+  assert.equal(calls.filter(r => r.method === 'POST').length, 2);
+  const rows = f.db
+    .prepare('SELECT user_id,total_consumed_micro,balance_micro,frozen_micro FROM gpt_trial_members WHERE connection_id=?')
+    .all(connection.id);
+  assert.deepEqual(rows.map(r => r.user_id).sort(), [f.admin.id, user.id].sort());
+  assert.ok(rows.every(r => r.total_consumed_micro === 2500000 && !r.balance_micro && !r.frozen_micro));
+  assert.equal(f.db.prepare("SELECT COUNT(*) n FROM billing_audit_logs WHERE action='billing.gpt.trial.stop'").get().n, 1);
+});
+
+test('GPT trial rechecks internal attribution after staging and accounts for over-budget evidence without retry', async t => {
+  const { f, stage, open, view, creator, importAll, enable, responses, generate, image, user, calls } = await stageTrial(t);
+  await stage();
+  await open();
+  await importAll();
+  await enable(imageModel, { tokenImage: true, firstBook: true, rateOverride: 10000 });
+  const cancel = f.db.prepare('DELETE FROM operations_internal_members WHERE user_id=?');
+  cancel.run(user.id);
+  assert.equal((await creator('GET', '/billing/me')).gpt.available, 0);
+  assert.equal((await creator('GET', '/billing/me')).gpt.trial.status, 'paused');
+  await generate('no-longer-internal', {}, 400);
+  assert.equal(calls.filter(c => c.method === 'POST').length, 0);
+  f.db
+    .prepare('INSERT INTO operations_internal_members(user_id,added_by,added_at) VALUES(?,?,?)')
+    .run(user.id, f.admin.id, new Date().toISOString());
+  assert.equal((await creator('GET', '/billing/me')).gpt.available, 250);
+  responses.push(await picture('over-usage', { input_tokens: 100, output_tokens: 25000, total_tokens: 25100 }));
+  await image('provider-overage');
+  const info = await view();
+  assert.equal(info.is_active, false);
+  assert.equal(info.trial.remaining_credits, 0);
+  const balance = (await creator('GET', '/billing/me')).gpt;
+  assert.equal(balance.available, 0);
+  assert.equal(balance.total_consumed, 0);
+  assert.ok(balance.frozen > 0);
+  await f.restart();
+  assert.equal((await view()).trial.stopped, true);
+  assert.equal(calls.filter(c => c.method === 'POST').length, 1);
+});

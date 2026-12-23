@@ -180,7 +180,7 @@ function setupRouter(cfg, db, log) {
   // ---------- administration ----------
   const adminRouter = express.Router();
   adminRouter.use(requireAdmin);
-  adminRouter.use('/gpt', require('./gptBilling').admin(db));
+  adminRouter.use('/gpt', require('./gptBilling').admin(db, cfg));
   adminRouter.use('/costs', require('./costs')(db));
   adminRouter.use('/ownership', require('./operationsOwnership')(db));
   adminRouter.get('/users', admin.users);

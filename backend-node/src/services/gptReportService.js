@@ -88,6 +88,7 @@ function confirmPayments(db, actorId, input) {
         if (charge.paid_micro !== (item.previous_yuan == null ? null : gpt.yuanMicro(item.previous_yuan)))
           throw new Error('实扣金额已更新，请刷新后核对');
         change.run(charge.call_id, charge.authorization_id, value, actorId, at);
+        require('./gptTrialService').stopIfSpent(db, charge.authorization_id);
         billing.audit(db, actorId, 'billing.gpt.payment', 'gpt_call', charge.call_id, {
           period: month,
           previous_micro: charge.paid_micro,
@@ -113,6 +114,13 @@ function overview(db, input) {
     ORDER BY u.id`
     )
     .all(month);
+  const trialsByUser = new Map();
+  if (month === gpt.periodAt()) {
+    for (const grant of require('./gptTrialService').grants(db)) {
+      if (!trialsByUser.has(grant.user_id)) trialsByUser.set(grant.user_id, []);
+      trialsByUser.get(grant.user_id).push(grant);
+    }
+  }
   const entries = new Map(
     people.map(row => {
       const account = row.period ? gpt.summary(gpt.asAccount(row, month)) : {};
@@ -125,6 +133,7 @@ function overview(db, input) {
           tenant_id: row.tenant_id,
           tenant_name: row.tenant_name,
           active: !!row.is_active,
+          ...(trialsByUser.has(row.id) ? { trials: trialsByUser.get(row.id) } : {}),
           monthly_credits: account.monthly_credits || 0,
           available: account.available || 0,
           frozen: account.frozen || 0,
@@ -326,7 +335,7 @@ function details(db, input, { self = null, exportAll = false } = {}) {
     total,
     items,
     models,
-    ...(userId ? { account: gpt.summary(gpt.readAccount(db, userId, month)) } : {}),
+    ...(userId ? { account: gpt.currentAccount(db, userId, month) } : {}),
   };
 }
 

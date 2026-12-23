@@ -54,8 +54,26 @@ function summary(account) {
   const view = billing().publicAccount(account);
   return { ...view, period: account.period, monthly_credits: view.total_recharged, points_per_yuan: pointsPerYuan };
 }
-function currentAccount(db, userId) {
-  return summary(readAccount(db, userId));
+function currentAccount(db, userId, month = periodAt()) {
+  const normal = summary(readAccount(db, userId, month));
+  if (month !== periodAt()) return normal;
+  const trials = require('./gptTrialService').grants(db, userId);
+  if (!trials.length) return normal;
+  if (normal?.monthly_credits) return { ...normal, trials };
+  // Do not project the lifetime trial share as recurring monthly credit.
+  const selected = trials.find(item => item.status === 'active') || trials[0];
+  const account = require('./gptTrialService').account(db, userId, selected.connection_id);
+  const view = billing().publicAccount(account);
+  return {
+    ...view,
+    period: month,
+    points_per_yuan: pointsPerYuan,
+    monthly_credits: 0,
+    available: selected.available,
+    available_micro: billing().creditsToMicro(selected.available),
+    trial: selected,
+    trials,
+  };
 }
 function materialize(db, account, at) {
   const result = db
@@ -66,10 +84,20 @@ function materialize(db, account, at) {
     .run(account.user_id, account.period, account.total_recharged_micro, account.total_recharged_micro, at);
   return result.changes > 0;
 }
-function reserveAccount(db, userId, month, at) {
+function reserveAccount(db, userId, month, at, priced) {
   const membership = require('./customerOrganizationService').membershipForUser(db, userId);
   if (membership && membership.status !== 'active') throw new Error('客户共享账户已停用，请联系运营管理员');
   const acct = readAccount(db, userId, month);
+  if (priced?.linkcredit?.trial_id) {
+    const trial = require('./gptTrialService').reserve(db, userId, priced);
+    // gpt_operations references the reporting month. Keep a zero row if
+    // there is no ordinary allowance. Trial funds never enter this table.
+    const calendar = acct || { user_id: userId, period: month, total_recharged_micro: 0 };
+    if (materialize(db, calendar, at) && calendar.total_recharged_micro) {
+      grantEntry(db, calendar, calendar.total_recharged_micro, null, '每月 GPT 额度发放', at);
+    }
+    return trial;
+  }
   if (!acct || acct.total_recharged_micro <= 0) throw new Error('尚未分配 GPT 积分，请联系管理员');
   if (materialize(db, acct, at)) grantEntry(db, acct, acct.total_recharged_micro, null, '每月 GPT 额度发放', at);
   return acct;
@@ -80,6 +108,7 @@ function originalAccount(db, userId, month) {
   return asAccount(row, month);
 }
 function updateAccount(db, account, changes, at = now()) {
+  if (account.trial_id) return require('./gptTrialService').updateAccount(db, account, changes, at);
   const fields = { ...account, ...changes };
   const updated = db
     .prepare(
@@ -204,6 +233,7 @@ function register(db, authId, snapshot, userId, at) {
     snapshot.provider_model,
     at
   );
+  if (binding.trial_id) require('./gptTrialService').register(db, authId, binding.trial_id, userId);
 }
 
 function snapshot(at) {
@@ -295,6 +325,7 @@ function recordResponse(db, callId, authId, raw) {
       usage_json=COALESCE(gpt_call_charges.usage_json,excluded.usage_json),
       list_micro=COALESCE(gpt_call_charges.list_micro,excluded.list_micro)`
   ).run(callId, authId, reported ? JSON.stringify(reported) : null, usage ? JSON.stringify(usage) : null, list);
+  if (snap.linkcredit?.trial_id) require('./gptTrialService').stopIfSpent(db, authId);
 }
 // Called in the settlement transaction. A statement can fill one missing
 // response, but an aggregate cannot be split between retries by guessing.

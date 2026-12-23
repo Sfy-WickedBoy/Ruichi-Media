@@ -141,7 +141,8 @@ async function chat(db, config, authorizationId, body, timeout, onProgress) {
   if (Buffer.byteLength(encoded) > requestLimit) throw new Error('LinkCredit 对话请求不能超过 64 MiB');
   const auth = await credit.prepareDispatch(db, config, model, authorizationId, vision);
   credit.assertDispatch(db, config, auth);
-  return costTransport.submit(() => send(config, '/chat/completions', encoded, 'application/json', timeout, onProgress), payload);
+  return costTransport.submit(() => send(config, '/chat/completions', encoded, 'application/json', timeout, onProgress),
+    payload, auth.snapshot.linkcredit.trial_id ? auth.id : undefined);
 }
 
 function generationSize(value) {
@@ -211,7 +212,8 @@ async function image(db, config, log, opts) {
   };
   if (Buffer.byteLength(request.body) > requestLimit) throw new Error('LinkCredit 图片请求不能超过 64 MiB');
   credit.assertDispatch(db, config, auth);
-  const result = await costTransport.submit(() => send(config, request.endpoint, request.body, request.contentType, 600000), { model });
+  const result = await costTransport.submit(() => send(config, request.endpoint, request.body, request.contentType, 600000),
+    { model }, auth.snapshot.linkcredit.trial_id ? auth.id : undefined);
   const items = result.body?.data;
   const encoded = items?.[0]?.b64_json;
   if (!Array.isArray(items) || items.length !== 1 || typeof encoded !== 'string' || !encoded

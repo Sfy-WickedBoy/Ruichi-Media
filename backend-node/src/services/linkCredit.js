@@ -141,7 +141,8 @@ function activeBinding(db, userId, input) {
 
 function billingBinding(db, userId, input) {
   const { config } = activeBinding(db, userId, input);
-  return { version: 1, config_id: config.id, site: baseUrl(config.base_url) };
+  const trialId = require('./gptTrialService').binding(db, config);
+  return { version: 1, config_id: config.id, site: baseUrl(config.base_url), ...(trialId ? { trial_id: trialId } : {}) };
 }
 
 async function prepareDispatch(db, config, model, authorizationId, withImages) {
@@ -163,7 +164,9 @@ function assertDispatch(db, config, auth) {
   const { config: current, tenantId } = activeBinding(db, auth.user_id, {
     service_type: auth.snapshot.service_type, model: auth.snapshot.model, provider_model: model, config_id: config.id,
   });
-  if (tenantId !== auth.tenant_id || current.api_key !== config.api_key || current.base_url !== config.base_url) {
+  const trialId = require('./gptTrialService').binding(db, current);
+  if (tenantId !== auth.tenant_id || current.api_key !== config.api_key || current.base_url !== config.base_url
+      || trialId !== (auth.snapshot.linkcredit.trial_id || null)) {
     throw new Error('LinkCredit 连接已变更，请重新选择模型');
   }
   if (auth.drama_id && !require('./projectAccessService').access(db, auth.drama_id, auth.user_id)?.can_edit) {

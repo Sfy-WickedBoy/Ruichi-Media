@@ -63,3 +63,8 @@ export function formatCredits(value) {
 export function serviceLabel(value) {
   return SERVICE_LABELS[value] || value || '其他服务'
 }
+
+export function trialLabel(grant) {
+  const state = grant.status === 'active' ? `可用 ${formatCredits(grant.available)} 分` : grant.status === 'stopped' ? '已结束' : '暂未开启'
+  return `一次性试用 ${formatCredits(grant.credits)} 分 · ${state}`
+}

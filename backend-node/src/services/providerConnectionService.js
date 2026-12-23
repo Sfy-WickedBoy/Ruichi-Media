@@ -16,6 +16,7 @@ function view(db, row) {
   if (!row) return null;
   return { id: row.id, name: row.name, provider: row.provider, base_url: row.base_url, has_api_key: !!row.api_key,
     is_active: !!row.is_active, owner_tenant_id: row.owner_tenant_id,
+    ...(linkCredit.isProvider(row) ? { trial: require('./gptTrialService').view(db, row.id) } : {}),
     bindings: bindings(db, row.id).map(config => ({ id: config.id, name: config.name, service_type: config.service_type, model: config.model,
       ...(linkCredit.isProvider(config) ? { display_names: Object.fromEntries(config.model.map(id => [id, linkCredit.displayName(id)])) } : {}),
       default_model: config.default_model, billing_key: config.billing_key, is_active: config.is_active })) };
@@ -46,6 +47,7 @@ function save(db, actorId, input, id) {
   const at = now();
   return db.transaction(() => {
     let connectionId = Number(id);
+    require('./gptTrialService').onSave(db, actorId, existing, { ...value, provider, base_url: base, api_key: key }, input);
     if (existing) db.prepare('UPDATE ai_provider_connections SET name=?,provider=?,base_url=?,api_key=?,is_active=?,updated_at=? WHERE id=?')
       .run(name, provider, base, key, value.is_active === false || value.is_active === 0 ? 0 : 1, at, connectionId);
     else connectionId = Number(db.prepare('INSERT INTO ai_provider_connections(name,provider,base_url,api_key,is_active,created_at,updated_at) VALUES(?,?,?,?,?,?,?)')

@@ -10,13 +10,27 @@
     <article v-for="row in rows" :key="row.id" class="connection-card">
       <header><div><h3>{{ row.name }}</h3><p>{{ row.provider }} · {{ row.base_url }}</p></div><el-tag :type="row.is_active ? 'success' : 'info'">{{ row.is_active ? '已启用' : '已停用' }}</el-tag></header>
       <p class="connection-key">{{ row.has_api_key ? '凭据已保存' : '尚未填写凭据' }}</p>
+      <p v-if="row.trial" class="connection-key trial-info">
+        一次性试用 · {{ row.trial.member_count }} 人 × {{ row.trial.credits_each }} 分 · 共 {{ row.trial.limit_yuan }} 元
+        <span v-if="row.trial.stopped"> · 已结束</span>
+        <span v-else-if="row.trial.pending"> · 费用待核实</span>
+        <span v-else-if="row.is_active"> · 剩余 {{ row.trial.remaining_credits }} 分</span>
+      </p>
       <div class="connection-models" v-if="row.bindings.length">
         <div v-for="group in capabilityGroups(row.bindings)" :key="group.type"><strong>{{ types[group.type] }}</strong><span>{{ group.models.join('、') || '暂无模型' }}</span>
           <details class="binding-settings"><summary>调用设置</summary><el-button v-for="(binding, index) in group.bindings" :key="binding.id" link @click="$emit('binding', binding.id)">{{ types[binding.service_type] }}设置{{ group.bindings.filter(item => item.service_type === binding.service_type).length > 1 ? ` ${index + 1}` : '' }}</el-button></details>
         </div>
       </div>
-      <p v-else class="connection-key">导入模型后，它们会出现在模型目录中。</p>
-      <footer><el-button :disabled="locked" @click="edit(row)">编辑连接</el-button><el-button :disabled="locked" @click="openAttachment(row)">关联现有配置</el-button><el-button :disabled="locked" @click="manual(row)">添加模型</el-button><el-button type="primary" :disabled="locked" @click="discover(row)">获取模型</el-button><el-button link @click="$emit('catalog')">模型目录与价格</el-button></footer>
+      <p v-else-if="!row.trial" class="connection-key">导入模型后，它们会出现在模型目录中。</p>
+      <footer>
+        <el-button :disabled="locked" @click="edit(row)">编辑连接</el-button>
+        <el-button v-if="!row.trial" :disabled="locked" @click="openAttachment(row)">关联现有配置</el-button>
+        <template v-if="!row.trial || row.is_active">
+          <el-button :disabled="locked" @click="manual(row)">添加模型</el-button>
+          <el-button type="primary" :disabled="locked" @click="discover(row)">获取模型</el-button>
+        </template>
+        <el-button link @click="$emit('catalog')">模型目录与价格</el-button>
+      </footer>
     </article>
     <details class="legacy-connections" :open="!rows.length">
       <summary>待迁移配置（{{ legacy.length }}）</summary>
@@ -30,18 +44,22 @@
         <el-form-item label="连接名称"><el-input v-model="form.name" aria-label="连接名称" maxlength="200" /></el-form-item>
         <el-form-item label="供应商"><el-select v-model="form.provider" filterable allow-create default-first-option :disabled="!!form.id" aria-label="供应商" @change="selectProvider"><el-option v-for="preset in presets" :key="preset.value" :label="preset.label" :value="preset.value" /></el-select></el-form-item>
         <el-form-item v-if="form.provider === 'linkcredit'" label="站点">
-          <el-select v-model="form.base_url" aria-label="LinkCredit 站点" @change="form.api_key = ''">
+          <el-select v-model="form.base_url" :disabled="!!trial" aria-label="LinkCredit 站点" @change="form.api_key = ''">
             <el-option v-for="site in linkCreditSites" :key="site.url" :value="site.url" :label="site.name + ' · ' + site.url" />
           </el-select>
-          <div class="site-hint">两站的密钥和余额相互独立。切换站点后请填写该站点的密钥。</div>
+          <div v-if="!trial" class="site-hint">两站的密钥和余额相互独立。切换站点后请填写该站点的密钥。</div>
         </el-form-item>
         <el-form-item v-else label="Base URL"><el-input v-model="form.base_url" aria-label="连接地址" /></el-form-item>
-        <el-form-item label="API Key"><el-input v-model="form.api_key" type="password" show-password autocomplete="new-password" :placeholder="form.id && !siteChanged ? '留空保留已保存凭据' : '填写供应商凭据'" aria-label="连接凭据" /></el-form-item>
-        <el-switch v-model="form.is_active" active-text="启用连接" />
-        <p v-if="form.id" class="connection-key">地址与凭据的修改会用于此连接下所有模型的新请求。</p>
+        <el-form-item v-if="!trial" label="API Key"><el-input v-model="form.api_key" type="password" show-password autocomplete="new-password" :placeholder="form.id && !siteChanged ? '留空保留已保存凭据' : '填写供应商凭据'" aria-label="连接凭据" /></el-form-item>
+        <el-switch v-model="form.is_active" :disabled="!!trial?.stopped" active-text="启用连接" @change="form.confirm_trial_cap = false" />
+        <p v-if="trial" class="connection-key">{{ trial.stopped ? '试用已结束。' : '一次性额度不按月重发。站点和凭据已锁定。' }}</p>
+        <el-checkbox v-if="needsTrialConfirm" v-model="form.confirm_trial_cap" class="trial-confirm">
+          已在供应商侧将此 Key 的剩余实扣限制在 {{ trialRemaining }} 元以内
+        </el-checkbox>
+        <p v-if="form.id && !trial" class="connection-key">地址与凭据的修改会用于此连接下所有模型的新请求。</p>
         <p v-if="formError" role="alert" class="connection-error">{{ formError }}</p>
       </el-form>
-      <template #footer><el-button :disabled="saving" @click="editing = false">取消</el-button><el-button type="primary" :loading="saving" @click="save">保存连接</el-button></template>
+      <template #footer><el-button :disabled="saving" @click="editing = false">取消</el-button><el-button type="primary" :loading="saving" :disabled="needsTrialConfirm && !form.confirm_trial_cap" @click="save">保存连接</el-button></template>
     </el-dialog>
     <el-dialog v-model="adding" title="添加模型" class="provider-connection-dialog" width="min(600px, 94vw)" top="5vh" append-to-body :close-on-click-modal="false">
       <el-form label-position="top"><el-form-item label="模型 ID"><el-input v-model="newModel" aria-label="模型 ID" /></el-form-item><el-form-item label="模型能力"><el-select v-model="newCapability" aria-label="模型能力"><el-option v-for="type in ['text','image','video','tts']" :key="type" :value="type" :label="types[type]" /></el-select></el-form-item></el-form>
@@ -94,6 +112,9 @@ presets.push({ value: linkCreditProvider.id, label: linkCreditProvider.name, url
 const rows = ref([]); const legacy = ref([]); const loading = ref(false); const error = ref(''); const formError = ref('')
 const editing = ref(false); const adding = ref(false); const saving = ref(false); const converting = ref(null)
 const form = ref({}); const newModel = ref(''); const newCapability = ref(''); const selectedId = ref(null)
+const trial = computed(() => rows.value.find(row => row.id === form.value.id)?.trial)
+const needsTrialConfirm = computed(() => trial.value && !trial.value.confirmed && form.value.is_active)
+const trialRemaining = computed(() => Number((trial.value.remaining_credits / 100).toFixed(6)))
 const siteChanged = computed(() => form.value.provider === 'linkcredit' && form.value.id &&
   rows.value.find(row => row.id === form.value.id)?.base_url !== form.value.base_url)
 const discovering = ref(false); const discoveryId = ref(null)
@@ -147,6 +168,10 @@ defineExpose({ load })
 </script>
 
 <style scoped>
+.trial-confirm{height:auto;white-space:normal;line-height:1.6;margin-top:.6rem}
+.trial-confirm :deep(.el-checkbox__label){white-space:normal;line-height:1.6}
+.connection-card h3{text-wrap:balance}
+.trial-info{font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
 .site-hint{color:var(--text-muted);font-size:13px;line-height:1.6;margin-top:.4rem}
 .binding-settings summary{cursor:pointer;color:var(--el-color-primary);padding:.2rem 0}.binding-settings .el-button{display:block;margin:.4rem 0;max-width:100%;white-space:normal;height:auto}
 .attachment-intro{line-height:1.7;color:var(--text-muted)}.attachment-target{overflow-wrap:anywhere}.attachment-actions{display:flex;align-items:center;gap:.6rem;flex-wrap:wrap;margin:1rem 0}.attachment-actions .el-button{margin-left:0}.attachment-actions span{color:var(--text-muted);font-size:13px}.attachment-list{min-height:70px}.attachment-row{display:flex;gap:.8rem;align-items:flex-start;padding:1rem 0;border-top:1px solid var(--el-border-color);cursor:pointer}.attachment-row>div{min-width:0;overflow-wrap:anywhere;flex:1}.attachment-row small{display:block;margin-top:.3rem;color:var(--text-muted);line-height:1.5}.attachment-row .el-checkbox{margin:0;flex-shrink:0}.attachment-unavailable{cursor:default}.attachment-row .attachment-reason{color:var(--el-color-warning)}

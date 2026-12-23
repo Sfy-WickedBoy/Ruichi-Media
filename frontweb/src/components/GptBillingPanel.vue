@@ -32,11 +32,14 @@
             <el-option v-for="group in teams" :key="group.id" :label="group.name" :value="group.id" />
           </el-select>
           <span class="gpt-muted">共 {{ members.length }} 人</span>
+          <el-button v-if="trialCount" link type="primary" :aria-pressed="trialOnly" @click="toggleTrial">
+            {{ trialOnly ? '显示全部' : '试用名单（' + trialCount + '）' }}
+          </el-button>
           <el-button v-if="isCurrent" type="primary" class="gpt-end" :disabled="!selected.length || loading" @click="editQuota">
             设置月额度{{ selected.length ? '（' + selected.length + '）' : '' }}
           </el-button>
         </div>
-        <p class="gpt-tip">{{ isCurrent ? '勾选成员可统一设置月额度。' : '历史账期仅供查询。' }}1 元刊例价 = {{ ratio }} GPT 积分，额度每月重置。</p>
+        <p class="gpt-tip">{{ isCurrent ? '勾选成员可统一设置月额度。' : '历史账期仅供查询。' }}1 元刊例价 = {{ ratio }} GPT 积分。{{ trialCount ? '试用积分单独发放，不按月重置。' : '月额度每月重置。' }}</p>
         <div class="gpt-table">
           <el-table ref="membersTable" v-loading="loading" :data="members" row-key="id" empty-text="没有符合条件的成员" @selection-change="selected = $event">
             <el-table-column v-if="isCurrent" type="selection" :selectable="row => row.active" width="42" />
@@ -44,6 +47,7 @@
               <template #default="{ row }">
                 <button type="button" class="gpt-member" @click="openUsage(row)">{{ row.display_name || row.username }}</button>
                 <small>{{ row.display_name && row.display_name !== row.username ? row.username + ' · ' : '' }}{{ row.tenant_name || '未分组' }}{{ row.active ? '' : ' · 停用' }}</small>
+                <small v-for="grant in row.trials" :key="grant.connection_id">{{ trialLabel(grant) }}</small>
               </template>
             </el-table-column>
             <el-table-column label="月额度" min-width="100" align="right"><template #default="{ row }">{{ points(row.monthly_credits) }}</template></el-table-column>
@@ -73,6 +77,7 @@
           </el-select>
           <el-button @click="loadUsage(1)">查询</el-button>
         </div>
+        <p v-if="summary?.trial" class="gpt-tip">{{ trialLabel(summary.trial) }}，一次性额度不按月重发。</p>
         <p class="gpt-tip">按北京时间统计。展开可查看 Token 明细。{{ admin ? '同一预授权下的多次请求只在首笔显示整单扣分。' : '仅扣除本人 GPT 积分。' }}</p>
         <div class="gpt-table">
           <el-table v-loading="loading" :data="usage" empty-text="本月暂无符合条件的调用">
@@ -123,7 +128,7 @@ import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { ElDatePicker, ElMessage, ElMessageBox, ElTable, ElTableColumn } from 'element-plus'
 import { gptAPI } from '@/api/account'
 import { formatChinaDateTime } from '@/utils/time'
-import { formatCredits } from '@/utils/billingPresentation'
+import { formatCredits, trialLabel } from '@/utils/billingPresentation'
 import { createClientRequestId } from '@/utils/requestId'
 
 const props = defineProps({ admin: Boolean })
@@ -150,12 +155,19 @@ const money = value => value == null ? '—' : '¥' + number.format(value)
 const points = value => value == null ? '—' : formatCredits(value)
 const title = computed(() => !detail.value ? 'GPT 积分' : (member.value ? (member.value.display_name || member.value.username) + ' · ' : '') + 'GPT 使用明细')
 const teams = computed(() => [...new Map(roster.value.map(row => [row.tenant_id ?? 0, { id:row.tenant_id ?? 0, name:row.tenant_name || '未分组' }])).values()])
+const trialOnly = ref(false)
+const trialCount = computed(() => roster.value.filter(row => row.trials?.length).length)
+function toggleTrial() {
+  clearSelection()
+  trialOnly.value = !trialOnly.value
+}
 const members = computed(() => roster.value.filter(row =>
+  (!trialOnly.value || !trialCount.value || row.trials?.length) &&
   (team.value == null || team.value === '' || (row.tenant_id ?? 0) === team.value) &&
   [row.username, row.display_name].some(n => String(n||'').toLowerCase().includes(keyword.value.toLowerCase()))))
 const summary = computed(() => props.admin ? member.value : personal.value)
 const totals = computed(() => [
-  { label:'月额度', value:summary.value?.monthly_credits },
+  { label:summary.value?.trial ? '试用额度' : '月额度', value:summary.value?.trial?.credits ?? summary.value?.monthly_credits },
   { label:'已用', value:summary.value?.used ?? summary.value?.total_consumed },
   { label:'冻结', value:summary.value?.frozen },
   { label:'可用', value:summary.value?.available },
@@ -216,6 +228,7 @@ function loadUsage(number=1) {
   })
 }
 function changeMonth() {
+  trialOnly.value = false
   usage.value = []
   roster.value = []
   rates.value = []

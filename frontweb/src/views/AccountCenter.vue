@@ -17,7 +17,11 @@
         <article><span>累计消费</span><strong>{{ account.total_consumed ?? 0 }}</strong></article>
       </section>
       <section v-if="account.gpt" class="gpt-available">
-        <div><b>GPT 积分</b><span>本月可用 {{ formatCredits(account.gpt.available) }} / {{ formatCredits(account.gpt.monthly_credits) }}</span></div>
+        <div>
+          <b>GPT 积分</b>
+          <span v-if="!account.gpt.trial">本月可用 {{ formatCredits(account.gpt.available) }} / {{ formatCredits(account.gpt.monthly_credits) }}</span>
+          <span v-for="grant in account.gpt.trials" :key="grant.connection_id">{{ trialLabel(grant) }}</span>
+        </div>
         <el-button @click="showGpt = true">查看明细</el-button>
       </section>
       <GptBillingPanel v-if="showGpt" @close="showGpt = false" @account="account.gpt = $event" />
@@ -126,7 +130,7 @@ import GptBillingPanel from '@/components/GptBillingPanel.vue'
 import EmailRecoveryForm from '@/components/EmailRecoveryForm.vue'
 import { clearPasswordSession } from '@/utils/passwordRecovery'
 import AccountBalanceBadge from '@/components/AccountBalanceBadge.vue'
-import { formatCredits, serviceLabel } from '@/utils/billingPresentation'
+import { formatCredits, serviceLabel, trialLabel } from '@/utils/billingPresentation'
 import { formatChinaDateTime } from '@/utils/time'
 import { safeRedirectPath } from '@/utils/routeRecovery'
 import { readAuthUser, writeAuthUser } from '@/utils/authUser'

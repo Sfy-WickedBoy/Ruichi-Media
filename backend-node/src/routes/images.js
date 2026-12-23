@@ -135,6 +135,7 @@ function routes(db, cfg, log) {
           model, owner_user_id: req.auth.id, tenant_id: tenant?.id || null, billing_authorization_id: authorization.authorization_id });
         response.created(res, rec);
       } catch (err) {
+        if (err.code === 'GPT_TRIAL' || err.code === 'GPT_BINDING') return response.badRequest(res, err.message);
         log.error('images create', { error: err.message });
         response.internalError(res, err.message);
       }

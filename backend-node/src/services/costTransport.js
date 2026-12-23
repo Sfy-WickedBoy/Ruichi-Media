@@ -59,13 +59,20 @@ async function run(db, input, send) {
     return result;
   });
 }
-async function submit(send, body) {
+async function submit(send, body, trialAuthorizationId) {
   const scope = storage.getStore();
+  // A trial must claim its paid attempt inside the matching cost ledger transaction.
+  if (trialAuthorizationId && (!require('./linkCredit').isProvider(scope?.input?.config)
+      || scope.input.authorization_id !== trialAuthorizationId)) {
+    throw Object.assign(new Error('GPT 试用请求缺少对应的费用记录，已停止提交'), { code: 'GPT_TRIAL' });
+  }
   if (!scope) return send();
   const options = relayEvidenceOptions(scope.input);
   const authorization = scope.input.authorization_id && scope.input.service_type === 'image' ? require('./billingService').imageAuthorization(scope.db, scope.input.authorization_id) : null;
   const input = { ...scope.input, authorization_id: authorization?.id || scope.input.authorization_id, model: body?.model || scope.input.model };
-  const { id, dispatch } = require('./submissionDispatch').start(scope.db, input, () => ledger.begin(scope.db, input));
+  const begin = () => ledger.begin(scope.db, input);
+  const { id, dispatch } = require('./submissionDispatch').start(scope.db, input,
+    options.linkCredit ? () => require('./gptTrialService').begin(scope.db, input, begin) : begin);
   scope.calls.push(id);
   if (dispatch && input.service_type === 'image') options.expectJson = true;
   let result;
