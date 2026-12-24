@@ -90,6 +90,20 @@ function modelLimits(settings, declared, model, config = null) {
   const usesVolcengineApi = protocol === 'volcengine' || protocol === 'volcengine_omni'
     || (!protocol && ['volces', 'volcengine', 'volc'].includes(provider));
   const relayProfile = String(config?.provider).toLowerCase() === 'richbest' ? require('./richbestProvider').videoProfile(model) : null;
+  if (relayProfile?.omniReference) {
+    const configured = configuredModelLimits(settings, model);
+    const allowed = relayProfile.resolutions.filter(r => !Array.isArray(configured.resolutions) || configured.resolutions.includes(r));
+    const limit = (key, max) => ({ max: Math.min(max, Number(configured[key]?.max) || max) });
+    return {
+      duration: { min: 4, max: Math.min(relayProfile.durationMax, Number(configured.duration?.max) || 30), step: 1 },
+      resolutions: allowed.length ? allowed : relayProfile.resolutions,
+      image_reference: limit('image_reference', relayProfile.maxImages),
+      video_reference: limit('video_reference', relayProfile.maxVideos),
+      audio_reference: limit('audio_reference', relayProfile.maxAudios),
+      total_reference: limit('total_reference', relayProfile.maxImages + relayProfile.maxVideos + relayProfile.maxAudios),
+      aspect_ratios: ['21:9', '16:9', '4:3', '1:1', '3:4', '9:16', 'adaptive'],
+    };
+  }
   if (relayProfile?.key === 'vega') return {
     duration: { min: 4, max: relayProfile.durationMax, step: 1 },
     resolutions: relayProfile.resolutions,
@@ -157,10 +171,16 @@ function normalizeSupports(config, declared = {}, selectedModel = '') {
   const provider = String(config.provider || '').toLowerCase();
   const model = String(selectedModel || config.default_model || config.model || '').toLowerCase();
   if (happywan.applies(provider, model)) return happywan.supports;
-  if (provider === 'richbest' && require('./richbestProvider').videoProfile(model).key === 'vega') return {
+  const relayProfile = provider === 'richbest' ? require('./richbestProvider').videoProfile(model) : null;
+  if (relayProfile?.key === 'vega') return {
     text_to_video: true, image_reference: { max: 0 }, first_last_frame: false,
     video_reference: false, video_extend: false, audio_reference: false, audio_driven: false, output_audio: true,
   };
+  if (relayProfile?.omniReference) {
+    return { ...supports, image_reference: { max: modelLimits(parseSettings(config.settings), {}, model, config).image_reference.max },
+      audio_reference: declared.audio_reference !== false, video_reference: declared.video_reference !== false,
+      video_extend: false, audio_driven: false, output_audio: true };
+  }
   const hasNativeAudioReference = protocol === 'volcengine_omni'
     || protocol === 'kling_omni'
     || ((!protocol || protocol === 'volcengine') && /seedance|doubao-seedance/.test(model));

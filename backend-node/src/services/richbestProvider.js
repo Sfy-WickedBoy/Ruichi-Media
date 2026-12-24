@@ -178,10 +178,30 @@ function videoProfile(model) {
       defaults: { resolution: lite ? '480p' : '720p', ratio: '16:9', duration: 4 },
     };
   }
+  if (name === 'doubao-seedance-2.6' || name === 'doubao-seedance-2.5-flash') {
+    const flash = name.endsWith('-flash');
+    return {
+      ...SEEDANCE_PROFILE, omniReference: true,
+      fields: ['duration', 'resolution', 'ratio', 'generate_audio', 'watermark',
+        'return_last_frame', 'service_tier', 'execution_expires_after'],
+      maxImages: flash ? 10 : 30, maxVideos: flash ? 5 : 10, maxAudios: flash ? 5 : 10,
+      resolutions: flash ? ['480p', '720p'] : ['720p', '1080p', '4k'],
+      durationMax: 30,
+    };
+  }
   return VIDEO_PROFILES[name] || SEEDANCE_PROFILE;
 }
 
 function validateVideoParams(profile, params = {}) {
+  if (profile.omniReference) {
+    if (params.duration != null && (!Number.isInteger(Number(params.duration)) || Number(params.duration) < 4 || Number(params.duration) > profile.durationMax)) {
+      throw new RichbestError('Seedance 视频时长须为 4–30 整数秒');
+    }
+    if (params.resolution && !profile.resolutions.includes(params.resolution)) {
+      throw new RichbestError(`当前模型支持的分辨率为 ${profile.resolutions.join('、')}`);
+    }
+    return;
+  }
   if (profile.key !== 'vega') return;
   if (params.duration != null && (!Number.isInteger(Number(params.duration)) || Number(params.duration) < 4 || Number(params.duration) > profile.durationMax)) {
     throw new RichbestError(`Vega 基础文生视频时长须为 4–${profile.durationMax} 整数秒，智能时长暂未开放`);
@@ -285,11 +305,10 @@ function buildVideoBody(input) {
     if (!profile.fields.includes(key)) { dropped.push(key); continue; }
     body[key] = value;
   }
-  // The relay rejects camera_fixed for Seedance 2.0 Mini in both text-to-video
-  // and reference-image requests (video_camera_unsupported). Omission is the
-  // only accepted form; sending false still fails.
-  const isSeedanceMini = /seedance[-_.]?2[-_.]?0[-_.]?mini/i.test(String(model || ''));
-  if (isSeedanceMini && body.camera_fixed !== undefined) {
+  // The relay rejects even false on Doubao 2.0, and on 2.5 with media.
+  const noCamera = /^doubao-seedance-2\.0(?:-fast|-mini)?$/i.test(model) ||
+    /seedance[-_.]?2[-_.]?0[-_.]?mini/i.test(model) || (references.length && model === 'doubao-seedance-2.5');
+  if (noCamera && body.camera_fixed !== undefined) {
     delete body.camera_fixed;
     if (!dropped.includes('camera_fixed')) dropped.push('camera_fixed');
   }
@@ -301,11 +320,14 @@ function buildVideoBody(input) {
     const type = ref.kind === 'video' ? 'video_url' : ref.kind === 'audio' ? 'audio_url' : 'image_url';
     body.content.push({ type, [type]: { url: ref.url }, role: ref.role });
   }
-  // 与既有 Seedance 全能分支一致：带任意参考素材（含 reference_video / reference_audio）
-  // 即按 i2v 提交，纯文本才用 t2v。文档对多模态参考下的 task_type 取值只写"以模型能力为准"，
-  // 这是与现有行为对齐的推断；若上游对音视频参考要求其它值，需要在这里按能力拆分。
-  const hasReference = references.length > 0;
-  if (body.task_type == null && profile.fields.includes('task_type')) body.task_type = hasReference ? 'i2v' : 't2v';
+  if (profile.omniReference) {
+    // The Ark compatibility endpoint rejects task_type even for text-only requests.
+    const frames = references.some(ref => ref.role === 'first_frame' || ref.role === 'last_frame');
+    body.omni_reference_task_type = !frames && references.length ? 'reference' : 'auto';
+    if (frames) body.ratio = 'adaptive';
+  } else if (body.task_type == null && profile.fields.includes('task_type')) {
+    body.task_type = references.length ? 'i2v' : 't2v';
+  }
   return { body, profile, dropped };
 }
 

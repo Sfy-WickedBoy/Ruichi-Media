@@ -292,8 +292,11 @@ async function createAssetWithGroupRecovery(db, ctx, group, input, onGroupChange
 }
 
 async function uploadFile(ctx, absolutePath, filename, mimeType) {
+  return uploadBytes(ctx, fs.readFileSync(absolutePath), filename, mimeType);
+}
+
+async function uploadBytes(ctx, buffer, filename, mimeType) {
   const form = new FormData();
-  const buffer = fs.readFileSync(absolutePath);
   form.append('file', new Blob([buffer], { type: mimeType }), filename);
   const result = await request(ctx, '/api/asset/upload-file', {
     method: 'POST', body: form, writeAttempt: true, timeoutMs: 120_000,
@@ -344,7 +347,8 @@ function sourceFingerprint(row, absolutePath = null) {
     ? [row.type || row.asset_type || '', row.local_path || '', row.image_url || row.url || '', row.mime_type || '', row.file_size || '', row.checksum || ''].join('|')
     : `${row.local_path || ''}|${row.image_url || ''}`;
   const hash = crypto.createHash('sha256').update(source);
-  if (absolutePath && fs.existsSync(absolutePath)) hash.update(fs.readFileSync(absolutePath));
+  if (Buffer.isBuffer(absolutePath)) hash.update(absolutePath);
+  else if (absolutePath && fs.existsSync(absolutePath)) hash.update(fs.readFileSync(absolutePath));
   return hash.digest('hex');
 }
 
@@ -906,6 +910,9 @@ module.exports = {
   verify,
   ensureGroup,
   uploadFile,
+  uploadBytes,
+  sourceFingerprint,
+  createAssetWithGroupRecovery,
   createAsset,
   getAsset,
   findAssetByName,

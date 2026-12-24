@@ -97,6 +97,9 @@ function quote(db, body, payer) {
   const tenantOptions = tenantId ? { tenant_id: tenantId } : {};
   const capability = capabilityService.resolve(db, model, [], tenantOptions);
   if (!capability.model || capability.model !== model) throw new Error('所选视频模型不可用');
+  if (capability.provider === 'richbest' && require('./richbestProvider').videoProfile(model).omniReference) {
+    body = { ...body, resolution: body.resolution || capability.limits.resolutions[0] };
+  }
   capabilityService.validateResolution(capability, body.resolution || '480p');
   if (happywan.applies(capability.provider, model)) happywan.validateInput(body);
   if (capability.provider === 'richbest') require('./richbestProvider').assertVideoRequestShape({ model, params: body });
@@ -180,6 +183,12 @@ function create(db, log, body, billingUser, savedVoices = null, savedResolutions
   const capability = capabilityService.resolve(db, body.model, assets, tenantOptions);
   if (happywan.MODELS.includes(body.model) && capability.model !== body.model) throw new Error('所选 HappyWan 视频模型不可用');
   if (!capability.model) throw new Error('请先在 AI 配置中启用视频模型');
+  const relayAssets = require('./richbestVideoAssets');
+  if (capability.model !== body.model && (relayAssets.isDoubaoAlias(body.model) || relayAssets.applies(capability, capability.model))) {
+    throw new Error('所选视频模型不可用，请重新选择渠道和模型');
+  }
+  const relayProfile = capability.provider === 'richbest' ? require('./richbestProvider').videoProfile(capability.model) : null;
+  if (relayProfile?.omniReference && !body.resolution) body.resolution = capability.limits.resolutions[0];
   // Only background recovery receives the limits under which the job was admitted.
   const resolutionCapability = Array.isArray(savedResolutions) && capability.model === body.model
     ? { ...capability, limits: { ...capability.limits, resolutions: savedResolutions } }
@@ -187,8 +196,10 @@ function create(db, log, body, billingUser, savedVoices = null, savedResolutions
   capabilityService.validateResolution(resolutionCapability, body.resolution);
   capabilityService.validateAspectRatio(capability, body.aspect_ratio);
   validateShotAssetLimits(assets, capability);
-  const relayProfile = capability.provider === 'richbest' ? require('./richbestProvider').videoProfile(capability.model) : null;
-  if (happywan.applies(capability.provider, capability.model)) {
+  if (relayProfile?.omniReference) {
+    require('./richbestProvider').assertVideoRequestShape({ model: capability.model, params: body });
+    body.duration = Number(body.duration ?? 15);
+  } else if (happywan.applies(capability.provider, capability.model)) {
     happywan.validateInput(body);
     if (assets.some(asset => asset.requested_send && asset.type !== 'image')) throw new Error('当前 HappyWan 生成仅支持图片参考素材');
     body.duration = happywan.duration(body.duration);
@@ -210,8 +221,8 @@ function create(db, log, body, billingUser, savedVoices = null, savedResolutions
   // Older queued jobs must keep the input contract they were created with.
   const usesArkFrameRoles = body.__sd2_waiting_generation_id
     ? waitingSnapshot?.ark_frame_roles_version === 1
-    : creationMode === 'first_last_frame' && config && isSeedance2FamilyModel(capability.model)
-      && resolveVideoProtocol(config, capability.model) === 'volcengine_omni';
+    : creationMode === 'first_last_frame' && config && (relayProfile?.omniReference ||
+      (isSeedance2FamilyModel(capability.model) && resolveVideoProtocol(config, capability.model) === 'volcengine_omni'));
   const first = routed.find(asset => asset.usage === 'first_frame' && asset.send_to_model);
   const last = routed.find(asset => asset.usage === 'last_frame' && asset.send_to_model);
   if (usesArkFrameRoles && !first) throw new Error('请选中一张首帧图片发送给模型');
@@ -256,6 +267,12 @@ function create(db, log, body, billingUser, savedVoices = null, savedResolutions
   if (sd2.invalid.length) enforceSd2IdentityAssets(routed, capability, log);
   const waitingForSd2 = sd2.pending.length > 0;
   applySd2CertifiedAssetReferences(routed, capability);
+  let privateCopies;
+  if (relayAssets.applies(config, capability.model)) {
+    const refs = routed.filter(a => a.send_to_model).map(a => ({ kind: a.type, url: a.model_url || a.local_path || a.url }));
+    if (inputValidation?.automatic_voice_url) refs.push({ kind: 'audio', url: inputValidation.automatic_voice_url });
+    privateCopies = relayAssets.preflight(db, config, tenantId, payer.id, body.drama_id, refs);
+  }
   const modelPrompt = bindPromptReferences(prompt, body.prompt_document, routed) + voicePrompt;
   const now = new Date().toISOString();
   const billing = require('./billingService');
@@ -317,7 +334,7 @@ function create(db, log, body, billingUser, savedVoices = null, savedResolutions
     videoGenerationId = Number(result.lastInsertRowid);
   }
   const postProcess = { keep_original_audio: !!body.keep_original_audio, audio_volume: clamp(body.audio_volume, 0, 2, 1), audio_fade_seconds: clamp(body.audio_fade_seconds, 0, 10, 0) };
-  if (happywan.applies(capability.provider, capability.model)) db.prepare('UPDATE video_generations SET ai_config_id=? WHERE id=?').run(capability.config_id, videoGenerationId);
+  if (happywan.applies(capability.provider, capability.model) || relayAssets.applies(config, capability.model)) db.prepare('UPDATE video_generations SET ai_config_id=? WHERE id=?').run(capability.config_id, videoGenerationId);
   const requestSnapshot = { source_context: body.source_context || null, board_id: body.board_id || null, idempotency_key: idempotencyKey || String(body.idempotency_key || '').trim() || null, prompt: modelPrompt, original_prompt: prompt, prompt_document: body.prompt_document || null, asset_selection_policy: assetSelectionPolicy, negative_prompt: body.negative_prompt || '', creation_mode: creationMode, model: capability.model, aspect_ratio: body.aspect_ratio || null, duration: body.duration || null, resolution: body.resolution || null, upscale_resolution: upscaleResolution, target_fps: targetFps, audio_strategy: body.audio_strategy || 'reference_only', post_process: postProcess, assets: routed.map(publicAsset) };
   if (inputValidation) requestSnapshot.input_validation = inputValidation;
   if (usesArkFrameRoles) requestSnapshot.ark_frame_roles_version = 1;
@@ -363,6 +380,7 @@ function create(db, log, body, billingUser, savedVoices = null, savedResolutions
   try {
     if (upscaleResolution) require('./videoUpscaleService').reserveForGeneration(db, videoGenerationId, upscaleResolution);
     if (targetFps) require('./videoInterpolationService').reserveForGeneration(db, videoGenerationId, targetFps);
+    require('./richbestVideoRegistration').enqueue(db, videoGenerationId, authorization.authorization_id, privateCopies);
   } catch (error) {
     videoService.setVideoGenFailed(db, videoGenerationId, error.message, new Date().toISOString());
     taskService.updateTaskError(db, task.id, error.message);
@@ -522,8 +540,9 @@ function validateCreationMode(mode, assets, capability) {
 }
 
 function assetLimitsForCapability(capability) {
-  const defaults = require('./videoModelCapabilities').seedance25Limits(capability?.model);
-  if (!defaults.total_reference) return SHOT_ASSET_LIMITS;
+  const defaults = capability?.provider === 'richbest' && require('./richbestProvider').videoProfile(capability.model).omniReference
+    ? capability.limits : require('./videoModelCapabilities').seedance25Limits(capability?.model);
+  if (!defaults?.total_reference) return SHOT_ASSET_LIMITS;
   const limits = capability?.limits || {};
   return {
     total: Number(limits.total_reference?.max || defaults.total_reference.max),

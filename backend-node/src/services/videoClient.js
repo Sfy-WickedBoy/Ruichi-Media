@@ -3926,6 +3926,13 @@ async function callRichbestVideoApi(db, config, log, opts, model, ownerUserId) {
 
   let built;
   try {
+    const assets = require('./richbestVideoAssets');
+    if (db && assets.applies(config, model) && references.some(r => /^asset:\/\//i.test(r.url))) {
+      const job = db.prepare('SELECT tenant_id,owner_user_id FROM video_generations WHERE id=?').get(genId);
+      for (const ref of references) {
+        ref.url = assets.resolvePrivate(db, config, job?.tenant_id, job?.owner_user_id, ref.url);
+      }
+    }
     built = richbest.buildVideoBody({ model, prompt: opts.prompt, references, params });
   } catch (error) {
     log.warn('[中转站视频] 提交前参数校验未通过', { video_gen_id: genId, model, error: error.message });
@@ -3997,7 +4004,8 @@ async function executeVideoApi(db, log, opts, ownerUserId) {
   const model = getModelFromConfig(config, preferredModel);
   const provider = (config.provider || '').toLowerCase();
   const protocol = resolveVideoProtocol(config, preferredModel);
-  if (opts.ark_frame_roles && protocol !== 'volcengine_omni') {
+  if (opts.ark_frame_roles && protocol !== 'volcengine_omni'
+      && !(protocol === 'richbest' && richbest.videoProfile(model).omniReference)) {
     throw new Error('火山首尾帧任务的模型配置已变更，请重新选择模型后提交');
   }
   const draftMeta = require('./videoDraftService').record(db, opts.video_gen_id);

@@ -53,6 +53,18 @@ function routes(db, log) {
         const capabilityService = require('../services/videoModelCapabilities');
         const capability = capabilityService.resolve(db, modelForBilling, [], aiOptions);
         if (!capability.model || capability.model !== modelForBilling) return response.badRequest(res, '所选视频模型不可用');
+        const relayAssets = require('../services/richbestVideoAssets');
+        let privateCopies;
+        if (relayAssets.applies(capability, modelForBilling)) {
+          if ((body.service_type && body.service_type !== 'video') ||
+              (body.ai_config_id && Number(body.ai_config_id) !== capability.config_id)) {
+            return response.badRequest(res, '请使用所选视频模型的计费连接');
+          }
+          if (require('../services/richbestProvider').videoProfile(modelForBilling).omniReference) {
+            policy.resolution ||= capability.limits.resolutions[0];
+            body.resolution = policy.resolution;
+          }
+        }
         try { capabilityService.validateResolution(capability, policy.resolution); }
         catch (error) { return response.badRequest(res, error.message); }
         let aspectRatio = null;
@@ -95,13 +107,18 @@ function routes(db, log) {
           const firstFrame = body.first_frame_url || body.first_frame_local_path || body.image_url;
           const lastFrame = body.last_frame_url || body.last_frame_local_path;
           const shape = [
-            ...(firstFrame ? [{ kind: 'image', role: 'first_frame' }] : []),
-            ...(lastFrame ? [{ kind: 'image', role: 'last_frame' }] : []),
-            ...(Array.isArray(body.reference_image_urls) ? body.reference_image_urls.filter(Boolean).map(() => ({ kind: 'image', role: 'reference_image' })) : []),
-            ...(Array.isArray(body.reference_video_urls) ? body.reference_video_urls.filter(Boolean).map(() => ({ kind: 'video', role: 'reference_video' })) : []),
-            ...((Array.isArray(body.reference_audio_urls) && body.reference_audio_urls.length ? body.reference_audio_urls : [body.voice_reference_url]).filter(Boolean).map(() => ({ kind: 'audio', role: 'reference_audio' }))),
+            ...(firstFrame ? [{ kind: 'image', role: 'first_frame', url: firstFrame }] : []),
+            ...(lastFrame ? [{ kind: 'image', role: 'last_frame', url: lastFrame }] : []),
+            ...(Array.isArray(body.reference_image_urls) ? body.reference_image_urls.filter(Boolean).map(url => ({ kind: 'image', role: 'reference_image', url })) : []),
+            ...(Array.isArray(body.reference_video_urls) ? body.reference_video_urls.filter(Boolean).map(url => ({ kind: 'video', role: 'reference_video', url })) : []),
+            ...((Array.isArray(body.reference_audio_urls) && body.reference_audio_urls.length ? body.reference_audio_urls : [body.voice_reference_url]).filter(Boolean).map(url => ({ kind: 'audio', role: 'reference_audio', url }))),
           ];
-          try { richbest.assertVideoRequestShape({ model: modelForBilling, references: shape, params: body }); }
+          try {
+            richbest.assertVideoRequestShape({ model: modelForBilling, references: shape, params: body });
+            if (relayAssets.applies(configForBilling, modelForBilling)) {
+              privateCopies = relayAssets.preflight(db, configForBilling, tenant?.id, req.auth.id, dramaId, shape);
+            }
+          }
           catch (error) { return response.badRequest(res, error.message); }
         }
         if (happywan.applies(billingTarget.provider, modelForBilling)) {
@@ -176,10 +193,11 @@ function routes(db, log) {
            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, 1, 'processing', ?, ?, ?)`
         ).run(dramaId, storyboardId, req.auth.id, tenant?.id || null, authorization.authorization_id, provider, prompt, model, duration, aspectRatio, resolution, upscaleResolution, targetFps, seed, cameraFixed, watermark, imageUrl, firstFrameUrl, lastFrameUrl, refImagesJson, task.id, now, now);
         const videoGenId = db.prepare('SELECT last_insert_rowid() as id').get().id;
-        if (happywan.applies(billingTarget.provider, modelForBilling)) db.prepare('UPDATE video_generations SET ai_config_id=? WHERE id=?').run(billingTarget.config_id, videoGenId);
+        if (happywan.applies(billingTarget.provider, modelForBilling) || relayAssets.applies(configForBilling, modelForBilling)) db.prepare('UPDATE video_generations SET ai_config_id=? WHERE id=?').run(billingTarget.config_id, videoGenId);
         try {
           if (upscaleResolution) require('../services/videoUpscaleService').reserveForGeneration(db, videoGenId, upscaleResolution);
           if (targetFps) require('../services/videoInterpolationService').reserveForGeneration(db, videoGenId, targetFps);
+          require('../services/richbestVideoRegistration').enqueue(db, videoGenId, authorization.authorization_id, privateCopies);
         } catch (error) {
           videoService.setVideoGenFailed(db, videoGenId, error.message, new Date().toISOString());
           taskService.updateTaskError(db, task.id, error.message);

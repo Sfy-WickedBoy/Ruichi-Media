@@ -1102,6 +1102,14 @@ function resumeProcessingVideoGenerations(db, log) {
     .all();
   const stuckMsg = '服务重启前未持久化厂商任务 ID；原请求快照已保留，请在全能创作中显式重试';
   for (const s of stuck) {
+    // These jobs have not reached the video adapter. Completed registrations
+    // are reused and interrupted creates are reconciled without a second POST.
+    if (require('./richbestVideoRegistration').pending(db, s.id)) {
+      setImmediate(() => processVideoGeneration(db, log, s.id).catch(error => {
+        log.error('Star Proxy asset recovery failed', { videoGenId: s.id, error: error.message });
+      }));
+      continue;
+    }
     const now = new Date().toISOString();
     const omniJob = hasOmniJobs
       ? db.prepare('SELECT request_snapshot_json FROM omni_video_jobs WHERE video_generation_id = ? ORDER BY id DESC LIMIT 1').get(s.id)
@@ -1280,7 +1288,7 @@ function isProviderReachableMediaUrl(value) {
   return /^https?:\/\//i.test(url) && !/localhost|127\.0\.0\.1|\[::1\]/i.test(url);
 }
 
-async function loadOmniReferenceVideoUrls(db, cfg, storageRoot, videoGenId, log) {
+async function loadOmniReferenceVideoUrls(db, cfg, storageRoot, videoGenId, log, privateReferences = false) {
   const omni = db.prepare('SELECT id FROM omni_video_jobs WHERE video_generation_id = ?').get(Number(videoGenId));
   if (!omni) return [];
   const rows = db.prepare(`SELECT j.asset_id, j.alias, j.snapshot_json, a.local_path AS asset_local_path
@@ -1292,6 +1300,10 @@ async function loadOmniReferenceVideoUrls(db, cfg, storageRoot, videoGenId, log)
   for (const row of rows) {
     let snapshot = {};
     try { snapshot = JSON.parse(row.snapshot_json || '{}'); } catch (_) {}
+    if (privateReferences && /^asset:\/\//i.test(snapshot.model_url)) {
+      urls.push(snapshot.model_url);
+      continue;
+    }
     const direct = [snapshot.model_url, snapshot.url].find(isProviderReachableMediaUrl);
     if (direct) { urls.push(String(direct).trim()); continue; }
     const localPath = row.asset_local_path || snapshot.local_path || null;
@@ -1352,6 +1364,17 @@ async function processVideoGeneration(db, log, videoGenId) {
       if (row.task_id) taskService.updateTaskError(db, row.task_id, '未配置视频模型');
       return;
     }
+    const registration = require('./richbestVideoRegistration');
+    const prep = registration.pending(db, row.id);
+    if (prep) {
+      if (row.task_id) taskService.updateTaskStatus(db, row.task_id, 'processing', 2, '正在为当前 Star Proxy 渠道登记私有素材');
+      try {
+        if (!await registration.prepare(db, row, prep, storageLocalPath)) return;
+      } catch (error) {
+        if (!db.prepare("SELECT 1 FROM video_generations WHERE id=? AND status='processing' AND deleted_at IS NULL").get(row.id)) return;
+        throw error;
+      }
+    }
     // 记下真正提交本任务的配置：中转站只允许建任务的同一枚业务 Key 查询/取消任务，
     // 重启续轮询不能按模型名重新解析到另一套配置。
     db.prepare('UPDATE video_generations SET status = ?, ai_config_id = ?, updated_at = ? WHERE id = ?')
@@ -1378,7 +1401,8 @@ async function processVideoGeneration(db, log, videoGenId) {
         happywanFrames = happywan.applies(config.provider, row.model) && requestSnapshot.creation_mode === 'first_last_frame';
         usesArkFrameRoles = requestSnapshot.ark_frame_roles_version === 1;
         referenceImageInputs = loadOmniReferenceImageInputs(db, videoGenId, reference_urls || [], usesArkFrameRoles);
-        referenceVideoUrls = await loadOmniReferenceVideoUrls(db, cfg, storageLocalPath, videoGenId, log);
+        referenceVideoUrls = await loadOmniReferenceVideoUrls(db, cfg, storageLocalPath, videoGenId, log,
+          require('./richbestVideoAssets').applies(config, row.model));
         const audio = db.prepare(`SELECT snapshot_json FROM omni_video_job_assets
           WHERE omni_job_id = ? AND media_type = 'audio' AND send_to_model = 1 ORDER BY ordinal LIMIT 1`).get(omni.id);
         if (audio?.snapshot_json) {

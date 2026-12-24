@@ -44,7 +44,7 @@ test('relay Seedance 2.0 Mini always omits camera_fixed instead of sending true 
   assert.ok(i2v.dropped.includes('camera_fixed'));
 
   const full = richbest.buildVideoBody({ model: 'doubao-seedance-2.0', prompt: 'p', references: [], params: { camera_fixed: true, duration: 4, ratio: '16:9' } });
-  assert.equal(full.body.camera_fixed, true, '仅 mini 模型省略');
+  assert.equal(full.body.camera_fixed, undefined, 'Doubao 2.0 全系列都禁止 camera_fixed');
 });
 
 test('relay video content parts use the documented roles and keep asset references verbatim', () => {
