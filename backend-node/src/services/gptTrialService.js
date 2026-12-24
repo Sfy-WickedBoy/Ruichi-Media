@@ -157,7 +157,8 @@ function onSave(db, actorId, old, next, input) {
   const active = next.is_active !== false && next.is_active !== 0;
   if (active && plan.stopped_at) throw trialError('本次 GPT 试用已结束，不能重新启用');
   if (active === !!old.is_active) return;
-  if (active && input.confirm_trial_cap !== true) throw trialError('启用前请先确认供应商已限制这把 Key 的剩余实扣金额');
+  const platformOnly = input.trial_limit_mode === 'platform_only' && input.accept_supplier_overage === true && input.confirm_trial_cap !== true;
+  if (active && !platformOnly && input.confirm_trial_cap !== true) throw trialError('启用前请先确认供应商已限制这把 Key 的剩余实扣金额');
   const at = now();
   db.prepare('UPDATE gpt_trial_limits SET confirmed_at=?,confirmed_by=? WHERE connection_id=?').run(
     active ? at : null,
@@ -167,10 +168,10 @@ function onSave(db, actorId, old, next, input) {
   billing().audit(
     db,
     actorId,
-    active ? 'billing.gpt.trial.confirm' : 'billing.gpt.trial.pause',
+    active ? (platformOnly ? 'billing.gpt.trial.platform_limit' : 'billing.gpt.trial.confirm') : 'billing.gpt.trial.pause',
     'provider_connection',
     old.id,
-    { limit_micro: plan.limit_micro, remaining_credits: view(db, old.id).remaining_credits }
+    { ...(active ? { supplier_cap_confirmed: !platformOnly } : {}), limit_micro: plan.limit_micro, remaining_credits: view(db, old.id).remaining_credits }
   );
 }
 

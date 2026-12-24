@@ -1632,3 +1632,17 @@ test('GPT trial rechecks internal attribution after staging and accounts for ove
   assert.equal((await view()).trial.stopped, true);
   assert.equal(calls.filter(c => c.method === 'POST').length, 1);
 });
+
+test('GPT trial allows explicit platform-only limits and records the missing supplier cap', async t => {
+  const { stage, patch, view, f, calls } = await stageTrial(t);
+  await stage();
+  await patch({ is_active: true, trial_limit_mode: 'platform_only' }, 400);
+  await patch({ is_active: true, trial_limit_mode: 'platform_only', accept_supplier_overage: true });
+  await f.restart();
+  assert.equal((await view()).is_active, true);
+  const audit = f.db.prepare("SELECT detail_json FROM billing_audit_logs WHERE action='billing.gpt.trial.platform_limit'").get();
+  assert.equal(JSON.parse(audit.detail_json).supplier_cap_confirmed, false);
+  await patch({ is_active: false });
+  await patch({ is_active: true }, 400);
+  assert.equal(calls.length, 0);
+});
