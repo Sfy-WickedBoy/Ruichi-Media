@@ -23,9 +23,12 @@ for (const model of ['vega-1.0-lite', 'vega-1.0-pro', 'vega-1.0-pro-fast', 'vega
   });
 }
 
-test('existing Seedance request behavior remains unchanged', () => {
-  const body = relay.buildVideoBody({ model: 'doubao-seedance-2.0', prompt: 'sea', params: { watermark: false, camera_fixed: false, duration: 4 } }).body;
-  assert.equal(body.task_type, 't2v');
-  assert.equal(body.watermark, false);
-  assert.equal(body.camera_fixed, false);
+test('Seedance 2.0 preserves task type and watermark but only Doubao forbids the camera flag', () => {
+  for (const model of ['doubao-seedance-2.0', 'doubao-seedance-2.0-fast', 'dreamina-seedance-2.0']) {
+    const { body } = relay.buildVideoBody({ model, prompt: 'sea', params: { watermark: false, camera_fixed: false, duration: 4 } });
+    assert.equal(body.task_type, 't2v');
+    assert.equal(body.watermark, false);
+    if (model.startsWith('doubao-')) assert.ok(!Object.hasOwn(body, 'camera_fixed'));
+    else assert.equal(body.camera_fixed, false);
+  }
 });
