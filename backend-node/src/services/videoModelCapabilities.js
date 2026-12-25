@@ -61,10 +61,11 @@ function list(db, options = {}) {
 // request adapter. Keep unsupported modes on their explicit fallback paths.
 function seedance25Limits(model) {
   const name = String(model || '');
-  if (!/seedance[-_]?2[-_]?5|2[-_]?5[-_]?260628/i.test(name)
+  const standard26 = /^doubao-seedance-2-6(?:-\d{6})?$/.test(name);
+  if (!standard26 && !/seedance[-_]?2[-_]?5|2[-_]?5[-_]?260628/i.test(name)
     && !/seedance[-_.]?2[-_.]?[56][-_.]?flash(?=$|[-_.])/i.test(name)) return {};
   const rules = require('./seedanceInputValidation').rulesForModel(model) || { image: 30, video: 10, audio: 10 };
-  return { duration: { min: 4, max: 30, step: 1 }, image_reference: { max: rules.image }, video_reference: { max: rules.video }, audio_reference: { max: rules.audio }, total_reference: { max: rules.image + rules.video + rules.audio }, resolutions: /seedance[-_.]?2[-_.]?6[-_.]?flash/i.test(name) ? ['480p', '720p', '1080p'] : ['480p', '720p'] };
+  return { duration: { min: 4, max: 30, step: 1 }, image_reference: { max: rules.image }, video_reference: { max: rules.video }, audio_reference: { max: rules.audio }, total_reference: { max: rules.image + rules.video + rules.audio }, resolutions: standard26 ? ['720p', '1080p', '4k'] : /seedance[-_.]?2[-_.]?6[-_.]?flash/i.test(name) ? ['480p', '720p', '1080p'] : ['480p', '720p'] };
 }
 
 function seedance20FastLimits(model) {

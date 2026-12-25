@@ -4,7 +4,7 @@
 // Only the six Doubao aliases use this contract. Dreamina and direct Ark retain
 // their original asset resolution paths.
 function isDoubaoAlias(model) {
-  return /^doubao-seedance-(?:2\.0(?:-fast|-mini)?|2\.5(?:-flash)?|2\.6)$/.test(model);
+  return /^doubao-seedance-(?:2\.0(?:-fast|-mini)?|2\.5(?:-flash)?|2\.6(?:-flash)?)$/.test(model);
 }
 
 function applies(config, model) {

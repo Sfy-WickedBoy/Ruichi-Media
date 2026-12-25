@@ -649,7 +649,7 @@ function normalizeVolcengineDuration(modelName, durationNum) {
   const d = Number(durationNum);
   const safe = Number.isFinite(d) && d > 0 ? Math.round(d) : 5;
 
-  if (/seedance[-_]?2[-_]?5|2[-_]?5[-_]?260628|seedance[-_.]?2[-_.]?6[-_.]?flash(?=$|[-_.])/.test(m)) {
+  if (/seedance[-_]?2[-_]?5|2[-_]?5[-_]?260628|seedance[-_.]?2[-_.]?6(?:[-_.]?flash)?(?=$|[-_.])/.test(m)) {
     return Math.min(30, Math.max(4, safe));
   }
   if (isSeedance2FamilyModel(m)) {
@@ -711,7 +711,7 @@ async function callVolcengineOmniVideoApi(config, log, opts) {
   const model = getModelFromConfig(config, preferredModel);
   const finalModel = normalizeVolcModel(model);
   const usesArkFrameRoles = opts.ark_frame_roles === true;
-  const isLongSeedance = /seedance[-_]?2[-_]?5|2[-_]?5[-_]?260628|seedance[-_.]?2[-_.]?6[-_.]?flash(?=$|[-_.])/i.test(finalModel);
+  const isLongSeedance = /seedance[-_]?2[-_]?5|2[-_]?5[-_]?260628|seedance[-_.]?2[-_.]?6(?:[-_.]?flash)?(?=$|[-_.])/i.test(finalModel);
   const referenceRules = require('./seedanceInputValidation').rulesForModel(finalModel);
   const isSeedanceFlash = /seedance[-_.]?2[-_.]?[56][-_.]?flash(?=$|[-_.])/i.test(finalModel);
   const ratio = requireVolcengineVideoRatio(usesArkFrameRoles && isLongSeedance ? 'adaptive' : aspect_ratio);

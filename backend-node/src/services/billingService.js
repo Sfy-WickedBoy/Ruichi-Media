@@ -253,14 +253,14 @@ function quote(db, user, input) {
   // 4K is a newly selectable native Seedance 2.5 output. Older published
   // price books must not silently reuse their 480p/720p fallback rate.
   if (serviceType === 'video'
-    && /^doubao-seedance-2-5(?:-\d{6})?$/.test(input.provider_model || model)
+    && /^doubao-seedance-2-[56](?:-\d{6})?$/.test(input.provider_model || model)
     && String(pricingContext.resolution || '').toLowerCase() === '4k') {
     pricingContext = { ...pricingContext, resolution: '4k' };
     const conditions = parseConditions(byMeter.get('output_token')?.conditions_json);
     const matching4k = (Array.isArray(conditions.rates) ? conditions.rates : []).some(rate => rate.when?.resolution === '4k'
       && typeof rate.when?.has_video_input === 'boolean'
       && Object.entries(rate.when).every(([key, value]) => pricingContext[key] === value));
-    if (!matching4k) throw new Error('Seedance 2.5 的 4K 价目缺失，请先同步并发布对应素材条件的 4K 价格');
+    if (!matching4k) throw new Error('Seedance ' + ((input.provider_model || model).includes('2-6') ? '2.6' : '2.5') + ' 的 4K 价目缺失，请先同步并发布对应素材条件的 4K 价格');
   }
   if (serviceType === 'video' && happywan.applies(input.provider, input.provider_model || model)) {
     if (!byMeter.has('second') || Object.keys(usage).some(meter => meter !== 'second')) throw new Error('HappyWan 请先发布按秒计费的模型价目');

@@ -86,7 +86,7 @@ function buildAuthorizationUsage(meters, billingSettings, duration, options = {}
 }
 
 function maxDurationForModel(model) {
-  return /seedance[-_]?2[-_]?5|2[-_]?5[-_]?260628|seedance[-_.]?2[-_.]?6[-_.]?flash(?=$|[-_.])/i.test(String(model || '')) ? 30 : 15;
+  return /seedance[-_]?2[-_]?5|2[-_]?5[-_]?260628|seedance[-_.]?2[-_.]?6(?:[-_.]?flash)?(?=$|[-_.])/i.test(String(model || '')) ? 30 : 15;
 }
 
 function quote(db, body, payer) {
@@ -97,7 +97,7 @@ function quote(db, body, payer) {
   const tenantOptions = tenantId ? { tenant_id: tenantId } : {};
   const capability = capabilityService.resolve(db, model, [], tenantOptions);
   if (!capability.model || capability.model !== model) throw new Error('所选视频模型不可用');
-  if (capability.provider === 'richbest' && require('./richbestProvider').videoProfile(model).omniReference) {
+  if (model === 'doubao-seedance-2-6-261215' || (capability.provider === 'richbest' && require('./richbestProvider').videoProfile(model).omniReference)) {
     body = { ...body, resolution: body.resolution || capability.limits.resolutions[0] };
   }
   capabilityService.validateResolution(capability, body.resolution || '480p');
@@ -188,7 +188,7 @@ function create(db, log, body, billingUser, savedVoices = null, savedResolutions
     throw new Error('所选视频模型不可用，请重新选择渠道和模型');
   }
   const relayProfile = capability.provider === 'richbest' ? require('./richbestProvider').videoProfile(capability.model) : null;
-  if (relayProfile?.omniReference && !body.resolution) body.resolution = capability.limits.resolutions[0];
+  if ((relayProfile?.omniReference || capability.model === 'doubao-seedance-2-6-261215') && !body.resolution) body.resolution = capability.limits.resolutions[0];
   // Only background recovery receives the limits under which the job was admitted.
   const resolutionCapability = Array.isArray(savedResolutions) && capability.model === body.model
     ? { ...capability, limits: { ...capability.limits, resolutions: savedResolutions } }

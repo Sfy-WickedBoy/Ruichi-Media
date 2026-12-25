@@ -14,7 +14,7 @@ const { setTimeout: pause } = require('node:timers/promises');
 const { modelCatalogFixture } = require('./helpers/modelCatalogFixture');
 
 const model = 'doubao-seedance-2.6';
-const flash = 'doubao-seedance-2.5-flash';
+
 async function waitFor(read, timeout = 10000) {
   const start = Date.now();
   while (Date.now() - start < timeout) {
@@ -26,7 +26,7 @@ async function waitFor(read, timeout = 10000) {
 }
 
 // Full authenticated project requests, isolated SQLite, no supplier network.
-test('Star Proxy Seedance HTTP admission, channel copies and persisted failure recovery', { timeout: 60000 }, async t => {
+for (const flash of ['doubao-seedance-2.5-flash', 'doubao-seedance-2.6-flash']) test(flash + ' Star Proxy Seedance HTTP admission, channel copies and persisted failure recovery', { timeout: 60000 }, async t => {
   const host = 'api.richbest.cn';
   const f = await modelCatalogFixture();
   t.after(() => f.close());
@@ -166,9 +166,13 @@ test('Star Proxy Seedance HTTP admission, channel copies and persisted failure r
   assert.equal(calls[0].body.duration, 24);
   assert.equal(calls[0].body.resolution, '720p');
   assert.equal(calls[0].body.omni_reference_task_type, 'auto');
-  const classic = await submit(user, { model: flash, seed: 17, camera_fixed: true });
+  const resolution = flash.includes('2.6') ? '1080p' : '720p';
+  const classic = await submit(user, { model: flash, resolution, duration: 30, seed: 17, camera_fixed: true });
   await failed(classic);
   assert.equal(calls.length, 2);
+  assert.equal(calls[1].body.model, flash);
+  assert.equal(calls[1].body.duration, 30);
+  assert.equal(calls[1].body.resolution, resolution);
   for (const { body, key } of calls) {
     assert.ok(key);
     assert.ok(body.safety_identifier && body.safety_identifier !== 'caller-controlled');

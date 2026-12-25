@@ -12,7 +12,7 @@ const BILLING_VERSION = '2022-01-01';
 const POINTS_PER_CNY = 100;
 const MICRO_PER_POINT = 10000;
 const LOCK_MS = 10 * 60 * 1000;
-const MAPPING_RULE_VERSION = 'verified-platform-models-v12-coze22';
+const MAPPING_RULE_VERSION = 'verified-platform-models-v13-seedance26';
 
 function now() { return new Date().toISOString(); }
 function parse(value, fallback = {}) { try { return value ? JSON.parse(value) : fallback; } catch (_) { return fallback; } }
@@ -595,16 +595,16 @@ function verifiedMultiChargeSpecs(item, groups) {
     specs = [compoundSpec(groups, 'output_token', 'VerifiedVideoAudioRates', [chargeIn(groups, 'ToVSilentCompletion'), chargeIn(groups, 'ToVCompletion')], [
       { id: 'silent_video', when: { has_audio: false } }, { id: 'audio_video', when: { has_audio: true } },
     ], 'silent_video')];
-  } else if (['doubao-seedance-2-0', 'doubao-seedance-2-0-fast', 'doubao-seedance-2-0-mini', 'doubao-seedance-2-5', 'doubao-seedance-2-5-flash', 'doubao-seedance-2-6-flash'].includes(model)) {
+  } else if (['doubao-seedance-2-0', 'doubao-seedance-2-0-fast', 'doubao-seedance-2-0-mini', 'doubao-seedance-2-5', 'doubao-seedance-2-5-flash', 'doubao-seedance-2-6', 'doubao-seedance-2-6-flash'].includes(model)) {
     serviceTypes = ['video'];
     const types = ['V2VCompletion', 'NV2VCompletion'];
     const rates = [{ id: 'with_video_input', when: { has_video_input: true } }, { id: 'no_video_input', when: { has_video_input: false } }];
-    if (['doubao-seedance-2-0', 'doubao-seedance-2-5', 'doubao-seedance-2-6-flash'].includes(model)) {
+    if (['doubao-seedance-2-0', 'doubao-seedance-2-5', 'doubao-seedance-2-6', 'doubao-seedance-2-6-flash'].includes(model)) {
       types.unshift('NV2V1080Completion'); types.unshift('V2V1080Completion');
       rates.unshift({ id: 'no_video_input_1080p', when: { has_video_input: false, resolution: '1080p' } });
       rates.unshift({ id: 'with_video_input_1080p', when: { has_video_input: true, resolution: '1080p' } });
     }
-    if (model === 'doubao-seedance-2-0' || (model === 'doubao-seedance-2-5'
+    if (model === 'doubao-seedance-2-0' || model === 'doubao-seedance-2-6' || (model === 'doubao-seedance-2-5'
       && (chargeIn(groups, 'V2V4KCompletion') || chargeIn(groups, 'NV2V4KCompletion')))) {
       types.unshift('NV2V4KCompletion'); types.unshift('V2V4KCompletion');
       rates.unshift({ id: 'no_video_input_4k', when: { has_video_input: false, resolution: '4k' } });
@@ -723,6 +723,37 @@ function relayCandidateRows(db, fetched, syncId, at) {
   return [...rows, ...relayMissingConfiguredModelRows(fetched.items, configs)];
 }
 
+// Explicit onboarding only. Keep a missing relay price unmapped in ordinary syncs.
+function useArkFlashListPrice(db, fetched, rows, sourceId) {
+  const alias = 'doubao-seedance-2.6-flash';
+  const family = 'doubao-seedance-2-6-flash';
+  const entries = fetched.items.filter(item => item.id === alias);
+  const targets = rows.filter(row => row.provider_model === alias);
+  const entry = entries[0];
+  const target = targets[0];
+  if (entries.length !== 1 || entry.modality !== 'video' || entry.currency !== 'CNY'
+      || entry.configured !== false || !Array.isArray(entry.prices) || entry.prices.length
+      || targets.length !== 1 || target.billing_key !== alias || target.charge_type !== 'NotConfigured'
+      || activeItem(db, 'video', alias, 'output_token')) throw new Error('仅可为已导入且尚未定价的中转 2.6 Flash 引用火山价目');
+  const source = db.prepare(`SELECT raw_response_json FROM provider_price_syncs
+    WHERE id=? AND provider='volcengine' AND status='completed' AND fetched_at>=?`)
+    .get(sourceId, new Date(Date.now() - 24 * 3600000).toISOString());
+  const matches = parse(source?.raw_response_json, []).filter(item => item.FoundationModelName === family);
+  const spec = matches.length === 1 && buildCandidateRows(db, matches[0]).find(row =>
+    row.billing_key === family + '-261215' && row.mapping_status === 'mapped' && row.meter === 'output_token');
+  if (!spec || spec.unit_size !== 1000000) throw new Error('请先同步最近一天内完整的火山 2.6 Flash 价格');
+  const conditions = JSON.parse(spec.new_conditions_json);
+  if (conditions.rates.length !== 4 || conditions.rates.some(r => !(r.unit_price_points > 0))) throw new Error('火山 Flash 分档价格不完整');
+  Object.assign(target, {
+    service_type: 'video', meter: spec.meter, unit_size: spec.unit_size, unit_code: spec.unit_code,
+    charge_type: 'ArkFlashListPrice', new_unit_price_micro: spec.new_unit_price_micro,
+    mapping_status: 'mapped', error_summary: null, conditions_changed: 1,
+    new_conditions_json: json({ ...conditions, provider_connection_id: fetched.connectionId,
+      upstream_model: family, upstream_activation_sync_id: sourceId }),
+    raw_item_json: json({ relay: entry, upstream_activation_sync_id: sourceId, source: JSON.parse(spec.raw_item_json) }),
+  });
+}
+
 async function sync(db, actorId, options = {}) {
   const provider = String(options.provider || PROVIDER).trim().toLowerCase() || PROVIDER;
   const relay = isRelay(provider);
@@ -745,6 +776,7 @@ async function sync(db, actorId, options = {}) {
       fetched = await pricing.fetchPricing(db, options);
       clean = sanitize(fetched.items);
       rows = relayCandidateRows(db, fetched, id, at);
+      if (options.seedance26FlashArkSyncId) useArkFlashListPrice(db, fetched, rows, options.seedance26FlashArkSyncId);
     } else {
       fetched = await fetchAllActivations(credential, options);
       clean = sanitize(fetched.items);
@@ -753,7 +785,7 @@ async function sync(db, actorId, options = {}) {
     db.prepare('UPDATE provider_price_syncs SET source_config_id=? WHERE id=? AND source_config_id IS NULL').run(fetched.configId || null, id);
     const currentPrice = db.prepare('SELECT id,unit_price_micro,is_free,conditions_json FROM billing_price_book_items WHERE id=?');
     const baseline = rows.map(row => row.current_price_book_item_id ? currentPrice.get(row.current_price_book_item_id) : null);
-    const rules = relay ? `relay-pricing-v5-seedream:${fetched.configId}:${fetched.connectionId || 0}:${fetched.month}:${fetched.discountBps}` : MAPPING_RULE_VERSION;
+    const rules = relay ? `relay-pricing-v5-seedream:${fetched.configId}:${fetched.connectionId || 0}:${fetched.month}:${fetched.discountBps}` + (options.seedance26FlashArkSyncId ? ':ark-flash:' + options.seedance26FlashArkSyncId : '') : MAPPING_RULE_VERSION;
     const responseHash = sha256(`${JSON.stringify(stable(clean))}|${rules}|${JSON.stringify(pricingConfigurations(db, provider, fetched.connectionId))}|${JSON.stringify(stable(baseline))}`);
     const existing = db.prepare(`SELECT id FROM provider_price_syncs WHERE provider=? AND response_hash=? AND status='completed' AND id<>? LIMIT 1`).get(provider, responseHash, id);
     if (existing) {
@@ -923,6 +955,11 @@ function createDraft(db, actorId, syncId) {
         if(meters)db.prepare(`DELETE FROM billing_price_book_items WHERE price_book_id=? AND service_type=? AND model=? AND meter NOT IN (${meters.map(()=>'?').join(',')})`).run(draftId,candidate.service_type,candidate.billing_key,...meters);
       }
       Object.assign(conditions, { provider, currency: 'CNY', unit_size: candidate.unit_size, source: meta.source, source_sync_id: syncId, verified_on: at.slice(0, 10), provider_model: candidate.provider_model, provider_charge_type: candidate.charge_type, pricing_note: meta.note });
+      if (provider === RELAY_PROVIDER && candidate.charge_type === 'ArkFlashListPrice') {
+        if (existing) throw new Error('中转 Flash 已定价，请刷新后重试');
+        conditions.source = 'volcengine_original_price';
+        conditions.pricing_note = '按火山方舟 2.6 Flash 同步原价计费，不使用中转折扣';
+      }
       if (existing) db.prepare('UPDATE billing_price_book_items SET unit_price_micro=?,conditions_json=?,updated_at=? WHERE id=?').run(candidate.new_unit_price_micro, json(conditions), at, existing.id);
       else db.prepare(`INSERT INTO billing_price_book_items(price_book_id,service_type,model,meter,unit_price_micro,is_free,conditions_json,created_at,updated_at) VALUES (?,?,?,?,?,0,?,?,?)`).run(draftId, candidate.service_type, candidate.billing_key, candidate.meter, candidate.new_unit_price_micro, json(conditions), at, at);
     }

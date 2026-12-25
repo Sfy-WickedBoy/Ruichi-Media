@@ -193,6 +193,7 @@ module.exports = function adminRoutes(db, log = console, cfg = {}) {
       if (!requested) return response.badRequest(res, '不支持的价目来源');
       try { response.success(res, await providerPrices.sync(db, req.auth.id, {
         triggerType: 'manual', provider: requested, providerConnectionId: req.body?.provider_connection_id,
+        seedance26FlashArkSyncId: req.body?.seedance26_flash_ark_sync_id,
       })); }
       catch (error) {
         if (!error.publicCode) return response.badRequest(res, error.message);

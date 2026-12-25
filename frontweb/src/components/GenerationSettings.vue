@@ -46,7 +46,7 @@ const videoModelOptions = computed(() => videoModels.value.map((item) => ({ labe
 const defaultResolutionOptions = [{ label: '480p', value: '480p' }, { label: '720p', value: '720p' }, { label: '1080p', value: '1080p' }]
 const allResolutionOptions = [...defaultResolutionOptions, { label: '4K', value: '4k' }]
 function modelKey(model) { return String(model || '').trim().toLowerCase() }
-function isSeedance25Model(model) { return /seedance[-_]?2[-_]?5|2[-_]?5[-_]?260628|seedance[-_.]?2[-_.]?6[-_.]?flash(?=$|[-_.])/i.test(modelKey(model)) }
+function isSeedance25Model(model) { return /seedance[-_]?2[-_]?5|2[-_]?5[-_]?260628|seedance[-_.]?2[-_.]?6(?:[-_.]?flash)?(?=$|[-_.])/i.test(modelKey(model)) }
 const selectedVideoCapability = computed(() => videoModels.value.find((item) => modelKey(item.model) === modelKey(value.value.video_model)) || null)
 const modelMaxDuration = computed(() => {
   const configured = Number(selectedVideoCapability.value?.limits?.duration?.max)

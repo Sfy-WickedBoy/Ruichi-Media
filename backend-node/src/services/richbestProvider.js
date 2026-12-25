@@ -178,14 +178,14 @@ function videoProfile(model) {
       defaults: { resolution: lite ? '480p' : '720p', ratio: '16:9', duration: 4 },
     };
   }
-  if (name === 'doubao-seedance-2.6' || name === 'doubao-seedance-2.5-flash') {
+  if (name === 'doubao-seedance-2.6' || name === 'doubao-seedance-2.6-flash' || name === 'doubao-seedance-2.5-flash') {
     const flash = name.endsWith('-flash');
     return {
       ...SEEDANCE_PROFILE, omniReference: true,
       fields: ['duration', 'resolution', 'ratio', 'generate_audio', 'watermark',
         'return_last_frame', 'service_tier', 'execution_expires_after'],
       maxImages: flash ? 10 : 30, maxVideos: flash ? 5 : 10, maxAudios: flash ? 5 : 10,
-      resolutions: flash ? ['480p', '720p'] : ['720p', '1080p', '4k'],
+      resolutions: name === 'doubao-seedance-2.6-flash' ? ['480p', '720p', '1080p'] : flash ? ['480p', '720p'] : ['720p', '1080p', '4k'],
       durationMax: 30,
     };
   }

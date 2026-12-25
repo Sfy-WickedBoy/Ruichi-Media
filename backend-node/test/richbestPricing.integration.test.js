@@ -401,3 +401,44 @@ test('admin price routes take the source from the URL and keep the two sources a
     await f.close();
   }
 });
+
+test('relay Flash onboarding only imports an explicit verified Ark sync for a missing price', async t => {
+  const f = await modelCatalogFixture();
+  t.after(() => f.close());
+  const model = 'doubao-seedance-2.6-flash';
+  const family = 'doubao-seedance-2-6-flash';
+  const cookie = (await f.request('POST','/auth/login',{ username: f.admin.username,password:'fixture-password' })).cookie;
+  for (const [provider, name] of [['richbest',model],['volcengine',family+'-261215']]) {
+    aiConfigs.createConfig(f.db, f.log, { provider, name, service_type:'video', model:[name], default_model:name,
+      api_key:'fixture-only', base_url:'https://api.richbest.cn/v1', is_default:provider==='richbest' });
+  }
+  const at = new Date().toISOString();
+  const ChargeItems = ['V2VCompletion','NV2VCompletion','V2V1080Completion','NV2V1080Completion']
+    .map((Type,i)=>({Type,Price:(i+1)/100,UnitCode:'千tokens'}));
+  f.db.prepare(`INSERT INTO provider_price_syncs(id,provider,status,trigger_type,created_at,updated_at,fetched_at,raw_response_json)
+    VALUES('ark26','volcengine','completed','manual',?,?,?,?)`).run(at,at,at,JSON.stringify([{FoundationModelName:family,MultiChargeItems:[{ChargeItems}]}]));
+  const original = global.fetch;
+  t.after(()=>{global.fetch=original;});
+  global.fetch = async (url, init) => {
+    if (String(url).startsWith('http://127.0.0.1:')) return original(url,init);
+    assert.equal(String(url),'https://api.richbest.cn/v1/pricing');
+    return new Response(JSON.stringify({currency:'CNY',data:[{id:model,modality:'video',currency:'CNY',configured:false,prices:[]}]}));
+  };
+  const call = async (method,path,body) => {
+    const r=await f.request(method,'/admin/'+path,body,cookie);
+    assert.ok([200,201].includes(r.status),JSON.stringify(r.body.error));
+    return r.body.data;
+  };
+  const route='provider-prices/richbest/sync';
+  assert.equal((await call('POST',route,{})).candidates[0].mapping_status,'unmapped');
+  const sync=await call('POST',route,{seedance26_flash_ark_sync_id:'ark26'});
+  const c=sync.candidates[0];
+  assert.equal(c.billing_key,model);
+  assert.equal(c.mapping_status,'mapped');
+  const path='provider-price-syncs/'+sync.id;
+  await call('PATCH',path+'/candidates/'+c.id,{review_status:'accepted'});
+  const draft=await call('POST',path+'/create-draft',{});
+  assert.equal(draft.items[0].conditions_json.source,'volcengine_original_price');
+  assert.equal(draft.items[0].conditions_json.rates.length,4);
+  assert.equal(draft.items[0].conditions_json.upstream_activation_sync_id,'ark26');
+});

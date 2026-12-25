@@ -1,7 +1,7 @@
 const FALLBACK_LIMITS = Object.freeze({ total: 15, image: 9, video: 3, audio: 3 })
 
 export function isSeedanceOmniReferenceModel(model) {
-  return /seedance[-_]?2[-_]?(?:0|5)/i.test(String(model || ''))
+  return /seedance[-_]?2[-_.]?(?:0|5|6)/i.test(String(model || ''))
 }
 
 export function materialLimits(capability) {
