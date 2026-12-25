@@ -595,11 +595,11 @@ function verifiedMultiChargeSpecs(item, groups) {
     specs = [compoundSpec(groups, 'output_token', 'VerifiedVideoAudioRates', [chargeIn(groups, 'ToVSilentCompletion'), chargeIn(groups, 'ToVCompletion')], [
       { id: 'silent_video', when: { has_audio: false } }, { id: 'audio_video', when: { has_audio: true } },
     ], 'silent_video')];
-  } else if (['doubao-seedance-2-0', 'doubao-seedance-2-0-fast', 'doubao-seedance-2-0-mini', 'doubao-seedance-2-5', 'doubao-seedance-2-5-flash'].includes(model)) {
+  } else if (['doubao-seedance-2-0', 'doubao-seedance-2-0-fast', 'doubao-seedance-2-0-mini', 'doubao-seedance-2-5', 'doubao-seedance-2-5-flash', 'doubao-seedance-2-6-flash'].includes(model)) {
     serviceTypes = ['video'];
     const types = ['V2VCompletion', 'NV2VCompletion'];
     const rates = [{ id: 'with_video_input', when: { has_video_input: true } }, { id: 'no_video_input', when: { has_video_input: false } }];
-    if (['doubao-seedance-2-0', 'doubao-seedance-2-5'].includes(model)) {
+    if (['doubao-seedance-2-0', 'doubao-seedance-2-5', 'doubao-seedance-2-6-flash'].includes(model)) {
       types.unshift('NV2V1080Completion'); types.unshift('V2V1080Completion');
       rates.unshift({ id: 'no_video_input_1080p', when: { has_video_input: false, resolution: '1080p' } });
       rates.unshift({ id: 'with_video_input_1080p', when: { has_video_input: true, resolution: '1080p' } });

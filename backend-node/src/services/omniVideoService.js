@@ -86,7 +86,7 @@ function buildAuthorizationUsage(meters, billingSettings, duration, options = {}
 }
 
 function maxDurationForModel(model) {
-  return /seedance[-_]?2[-_]?5|2[-_]?5[-_]?260628/i.test(String(model || '')) ? 30 : 15;
+  return /seedance[-_]?2[-_]?5|2[-_]?5[-_]?260628|seedance[-_.]?2[-_.]?6[-_.]?flash(?=$|[-_.])/i.test(String(model || '')) ? 30 : 15;
 }
 
 function quote(db, body, payer) {

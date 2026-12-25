@@ -62,9 +62,9 @@ function list(db, options = {}) {
 function seedance25Limits(model) {
   const name = String(model || '');
   if (!/seedance[-_]?2[-_]?5|2[-_]?5[-_]?260628/i.test(name)
-    && !/seedance[-_.]?2[-_.]?5[-_.]?flash(?=$|[-_.])/i.test(name)) return {};
+    && !/seedance[-_.]?2[-_.]?[56][-_.]?flash(?=$|[-_.])/i.test(name)) return {};
   const rules = require('./seedanceInputValidation').rulesForModel(model) || { image: 30, video: 10, audio: 10 };
-  return { duration: { min: 4, max: 30, step: 1 }, image_reference: { max: rules.image }, video_reference: { max: rules.video }, audio_reference: { max: rules.audio }, total_reference: { max: rules.image + rules.video + rules.audio }, resolutions: ['480p', '720p'] };
+  return { duration: { min: 4, max: 30, step: 1 }, image_reference: { max: rules.image }, video_reference: { max: rules.video }, audio_reference: { max: rules.audio }, total_reference: { max: rules.image + rules.video + rules.audio }, resolutions: /seedance[-_.]?2[-_.]?6[-_.]?flash/i.test(name) ? ['480p', '720p', '1080p'] : ['480p', '720p'] };
 }
 
 function seedance20FastLimits(model) {
@@ -122,7 +122,7 @@ function modelLimits(settings, declared, model, config = null) {
     ...configuredModelLimits(settings, model),
   };
   const isMini = /seedance[-_.]?2[-_.]?0[-_.]?mini(?=$|[-_.])/i.test(String(model || '').trim());
-  const isFlash = /seedance[-_.]?2[-_.]?5[-_.]?flash(?=$|[-_.])/i.test(String(model || ''));
+  const isFlash = /seedance[-_.]?2[-_.]?[56][-_.]?flash(?=$|[-_.])/i.test(String(model || ''));
   if (isFlash) {
     const defaults = seedance25Limits(model);
     for (const key of ['image_reference', 'video_reference', 'audio_reference', 'total_reference']) {
@@ -134,8 +134,9 @@ function modelLimits(settings, declared, model, config = null) {
     const configured = Array.isArray(limits.resolutions)
       ? limits.resolutions.map((value) => String(value).trim().toLowerCase())
       : [];
-    const available = SEEDANCE20_FAST_MINI_RESOLUTIONS.filter((resolution) => configured.includes(resolution));
-    limits.resolutions = available.length ? available : [...SEEDANCE20_FAST_MINI_RESOLUTIONS];
+    const supported = isFlash ? seedance25Limits(model).resolutions : SEEDANCE20_FAST_MINI_RESOLUTIONS;
+    const available = supported.filter((resolution) => configured.includes(resolution));
+    limits.resolutions = available.length ? available : [...supported];
   }
   if (Array.isArray(limits.aspect_ratios) && limits.aspect_ratios.length) return limits;
   return usesVolcengineApi
