@@ -275,6 +275,14 @@ module.exports = function adminRoutes(db, log = console, cfg = {}) {
     },
     mediaArchives: (req, res) => response.success(res, operations.listArchives(db, req.query)),
     lasJobs: (req, res) => response.success(res, operations.listLas(db, req.query)),
+    copyRichbestAssets: guarded((req,res) => {
+      const service = require('../services/richbestCopyService');
+      const batch = service.create(db,req.auth.id,confirmed(req));
+      service.dispatch(db,log,cfg);
+      response.created(res,batch);
+    }),
+    richbestCopyStatus: guarded((req,res) => response.success(res,
+      require('../services/richbestCopyService').view(db,req.params.key))),
     richbestRebindCandidates: guarded((req, res) => response.success(res, richbestRebind.listCandidates(db, req.query))),
     richbestRebindRun: (req, res) => {
       const run = richbestRebind.view(db, req.params.id);

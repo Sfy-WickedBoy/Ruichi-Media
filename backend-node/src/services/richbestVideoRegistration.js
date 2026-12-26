@@ -110,9 +110,9 @@ function save(db, copy, state, fields = {}) {
       copy.source_binding_id, copy.source_fingerprint, copy.scope_hash, copy.remote_name);
 }
 
-async function register(db, root, row, job, entry) {
+async function register(db, root, row, job, entry, approvedCopy) {
   const guard = () => {
-    const target = current(db, row, job);
+    const target = approvedCopy ? approvedCopy() : current(db, row, job);
     sourceRow(db, row, entry);
     return target;
   };
@@ -204,4 +204,10 @@ async function prepare(db, row, job, root) {
     WHERE generation_id=? AND state='preparing'`).run(now(), row.id).changes === 1;
 }
 
-module.exports = { scopeHash, lookup, pending, enqueue, prepare };
+// Pure material registration. No generation, reservation or change to the original binding.
+function copyApprovedAsset(db, root, item, guard) {
+  return register(db, root, {tenant_id:item.tenant_id,owner_user_id:item.owner_id},
+    {scope_hash:item.scope_hash}, {id:item.binding_id,fingerprint:item.fingerprint}, guard);
+}
+
+module.exports = { copyApprovedAsset, scopeHash, lookup, pending, enqueue, prepare };
