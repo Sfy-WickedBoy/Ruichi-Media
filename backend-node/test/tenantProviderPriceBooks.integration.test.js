@@ -189,3 +189,27 @@ test('回滚留在被回滚价目自己的供应商上，不再接回火山系�
     assert.match(rolled.name, /瑞池中转回滚价目/, '名称跟着供应商走');
   } finally { teardown(dbPath); }
 });
+
+test('opt-in relay prices preserve video input tiers and fall back for missing meters', () => {
+  const { db, dbPath } = setup();
+  try {
+    const group = tenants.writeTenant(db, 1, {name:'price alias'});
+    const user = auth.createUser(db, {username:'price-alias-user',password:'user123456'},1);
+    tenants.setMember(db,group.id,user.id);
+    const item = (model, points, when) => ({service_type:'video',model,meter:'output_token',unit_price:points,
+      conditions_json:{unit_size:1000000,default_rate_id:'v',rates:[{id:'v',when,unit_price_points:points,unit_size:1000000}]}});
+    const prior = book(db,'before','volcengine',[item('before',420,{has_video_input:true})]);
+    const relay = book(db,'after','richbest',[item('after',560,{has_video_input:true,resolution:'720p'})]);
+    for (const [provider,id] of [['volcengine',prior],['richbest',relay]]) {
+      db.prepare("INSERT INTO tenant_provider_price_book_bindings(tenant_id,provider,price_book_id,active_at,updated_at) VALUES(?,?,?,datetime('now'),datetime('now'))").run(group.id,provider,id);
+    }
+    const quote = () => billing.quote(db,user,{service_type:'video',model:'after',provider:'richbest',
+      usage:{output_token:1000000},pricing_context:{has_video_input:true,resolution:'720p'}});
+    assert.equal(quote().amount,560);
+    db.prepare("INSERT INTO richbest_price_aliases VALUES(?,'video','after','before')").run(group.id);
+    assert.equal(quote().amount,420);
+    assert.equal(quote().rates[0].price_book_id,prior);
+    db.prepare("UPDATE richbest_price_aliases SET original_model='missing'").run();
+    assert.equal(quote().amount,560);
+  } finally { teardown(dbPath); }
+});

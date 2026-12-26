@@ -319,4 +319,23 @@ for (const flash of ['doubao-seedance-2.5-flash', 'doubao-seedance-2.6-flash']) 
   assert.equal(calls.at(-1).body.content[1].image_url.url,'asset://private-on-demand');
   assert.deepEqual(assetRequests.slice(7), ['/api/asset/get']);
   assert.equal(holds(),before+8);
+  const extra = await localPhoto('batch');
+  const operator = await login('catalog-admin');
+  const route = '/admin/richbest-asset-copies';
+  const body = {tenant_id:tenant,config_id:config,target_id:require('../src/services/richbestVideoAssets').targetFor(f.db,require('../src/services/aiConfigService').getConfig(f.db,config),tenant).id,binding_ids:[extra.binding],
+    confirm:true,reason:'fixture copy',idempotency_key:randomUUID()};
+  assert.equal((await f.request('POST',route,body,user.cookie)).status,403);
+  assert.equal((await f.request('POST',route,{...body,tenant_id:tenant+100},operator)).status,400);
+  await post(route,body,operator);
+  await post(route,body,operator);
+  const status = async cookie => (await request('GET',route+'/'+body.idempotency_key,undefined,cookie)).body.data.items[0].state;
+  await waitFor(async () => (await status(operator)) !== 'pending',15000);
+  assert.equal(await status(operator),'active');
+  await f.restart();
+  const fresh = await login('catalog-admin');
+  await post(route,body,fresh);
+  assert.equal(await status(fresh),'active');
+  assert.equal(assetRequests.filter(r=>r==='/api/asset/upload-file').length,2);
+  assert.equal(f.db.prepare('SELECT status FROM external_asset_bindings WHERE id=?').get(extra.binding).status,'active');
+  assert.equal(holds(),before+8);
 });

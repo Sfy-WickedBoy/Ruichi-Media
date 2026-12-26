@@ -111,11 +111,40 @@ function activePriceItems(db, userId, serviceType, model, provider) {
     ? 'volcengine' : (provider || null);
   const tenantBook = require('./tenantService').priceBookForUser(db, userId, priceProvider);
   if (tenantBook) {
-    return db.prepare(`SELECT pbi.*, pb.id AS price_book_id, pb.name AS price_book_name, pb.owner_user_id
+    const items = db.prepare(`SELECT pbi.*, pb.id AS price_book_id, pb.name AS price_book_name, pb.owner_user_id
       FROM billing_price_book_items pbi JOIN billing_price_books pb ON pb.id = pbi.price_book_id
       WHERE pb.id = ? AND pb.status = 'published' AND (pb.effective_from IS NULL OR pb.effective_from <= ?)
         AND (pb.effective_to IS NULL OR pb.effective_to > ?) AND pbi.service_type = ? AND pbi.model = ?
       ORDER BY pbi.id DESC`).all(tenantBook.id, at, at, serviceType, model);
+    // Only an explicit tenant alias carries the prior retail price across channels.
+    // Keep the relay meter set and supplier metadata, including image validation.
+    if (priceProvider !== 'richbest' || !items.length ||
+        !db.prepare("SELECT 1 FROM sqlite_master WHERE name='richbest_price_aliases'").get()) return items;
+    const old = db.prepare(`SELECT i.*,p.name AS price_book_name FROM richbest_price_aliases a
+      JOIN tenant_memberships m ON m.tenant_id=a.tenant_id
+      JOIN tenant_provider_price_book_bindings b ON b.tenant_id=a.tenant_id AND b.provider='volcengine'
+      JOIN billing_price_books p ON p.id=b.price_book_id AND p.provider='volcengine' AND p.status='published'
+      JOIN billing_price_book_items i ON i.price_book_id=p.id AND i.model=a.original_model AND i.service_type=a.service_type
+      WHERE m.user_id=? AND a.service_type=? AND a.model=? AND (p.effective_from IS NULL OR p.effective_from<=?)
+        AND (p.effective_to IS NULL OR p.effective_to>?) ORDER BY i.id DESC`).all(userId,serviceType,model,at,at);
+    return items.map(item => {
+      const prior = old.find(row => row.meter === item.meter);
+      if (!prior) return item;
+      const relay = parseConditions(item.conditions_json);
+      const original = parseConditions(prior.conditions_json);
+      if ((original.unit_size || 1) !== (relay.unit_size || 1)) throw new Error('原渠道与中转计价单位不一致');
+      const conditions = { ...relay, retail_model: prior.model, relay_price_book_id: item.price_book_id };
+      if (relay.rates?.length) {
+        conditions.rates = relay.rates.map(rate => {
+          const match = (original.rates || []).filter(candidate =>
+            Object.entries(candidate.when || {}).every(([k,v]) => rate.when?.[k] === v))
+            .sort((a,b) => Object.keys(b.when || {}).length - Object.keys(a.when || {}).length)[0];
+          return match ? { ...rate, unit_price_points: match.unit_price_points, unit_size: match.unit_size || original.unit_size } : rate;
+        });
+      }
+      return { ...item, price_book_id: prior.price_book_id, price_book_name: prior.price_book_name,
+        unit_price_micro: prior.unit_price_micro, is_free: prior.is_free, conditions_json: json(conditions) };
+    });
   }
   // 注意：调用方必须传 provider 才能拿到按供应商区分的价目。兜底查询（下面的未过滤版本）
   // 不区分 provider —— 火山与中转站有大量重名别名，漏传就等于「任一覆盖该模型的已发布价目书」。

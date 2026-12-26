@@ -257,6 +257,8 @@ function setupRouter(cfg, db, log) {
   adminRouter.get('/production/:id/output', admin.productionMaterial);
   adminRouter.get('/media-archives', admin.mediaArchives);
   adminRouter.get('/las-jobs', admin.lasJobs);
+  adminRouter.post('/richbest-asset-copies', admin.copyRichbestAssets);
+  adminRouter.get('/richbest-asset-copies/:key', admin.richbestCopyStatus);
   adminRouter.get('/richbest-asset-rebind-candidates', admin.richbestRebindCandidates);
   adminRouter.post('/richbest-asset-rebinds', admin.createRichbestRebind);
   adminRouter.get('/richbest-asset-rebinds/:id', admin.richbestRebindRun);
