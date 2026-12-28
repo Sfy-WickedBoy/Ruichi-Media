@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
 import { linkCreditProvider, linkCreditSites, listPricePoints, listPriceYuan, gptPriceBookMatches } from '../src/constants/linkCredit.js'
 import { collectDisplayNames, modelLabel, modelProviders } from '../src/utils/modelDisplayNames.js'
+import { imageToolModels } from '../src/utils/toolMediaModels.js'
 import { catalogPriceItems } from '../src/utils/providerPricePresentation.js'
 
 const read = path => readFile(new URL('../src/' + path, import.meta.url), 'utf8')
@@ -30,7 +31,15 @@ test('LinkCredit 使用服务端目录名称，提交和历史回退保留 Engin
   const names = collectDisplayNames([{ model: [id], display_names: { [id]: 'GPT Image 2' } }])
   assert.equal(modelLabel(names, id), 'GPT Image 2')
   assert.equal(modelLabel({}, id), id)
-  for (const name of ['FilmCreate', 'ToolMediaGeneration', 'CreativeBoard']) {
+  const [choice] = imageToolModels([{ provider: 'linkcredit', model: [id], display_names: { [id]: 'GPT Image 2' } }])
+  assert.equal(choice.display_name, 'GPT Image 2')
+  assert.equal(choice.model, id)
+  assert.equal(choice.provider, 'linkcredit')
+  const tool = await read('views/ToolMediaGeneration.vue')
+  assert.match(tool, /useSelectableModels\('image', imageToolModels\)/)
+  assert.match(tool, /:label="item.display_name" :value="item.model"/)
+  assert.doesNotMatch(tool, /Engine-2-11/)
+  for (const name of ['FilmCreate', 'CreativeBoard']) {
     const view = await read('views/' + name + '.vue')
     assert.match(view, /useModelOptions\('image', \w+(?:, imageProviders)?\)/)
     assert.match(view, /modelLabel\(/)
@@ -97,7 +106,8 @@ test('工具箱余额跟随实际优先级，重名和停用的模型不会把�
   assert.equal(map.get('text'),'linkcredit')
   assert.equal(modelProviders([{provider:'linkcredit', model:'image'}]).get(''),'linkcredit')
   const tool = await read('views/ToolMediaGeneration.vue')
-  assert.match(tool, /imageProviders\.value\.get\(model\.value \|\| ''\) === 'linkcredit'/)
+  assert.match(tool, /selectedImageModel\.value\?\.provider === 'linkcredit'/)
+  assert.match(tool, /model: selectedImageModel\.value\?\.model/)
   assert.match(tool, /<AccountBalanceBadge :gpt="isGptImage"/)
   assert.match(tool, /isGptImage\.value \? \[\] : reference\.value\.split/)
   assert.doesNotMatch(tool, /watch\(model,\s*clearReferences|<ToolAssetSelector[^>]*:key="model"/)

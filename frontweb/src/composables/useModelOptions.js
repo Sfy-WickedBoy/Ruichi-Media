@@ -8,6 +8,14 @@ function configModels(configs) {
 }
 
 export function useModelOptions(serviceType, displayNames = null, providers = null) {
+  return useSelectableModels(serviceType, configs => {
+    if (displayNames) displayNames.value = collectDisplayNames(configs)
+    if (providers) providers.value = modelProviders(configs)
+    return configModels(configs)
+  })
+}
+
+export function useSelectableModels(serviceType, select) {
   const models = ref([])
   let disposed = false
   let failed = false
@@ -15,9 +23,7 @@ export function useModelOptions(serviceType, displayNames = null, providers = nu
     try {
       const configs = await aiAPI.list(serviceType, { selectable: true })
       if (disposed) return
-      if (displayNames) displayNames.value = collectDisplayNames(configs)
-      if (providers) providers.value = modelProviders(configs)
-      models.value = configModels(configs)
+      models.value = select(configs)
       failed = false
     } catch { failed = true }
   }
