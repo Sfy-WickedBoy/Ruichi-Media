@@ -145,7 +145,7 @@ function sessionCookieOptions(req) {
 
 function login(db, username, password) {
   const user = db.prepare('SELECT * FROM users WHERE username = ?').get(String(username || '').trim());
-  if (!user || !user.is_active || !verifyPassword(password, user.password_hash)) return null;
+  if (!user || !user.is_active || user.archived_at || !verifyPassword(password, user.password_hash)) return null;
   if (user.must_change_password && (!user.temporary_password_expires_at || user.temporary_password_expires_at <= now())) return null;
   const at = now();
   db.prepare('UPDATE users SET last_login_at = ?, updated_at = ? WHERE id = ?').run(at, at, user.id);
@@ -191,7 +191,7 @@ function register(db, input) {
 function authenticate(db, token) {
   const claims = jwt.verify(token, jwtSecret(db));
   const user = db.prepare('SELECT * FROM users WHERE id = ?').get(claims.sub);
-  if (!user || !user.is_active) {
+  if (!user || !user.is_active || user.archived_at) {
     const error = new Error('账号不可用');
     error.code = 'ACCOUNT_DISABLED';
     throw error;
@@ -272,7 +272,12 @@ function changeDisplayName(db, userId, displayName) {
   return db.prepare('SELECT * FROM users WHERE id = ?').get(user.id);
 }
 
-function updateUser(db, id, input) {
+function updateUser(db, id, input, actorId, { restore = false } = {}) {
+  const current = db.prepare('SELECT * FROM users WHERE id=?').get(id);
+  if (!current) return null;
+  if (current.archived_at && !restore) throw new Error('账号已删除，请先从回收站恢复');
+  const active = input.is_active === undefined ? !!current.is_active : !!input.is_active;
+  if (!active && id === actorId) throw new Error('不能停用或删除当前登录账号');
   const updates = [], params = [];
   if (input.display_name !== undefined) { updates.push('display_name = ?'); params.push(String(input.display_name || '').trim()); }
   if (input.account_kind !== undefined || input.console_access !== undefined || input.role !== undefined) {
@@ -280,11 +285,20 @@ function updateUser(db, id, input) {
     updates.push('role = ?', 'console_access = ?', 'account_kind = ?');
     params.push(platformAdmin ? 'admin' : 'user', platformAdmin ? 1 : 0, platformAdmin ? 'platform_admin' : 'creator');
   }
-  if (input.is_active !== undefined) { updates.push('is_active = ?'); params.push(input.is_active ? 1 : 0); }
+  if (input.is_active !== undefined) {
+    updates.push('is_active = ?');
+    params.push(active ? 1 : 0);
+    if (active !== !!current.is_active && !input.password) updates.push('session_version = session_version + 1');
+  }
   if (input.password) { validateNewPassword(input.password); updates.push('password_hash = ?', 'session_version = session_version + 1', 'must_change_password = 1', 'temporary_password_expires_at = ?'); params.push(hashPassword(input.password), new Date(Date.now() + 86400000).toISOString()); }
   if (!updates.length) return db.prepare('SELECT * FROM users WHERE id = ?').get(id);
   params.push(now(), id);
   db.prepare(`UPDATE users SET ${updates.join(', ')}, updated_at = ? WHERE id = ?`).run(...params);
+  // Both callers hold a write transaction. Reject demotion through legacy PATCH as well.
+  if (current.role === 'admin' && current.console_access && current.is_active &&
+      !db.prepare("SELECT 1 FROM users WHERE role='admin' AND console_access=1 AND is_active=1 AND archived_at IS NULL LIMIT 1").get()) {
+    throw new Error('必须保留至少一个可用的运营后台账号');
+  }
   return db.prepare('SELECT * FROM users WHERE id = ?').get(id);
 }
 module.exports = { verifyPassword, validateNewPassword, replacePassword, validateRuntimeSecurity, ensureBootstrapAdmin, dedicatedHttpsOrigin, sessionCookieName, sessionCookieOptions, readSessionCookie, clearSessionCookie, login, register, authenticate, createUser, updateUser, changePassword, changeUsername, changeDisplayName, issueSession, publicUser, jwtSecret };

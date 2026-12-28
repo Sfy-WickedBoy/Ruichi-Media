@@ -111,6 +111,7 @@ function createPasswordRecoveryService(db, mail) {
     return db.transaction(() => {
       const user = currentUser(targetId);
       if (!user || user.role !== 'user' || user.console_access || user.account_kind !== 'creator') throw failure('只能重置创作账号的密码', 403);
+      if (user.archived_at) throw failure('账号已删除，请先从回收站恢复');
       const password = crypto.randomBytes(12).toString('base64url');
       const expiresAt = auth.replacePassword(db, targetId, password, true);
       audit(actorId, 'user.password.admin_reset', targetId, 'success');

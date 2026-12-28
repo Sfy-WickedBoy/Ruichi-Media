@@ -22,21 +22,22 @@
             <button class="scope-button scope-toggle" type="button" :aria-expanded="externalExpanded"
               aria-controls="external-customers" @click="externalExpanded = !externalExpanded">
               <span>外部客户</span>
-              <small>{{ externalAccounts.length }} 个</small>
+              <small>{{ listedCustomers.length }} 个</small>
               <span class="scope-chevron" aria-hidden="true"></span>
             </button>
           </h2>
           <div v-show="externalExpanded" id="external-customers">
             <button class="scope-button" type="button" :aria-current="selected === 'external' ? 'true' : undefined"
               @click="selectScope('external')">外部客户合计</button>
-            <div v-if="externalAccounts.length" class="external-account-list">
-              <button v-for="customer in externalAccounts" :key="customer.key" class="scope-button" type="button"
+            <div v-if="listedCustomers.length" class="external-account-list">
+              <button v-for="customer in listedCustomers" :key="customer.key" class="scope-button" type="button"
                 :aria-current="selected === customer.key ? 'true' : undefined" @click="selectScope(customer.key)">
-                <span>{{ customer.name }}</span>
+                <span>{{ customer.name }}{{ customer.archived_at ? '（已归档）' : '' }}</span>
                 <small>{{ customer.individual ? '独立客户 · ' : '' }}{{ customer.projects.length }} 个项目</small>
               </button>
             </div>
             <p v-else class="muted scope-empty">暂无外部客户</p>
+            <el-checkbox v-if="archivedCount" v-model="includeArchived">显示已归档（{{ archivedCount }}）</el-checkbox>
             <div class="actions scope-actions">
               <router-link class="text-link" :to="customerAccountsRoute">管理客户账户</router-link>
               <el-button v-if="availableIndividuals.length" size="small" text
@@ -64,7 +65,7 @@
       <section class="scope-detail" aria-labelledby="scope-title">
         <header class="scope-heading">
           <div>
-            <h2 id="scope-title">{{ scopeName }}</h2>
+            <h2 id="scope-title">{{ scopeName }}{{ activeExternal?.archived_at ? '（已归档）' : '' }}</h2>
             <small v-if="activeExternal?.individual">独立客户 · 个人积分</small>
             <p class="muted usage-range-label">用量查询 · {{ usageDateLabel(range) }}（北京时间）</p>
           </div>
@@ -81,7 +82,7 @@
               <p v-if="activeCustomer?.config_group_state === 'shared'" class="muted">当前使用共享配置组。</p>
             </div>
             <div class="actions">
-              <el-button v-if="activeCustomer && activeCustomer.config_group_state !== 'dedicated'" type="primary"
+              <el-button v-if="activeCustomer && !activeCustomer.archived_at && activeCustomer.config_group_state !== 'dedicated'" type="primary"
                 :loading="saving" :disabled="loading || !!loadError" @click="createCustomerGroup">
                 分配专属配置组
               </el-button>
@@ -103,7 +104,7 @@
             <el-button v-if="selected === 'internal'" :disabled="saving || loading || !!loadError" @click="editMembers">
               管理内部成员
             </el-button>
-            <router-link v-else-if="activeCustomer" class="button-link" :to="customerAccountsRoute">管理客户成员</router-link>
+            <router-link v-else-if="activeCustomer && !activeCustomer.archived_at" class="button-link" :to="customerAccountsRoute">管理客户成员</router-link>
           </div>
           <ul v-if="members.length" class="member-list">
             <li v-for="member in members" :key="member.id">
@@ -117,7 +118,7 @@
         <section v-if="!combinedScope" class="detail-section" aria-labelledby="projects-title">
           <div class="section-heading">
             <h3 id="projects-title">项目 <small>{{ projects.length }}</small></h3>
-            <el-button v-if="selected !== 'pending' && snapshot.pending.projects.length" type="primary"
+            <el-button v-if="!activeExternal?.archived_at && selected !== 'pending' && snapshot.pending.projects.length" type="primary"
               :disabled="saving || loading || !!loadError" @click="editProject()">
               从待确认加入
             </el-button>
@@ -150,7 +151,7 @@
         </el-form-item>
         <el-form-item label="归属">
           <el-select v-model="draftTarget" placeholder="选择客户或内部团队" :disabled="saving">
-            <el-option v-for="customer in externalAccounts" :key="customer.key" :value="customer.key"
+            <el-option v-for="customer in currentCustomers" :key="customer.key" :value="customer.key"
               :label="customer.individual ? `${customer.name} · 独立客户` : customer.name" />
             <el-option value="internal" label="内部漫剧" />
             <el-option value="pending" label="待确认" />
@@ -253,6 +254,10 @@ const externalAccounts = computed(() => [
     ...customer, key: `individual:${customer.id}`, individual: true,
   })),
 ])
+const includeArchived = ref(false)
+const currentCustomers = computed(() => externalAccounts.value.filter(customer => !customer.archived_at))
+const archivedCount = computed(() => externalAccounts.value.length - currentCustomers.value.length)
+const listedCustomers = computed(() => includeArchived.value ? externalAccounts.value : currentCustomers.value)
 const activeExternal = computed(() => externalAccounts.value.find(customer => customer.key === selected.value))
 const activeCustomer = computed(() => activeExternal.value?.individual ? null : activeExternal.value)
 const availableIndividuals = computed(() => snapshot.value?.available_individual_users ?? [])
@@ -300,6 +305,13 @@ function selectScope(key) {
     drama_id: '',
   }) })
 }
+
+watch(activeExternal, customer => {
+  if (customer?.archived_at) includeArchived.value = true
+})
+watch(includeArchived, visible => {
+  if (!visible && activeExternal.value?.archived_at) selectScope('external')
+})
 
 watch(selected, key => {
   if (key === 'external' || key.startsWith('customer:') || key.startsWith('individual:')) externalExpanded.value = true

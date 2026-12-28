@@ -1159,6 +1159,7 @@ function adjustOrganizationBalance(db, actorId, organizationId, credits, reason,
   const organizations = require('./customerOrganizationService');
   const organization = organizations.organizationDetail(db, organizationId);
   if (!organization) throw new Error('客户账户不存在');
+  if (organization.archived_at) throw new Error('已归档客户不能调整额度');
   const amount = creditsToMicro(credits); if (!amount) throw new Error('调整金额不能为 0');
   const operation = ['grant', 'debit', 'refund'].includes(options.operation) ? options.operation : (amount > 0 ? 'grant' : 'debit');
   if ((operation === 'grant' || operation === 'refund') && amount < 0) throw new Error('发放或退款金额必须为正数');
@@ -1185,7 +1186,7 @@ function adjustOrganizationBalance(db, actorId, organizationId, credits, reason,
 }
 
 function listUsers(db) {
-  return db.prepare(`SELECT u.id, u.username, u.display_name, u.role, u.console_access, u.account_kind, u.is_active, u.created_at, u.last_login_at,
+  return db.prepare(`SELECT u.id, u.username, u.display_name, u.role, u.console_access, u.account_kind, u.is_active, u.archived_at, u.created_at, u.last_login_at,
     tm.tenant_id, tm.role AS tenant_role, tenant.name AS tenant_name,
     om.organization_id, om.role AS organization_role, org.name AS organization_name,
     COALESCE(a.balance_micro, 0) balance_micro, COALESCE(a.frozen_micro, 0) frozen_micro,

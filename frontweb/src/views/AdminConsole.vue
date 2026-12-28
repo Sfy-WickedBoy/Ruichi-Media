@@ -10,8 +10,9 @@
         <el-button @click="openUsageDestination('/admin/ownership')">客户与项目</el-button>
         <el-button @click="openUsageDestination('/admin/costs')">消耗与成本</el-button>
         <el-button @click="$router.push('/')">返回主页</el-button>
-        <span class="updated" aria-live="polite">数据截至 {{ overview?.generated_at ? formatChinaDateTime(overview.generated_at) : '加载中' }}</span>
-        <el-button @click="refresh">刷新态势</el-button>
+        <span v-if="overview?.generated_at && activeView !== 'governance'" class="updated" aria-live="polite">数据截至 {{ formatChinaDateTime(overview.generated_at) }}</span>
+        <el-button v-if="activeView === 'governance' && ['users','organizations','recycle'].includes(governanceTab)" @click="refreshDirectory">刷新列表</el-button>
+        <el-button v-else @click="refresh">刷新态势</el-button>
         <el-button type="primary" @click="$router.push('/admin/operations')">告警与报表</el-button>
       </div>
     </header>
@@ -141,13 +142,13 @@
       </div>
       <el-tabs v-model="governanceTab" @tab-change="onGovernanceTabChange">
         <el-tab-pane label="用户与余额" name="users">
-          <div class="governance-toolbar users-toolbar">
-            <el-input v-model="userSearch" clearable :prefix-icon="Search" placeholder="搜索用户名或显示名"
-              aria-label="搜索用户名或显示名" @input="expandedGroupId ??= 'all'" />
-            <div>
-              <el-button type="primary" @click="showCreate = true">新建账号</el-button>
-              <el-button @click="showGpt = true">GPT 积分</el-button>
-            </div>
+          <div class="directory-toolbar users-toolbar">
+            <el-input v-model="userSearch" clearable :prefix-icon="Search" placeholder="搜索用户名、显示名或客户" aria-label="搜索用户名、显示名或客户" @input="expandedGroupId ??= 'all'" />
+            <el-select v-model="userStatus" placeholder="全部状态" aria-label="按账号状态筛选" @change="expandedGroupId ??= 'all'">
+              <el-option label="全部状态" value=""/><el-option label="已启用" value="active"/><el-option label="已停用" value="disabled"/>
+            </el-select>
+            <span class="directory-count">{{ listedUsers.length }} 个账号</span>
+            <div><el-button @click="showGpt = true">GPT 积分</el-button><el-button type="primary" @click="showCreate = true">新建账号</el-button></div>
           </div>
           <div class="user-groups" role="group" aria-label="按配置组查看成员">
             <span>配置组</span>
@@ -160,36 +161,103 @@
             </button>
           </div>
           <GptBillingPanel v-if="showGpt" admin @close="showGpt = false" />
-          <div v-show="expandedGroup" id="user-balance-members" class="table-scroll users-table-scroll">
-            <el-table :data="expandedGroup?.members || []" row-key="id"
-              :empty-text="userSearch.trim() ? '没有匹配的用户，请更换关键词或切换配置组' : '暂无成员'">
-              <el-table-column prop="username" label="用户" min-width="128"/>
-              <el-table-column prop="display_name" label="显示名"/>
-              <el-table-column label="账号类型" min-width="118">
+          <div v-show="expandedGroup" id="user-balance-members" class="table-scroll directory-table users-table-scroll">
+            <el-table :data="expandedGroup?.members || []" row-key="id" empty-text="没有匹配的账号，请调整筛选条件或切换配置组">
+              <el-table-column label="用户" min-width="150">
+                <template #default="{ row }">
+                  <strong>{{ row.username }}</strong>
+                  <small v-if="row.display_name && row.display_name !== row.username">{{ row.display_name }}</small>
+                </template>
+              </el-table-column>
+              <el-table-column label="账号类型" min-width="119">
                 <template #default="{ row }">{{ row.account_kind === 'platform_admin' ? '运营后台账号' : '创作账号' }}</template>
               </el-table-column>
-              <el-table-column label="配置组" min-width="115">
+              <el-table-column label="配置组" min-width="110">
                 <template #default="{ row }">{{ row.tenant_name || '未分组' }}</template>
               </el-table-column>
               <el-table-column label="客户账户" min-width="120">
                 <template #default="{ row }">{{ row.organization_name || '个人账户' }}</template>
               </el-table-column>
               <el-table-column prop="balance" label="个人余额" align="right" min-width="130" sortable :sort-method="comparePersonalBalance"/>
-              <el-table-column prop="frozen" label="个人冻结" align="right" min-width="100"/>
-              <el-table-column label="操作" width="260" fixed="right">
+              <el-table-column prop="frozen" label="个人冻结" align="right" min-width="100" />
+              <el-table-column label="状态" width="98" align="center">
+                <template #default="{ row }"><el-tag :type="row.is_active ? 'success' : 'info'">{{ row.is_active ? '已启用' : '已停用' }}</el-tag></template>
+              </el-table-column>
+              <el-table-column label="操作" width="268" fixed="right">
                 <template #default="{ row }">
-                  <el-button v-if="row.account_kind === 'creator' && !row.console_access" link type="warning" :disabled="resetting" @click="resetUserPassword(row)">重置密码</el-button>
-                  <el-button link @click="openUserGroup(row)">配置组</el-button>
-                  <el-button link class="balance-adjust-action" :disabled="!!row.organization_id"
-                    :title="row.organization_id ? '该成员使用客户共享额度' : ''" @click="openBalance(row)">个人积分</el-button>
+                  <div class="directory-actions">
+                    <el-button link @click="openUserGroup(row)">配置组</el-button>
+                    <el-button link class="balance-adjust-action" :disabled="!!row.organization_id"
+                      :title="row.organization_id ? '该成员使用客户共享额度' : ''" @click="openBalance(row)">个人积分</el-button>
+                    <span v-if="row.id === signedInId" class="current-operator">当前账号</span>
+                    <template v-else>
+                      <el-button link :type="row.is_active ? 'warning' : 'primary'" :disabled="changingAccount"
+                        @click="changeAccount('user', row, row.is_active ? 'disable' : 'enable')">{{ row.is_active ? '停用' : '启用' }}</el-button>
+                      <el-dropdown trigger="click" @command="command => command === 'reset' ? resetUserPassword(row) : changeAccount('user', row, 'archive')">
+                        <el-button link :aria-label="'更多操作 · ' + row.username">更多 <el-icon><ArrowDown /></el-icon></el-button>
+                        <template #dropdown>
+                          <el-dropdown-menu>
+                            <el-dropdown-item v-if="row.account_kind === 'creator' && !row.console_access" command="reset" :disabled="resetting">重置密码</el-dropdown-item>
+                            <el-dropdown-item command="archive" :disabled="changingAccount"><span class="delete-account">删除账号</span></el-dropdown-item>
+                          </el-dropdown-menu>
+                        </template>
+                      </el-dropdown>
+                    </template>
+                  </div>
                 </template>
               </el-table-column>
             </el-table>
           </div>
         </el-tab-pane>
         <el-tab-pane label="客户账户" name="organizations">
-          <div class="governance-toolbar"><el-button type="primary" @click="openOrganization()">新建客户账户</el-button></div>
-          <div class="table-scroll"><el-table :data="customerOrganizations" row-key="id"><el-table-column prop="name" label="客户账户" min-width="160"/><el-table-column prop="config_tenant_name" label="配置组" min-width="130"/><el-table-column prop="member_count" label="成员" width="82"/><el-table-column label="可用额度" min-width="120"><template #default="{row}">{{ formatCredits(row.available) }}</template></el-table-column><el-table-column label="冻结" min-width="100"><template #default="{row}">{{ formatCredits(row.frozen) }}</template></el-table-column><el-table-column label="累计消费" min-width="115"><template #default="{row}">{{ formatCredits(row.total_consumed) }}</template></el-table-column><el-table-column label="状态" width="90"><template #default="{row}"><el-tag :type="row.status === 'active' ? 'success' : 'info'">{{ row.status === 'active' ? '启用' : '停用' }}</el-tag></template></el-table-column><el-table-column label="操作" width="150" fixed="right"><template #default="{row}"><el-button link @click="openOrganization(row.id)">编辑</el-button><el-button link type="primary" @click="openOrganizationBalance(row)">调整额度</el-button></template></el-table-column></el-table></div>
+          <div class="directory-toolbar">
+            <el-input v-model="customerSearch" clearable :prefix-icon="Search" placeholder="搜索客户名称" aria-label="搜索客户名称" />
+            <span class="directory-count">{{ listedOrganizations.length }} 个客户</span>
+            <el-button type="primary" @click="openOrganization()">新建客户账户</el-button>
+          </div>
+          <div class="table-scroll directory-table">
+            <el-table :data="listedOrganizations" row-key="id" empty-text="暂无匹配的客户">
+              <el-table-column prop="name" label="客户账户" min-width="160"/>
+              <el-table-column prop="config_tenant_name" label="配置组" min-width="130"/>
+              <el-table-column prop="member_count" label="成员" width="82"/>
+              <el-table-column label="可用额度" min-width="120"><template #default="{row}">{{ formatCredits(row.available) }}</template></el-table-column>
+              <el-table-column label="冻结" min-width="100"><template #default="{row}">{{ formatCredits(row.frozen) }}</template></el-table-column>
+              <el-table-column label="累计消费" min-width="115"><template #default="{row}">{{ formatCredits(row.total_consumed) }}</template></el-table-column>
+              <el-table-column label="状态" width="96"><template #default="{row}"><el-tag :type="row.status === 'active' ? 'success' : 'info'">{{ row.status === 'active' ? '已启用' : '已停用' }}</el-tag></template></el-table-column>
+              <el-table-column label="操作" width="206" fixed="right">
+                <template #default="{ row }">
+                  <el-button link @click="openOrganization(row.id)">编辑</el-button>
+                  <el-button link type="primary" @click="openOrganizationBalance(row)">调整额度</el-button>
+                  <el-button link type="warning" :disabled="changingAccount" @click="changeAccount('organization', row, 'archive')">归档</el-button>
+                </template>
+              </el-table-column>
+            </el-table>
+          </div>
+        </el-tab-pane>
+        <el-tab-pane label="回收站" name="recycle">
+          <div class="directory-toolbar">
+            <el-input v-model="recycleSearch" clearable :prefix-icon="Search" placeholder="搜索账号或客户" aria-label="搜索回收站" />
+            <span class="directory-count">{{ recycled.length }} 条记录</span>
+            <span class="restore-note">恢复后仍为停用状态，需单独启用。</span>
+          </div>
+          <div class="table-scroll directory-table">
+            <el-table :data="recycled" row-key="key" :empty-text="recycleSearch.trim() ? '没有匹配的账号或客户' : '回收站为空'">
+              <el-table-column label="名称" min-width="165">
+                <template #default="{ row }"><strong>{{ row.username || row.name }}</strong>
+                  <small v-if="row.display_name && row.display_name !== row.username">{{ row.display_name }}</small>
+                </template>
+              </el-table-column>
+              <el-table-column label="类型" min-width="130"><template #default="{row}">{{ row.kind === 'organization' ? '客户账户' : row.console_access ? '运营后台账号' : '创作账号' }}</template></el-table-column>
+              <el-table-column label="配置组" min-width="122"><template #default="{ row }">{{ row.tenant_name || row.config_tenant_name || '未分组' }}</template></el-table-column>
+              <el-table-column label="状态" width="100"><template #default="{ row }">{{ row.kind === 'user' ? '已删除' : '已归档' }}</template></el-table-column>
+              <el-table-column label="操作时间（北京时间）" min-width="210"><template #default="{ row }">{{ formatChinaDateTime(row.archived_at) }}</template></el-table-column>
+              <el-table-column label="操作" width="110" fixed="right">
+                <template #default="{ row }">
+                  <el-button link type="primary" :disabled="changingAccount" @click="changeAccount(row.kind, row, 'restore')">{{ row.kind === 'user' ? '恢复账号' : '恢复客户' }}</el-button>
+                </template>
+              </el-table-column>
+            </el-table>
+          </div>
         </el-tab-pane>
         <el-tab-pane label="项目分组" name="tenants"><div class="governance-toolbar"><el-button type="primary" @click="openTenant()">新建分组</el-button></div><div class="table-scroll"><el-table :data="tenants"><el-table-column prop="name" label="分组" min-width="150"><template #default="{row}"><span>{{ row.name }}</span><el-tag v-if="row.is_new_user_default" size="small" type="success" style="margin-left:6px">新用户默认</el-tag></template></el-table-column><el-table-column prop="member_count" label="成员" width="90"/><el-table-column prop="price_book_name" label="共享价目表" min-width="200"/><el-table-column label="操作" width="250" fixed="right"><template #default="{row}"><el-button link @click="openTenant(row.id)">编辑</el-button><el-button v-if="!row.is_new_user_default" link type="success" @click="setNewUserDefaultTenant(row)">设为新用户默认</el-button><el-button link type="primary" @click="openTenantConfigs(row)">AI / SD2 配置</el-button><el-button link @click="openTenant(row.id)">价目</el-button></template></el-table-column></el-table></div></el-tab-pane>
         <el-tab-pane label="素材重绑" name="assetRebind">
@@ -202,7 +270,7 @@
         <el-tab-pane label="资金流水" name="transactions"><BillingTransactionTable :rows="transactions" show-user :total="pages.transactions.total" :page="pages.transactions.page" :page-size="pages.transactions.page_size" @page-change="changePage('transactions', $event)" /></el-tab-pane>
         <el-tab-pane label="充值订单" name="paymentOrders"><div class="billing-filters"><el-select v-model="filters.payments.channel" clearable placeholder="全部渠道" @change="loadPaymentOrders"><el-option label="支付宝" value="alipay"/><el-option label="微信" value="wechat"/></el-select><el-select v-model="filters.payments.status" clearable placeholder="全部状态" @change="loadPaymentOrders"><el-option v-for="status in ['pending','paid','closed','expired','review_required','failed']" :key="status" :label="paymentOrderStatus(status).label" :value="status"/></el-select><el-input v-model="filters.payments.keyword" clearable placeholder="用户或交易号" @keyup.enter="loadPaymentOrders"/><el-button @click="loadPaymentOrders">查询</el-button></div><div class="table-scroll"><el-table :data="paymentOrders" empty-text="暂无充值订单"><el-table-column label="时间" min-width="170"><template #default="{row}">{{formatChinaDateTime(row.created_at)}}</template></el-table-column><el-table-column prop="username" label="用户" min-width="120"/><el-table-column label="渠道" width="90"><template #default="{row}">{{row.channel==='alipay'?'支付宝':'微信'}}</template></el-table-column><el-table-column prop="out_trade_no" label="平台订单号" min-width="220" show-overflow-tooltip/><el-table-column prop="provider_trade_no" label="渠道交易号" min-width="200" show-overflow-tooltip/><el-table-column prop="amount_yuan" label="金额（元）" width="110"/><el-table-column prop="credits" label="积分" width="100"/><el-table-column label="状态" width="115"><template #default="{row}"><el-tag :type="paymentOrderStatus(row.status).type">{{paymentOrderStatus(row.status).label}}</el-tag></template></el-table-column><el-table-column label="操作" width="100" fixed="right"><template #default="{row}"><el-button v-if="row.status==='pending'" link type="primary" @click="syncPaymentOrder(row)">主动查单</el-button></template></el-table-column></el-table></div><LogPagination :meta="pages.paymentOrders" @change="changePaymentPage"/></el-tab-pane>
         <el-tab-pane label="模型用量" name="usage"><div class="usage-summary-cards"><article><small>筛选期间积分</small><strong>{{ formatCredits(usageSummary?.summary?.charged || 0) }}</strong></article><article><small>调用次数</small><strong>{{ usageSummary?.summary?.calls || 0 }}</strong></article><article><small>涉及用户</small><strong>{{ usageSummary?.summary?.users || 0 }}</strong></article><article><small>涉及项目</small><strong>{{ usageSummary?.summary?.projects || 0 }}</strong></article><article><small>非项目操作</small><strong>{{ formatCredits(usageSummary?.unassigned?.charged || 0) }}</strong></article></div><div class="usage-breakdown"><section><h3>按日时间线（Asia/Shanghai）</h3><div class="usage-days"><span v-for="day in usageSummary?.time_series || []" :key="day.day"><b>{{ day.day.slice(5) }}</b><i :style="{ height: `${usageBarHeight(day.charged_micro)}%` }"></i><small>{{ formatCredits(day.charged) }}</small></span><p v-if="!(usageSummary?.time_series || []).length">当前筛选没有用量记录。</p></div></section><section><h3>用户 → 项目积分</h3><div class="table-scroll"><el-table :data="usageSummary?.user_project_breakdown || []" size="small"><el-table-column prop="username" label="账号" min-width="100"/><el-table-column prop="display_name" label="显示名" min-width="100"/><el-table-column prop="project_title" label="项目" min-width="160" show-overflow-tooltip/><el-table-column prop="calls" label="调用" width="80"/><el-table-column prop="charged" label="积分" width="100"/></el-table></div></section></div><div class="table-scroll"><el-table :data="usage"><el-table-column label="时间" min-width="170"><template #default="{row}">{{formatChinaDateTime(row.created_at)}}</template></el-table-column><el-table-column prop="username" label="账号" min-width="110"/><el-table-column prop="display_name" label="显示名" min-width="110"/><el-table-column prop="organization_name" label="客户账户" min-width="130"><template #default="{row}">{{ row.snapshot?.account_scope === 'gpt' ? 'GPT 积分' : row.organization_name || '个人账户' }}</template></el-table-column><el-table-column prop="project_title_snapshot" label="项目" min-width="150" show-overflow-tooltip><template #default="{row}">{{ row.project_title_snapshot || '非项目操作' }}</template></el-table-column><el-table-column label="分组" width="110"><template #default="{row}">{{ row.tenant_name || '—' }}</template></el-table-column><el-table-column prop="role" label="角色"/><el-table-column label="服务"><template #default="{row}">{{ serviceTypeLabel(row.service_type) }}</template></el-table-column><el-table-column prop="model" label="模型"/><el-table-column prop="charged" label="积分"/></el-table></div><LogPagination :meta="pages.usage" @change="changePage('usage',$event)"/></el-tab-pane>
-        <el-tab-pane label="审计" name="audit"><div class="table-scroll"><el-table :data="audits"><el-table-column label="时间" min-width="170"><template #default="{row}">{{formatChinaDateTime(row.created_at)}}</template></el-table-column><el-table-column prop="actor_username" label="操作者"/><el-table-column prop="action" label="操作"/><el-table-column prop="target_type" label="对象"/><el-table-column prop="target_id" label="账号 ID"/><el-table-column label="结果"><template #default="{row}">{{ auditResult(row.detail_json) }}</template></el-table-column></el-table></div><LogPagination :meta="pages.audit" @change="changePage('audit',$event)"/></el-tab-pane>
+        <el-tab-pane label="审计" name="audit"><div class="table-scroll"><el-table :data="audits"><el-table-column label="时间" min-width="170"><template #default="{row}">{{formatChinaDateTime(row.created_at)}}</template></el-table-column><el-table-column prop="actor_username" label="操作者"/><el-table-column label="操作" min-width="120"><template #default="{row}">{{ lifecycleLabels[row.action] || row.action }}</template></el-table-column><el-table-column label="对象" min-width="96"><template #default="{row}">{{ row.target_type === 'user' ? '用户' : row.target_type === 'customer_organization' ? '客户账户' : row.target_type }}</template></el-table-column><el-table-column prop="target_id" label="对象 ID" min-width="94"/><el-table-column label="结果" min-width="180"><template #default="{row}">{{ auditResult(row) }}</template></el-table-column></el-table></div><LogPagination :meta="pages.audit" @change="changePage('audit',$event)"/></el-tab-pane>
       </el-tabs>
     </section>
 
@@ -268,7 +336,7 @@
     </el-dialog>
     <el-dialog v-model="showCreate" title="新建账号" width="min(480px, 94vw)"><el-form label-position="top"><el-form-item label="用户名"><el-input v-model="newUser.username" autocomplete="off"/></el-form-item><el-form-item label="显示名"><el-input v-model="newUser.display_name"/></el-form-item><el-form-item label="初始密码"><el-input v-model="newUser.password" type="password" show-password autocomplete="new-password"/></el-form-item><el-form-item label="账号类型"><el-radio-group v-model="newUser.account_kind"><el-radio-button value="creator">创作账号</el-radio-button><el-radio-button value="platform_admin">运营后台账号</el-radio-button></el-radio-group></el-form-item><el-form-item label="项目分组"><el-select v-model="newUser.tenant_id" clearable placeholder="不选则自动加入新用户默认分组" style="width:100%"><el-option v-for="tenant in activeTenants" :key="tenant.id" :label="tenant.name" :value="tenant.id"/></el-select><p class="tenant-help">账号余额保持为 0；成员调用扣个人余额，使用所选分组绑定的 API 与价目表。</p></el-form-item></el-form><template #footer><el-button @click="showCreate = false">取消</el-button><el-button type="primary" @click="createUser">创建</el-button></template></el-dialog>
     <el-dialog v-model="showUserGroup" title="调整用户分组" width="min(440px, 94vw)"><el-form label-position="top"><el-form-item label="用户"><el-input :model-value="selected?.display_name || selected?.username" disabled/></el-form-item><el-form-item label="项目分组"><el-select v-model="userGroup.tenant_id" style="width:100%"><el-option v-for="tenant in activeTenants" :key="tenant.id" :label="tenant.name" :value="tenant.id"/></el-select></el-form-item><el-form-item label="组内角色"><el-radio-group v-model="userGroup.role"><el-radio-button value="creator">成员</el-radio-button><el-radio-button value="tenant_admin">组管理员</el-radio-button></el-radio-group></el-form-item><p class="tenant-help">调整后仅影响后续调用可用的 API、SD2 认证和价目表；个人余额、历史账本、项目和任务不迁移。</p></el-form><template #footer><el-button @click="showUserGroup = false">取消</el-button><el-button type="primary" @click="saveUserGroup">保存分组</el-button></template></el-dialog>
-    <el-dialog v-model="showOrganization" class="organization-dialog" :title="organizationForm.id ? '编辑客户账户' : '新建客户账户'" width="min(620px, 94vw)"><el-form label-position="top"><el-form-item label="客户账户名称"><el-input v-model="organizationForm.name" placeholder="例如：客户企业 A"/></el-form-item><el-form-item label="配置组"><el-select v-model="organizationForm.config_tenant_id" style="width:100%"><el-option v-for="tenant in activeTenants" :key="tenant.id" :label="tenant.name" :value="tenant.id"/></el-select></el-form-item><el-form-item label="状态"><el-radio-group v-model="organizationForm.status"><el-radio-button value="active">启用</el-radio-button><el-radio-button value="disabled">停用</el-radio-button></el-radio-group></el-form-item><el-form-item label="共享额度成员"><el-select v-model="organizationForm.member_ids" multiple filterable collapse-tags style="width:100%"><el-option v-for="user in users" :key="user.id" :label="billingUserLabel(user)" :value="user.id"/></el-select></el-form-item><el-form-item v-if="organizationForm.member_ids.length" label="客户管理员"><el-select v-model="organizationForm.admin_user_id" clearable style="width:100%"><el-option v-for="user in selectedOrganizationUsers" :key="user.id" :label="billingUserLabel(user)" :value="user.id"/></el-select></el-form-item><p class="tenant-help">加入后，新调用扣共享额度。个人余额和历史流水不迁移。</p></el-form><template #footer><el-button @click="showOrganization = false">取消</el-button><el-button type="primary" @click="saveOrganization">保存客户账户</el-button></template></el-dialog>
+    <el-dialog v-model="showOrganization" class="organization-dialog" :title="organizationForm.id ? '编辑客户账户' : '新建客户账户'" width="min(620px, 94vw)"><el-form label-position="top"><el-form-item label="客户账户名称"><el-input v-model="organizationForm.name" placeholder="例如：客户企业 A"/></el-form-item><el-form-item label="配置组"><el-select v-model="organizationForm.config_tenant_id" style="width:100%"><el-option v-for="tenant in activeTenants" :key="tenant.id" :label="tenant.name" :value="tenant.id"/></el-select></el-form-item><el-form-item label="状态"><el-radio-group v-model="organizationForm.status"><el-radio-button value="active">启用</el-radio-button><el-radio-button value="disabled">停用</el-radio-button></el-radio-group></el-form-item><el-form-item label="共享额度成员"><el-select v-model="organizationForm.member_ids" multiple filterable collapse-tags style="width:100%"><el-option v-for="user in memberChoices" :key="user.id" :label="billingUserLabel(user)" :value="user.id"/></el-select></el-form-item><el-form-item v-if="organizationForm.member_ids.length" label="客户管理员"><el-select v-model="organizationForm.admin_user_id" clearable style="width:100%"><el-option v-for="user in selectedOrganizationUsers" :key="user.id" :label="billingUserLabel(user)" :value="user.id"/></el-select></el-form-item><p class="tenant-help">加入后，新调用扣共享额度。个人余额和历史流水不迁移。</p></el-form><template #footer><el-button @click="showOrganization = false">取消</el-button><el-button type="primary" @click="saveOrganization">保存客户账户</el-button></template></el-dialog>
     <el-dialog v-model="showOrganizationBalance" title="调整客户共享额度" width="min(460px, 94vw)"><el-form label-position="top"><el-form-item label="客户账户"><el-input :model-value="selectedOrganization?.name" disabled/></el-form-item><el-form-item label="变动积分"><el-input-number v-model="organizationBalance.amount_credits" :precision="4" :step="100" style="width:100%"/><p class="tenant-help">正数发放额度。负数扣减额度。</p></el-form-item><el-form-item label="原因"><el-input v-model="organizationBalance.reason" type="textarea" :rows="3"/></el-form-item></el-form><template #footer><el-button @click="showOrganizationBalance = false">取消</el-button><el-button type="primary" @click="adjustOrganizationBalance">确认调整</el-button></template></el-dialog>
     <el-dialog v-model="showTenant" class="tenant-dialog" :title="tenantForm.id ? '编辑项目分组' : '新建项目分组'" width="min(560px, 94vw)"><el-form label-position="top"><el-form-item label="分组名称"><el-input v-model="tenantForm.name"/></el-form-item><el-form-item v-if="tenantForm.id" label="共享价目表（按供应商）"><div v-for="(binding, idx) in tenantForm.price_book_bindings" :key="idx" class="price-binding-row"><el-select v-model="binding.provider" style="width:200px" @change="binding.price_book_id = null"><el-option label="全部供应商（兜底）" value=""/><el-option v-for="p in priceBookProviders" :key="p" :label="p" :value="p"/></el-select><el-select v-model="binding.price_book_id" clearable placeholder="不绑定" style="flex:1"><el-option v-for="book in publishedBooksForProvider(binding.provider)" :key="book.id" :label="book.name" :value="book.id"/></el-select><el-button link type="danger" @click="tenantForm.price_book_bindings.splice(idx, 1)">删除</el-button></div><el-button size="small" @click="tenantForm.price_book_bindings.push({ provider: '', price_book_id: null })">添加供应商价目表</el-button><p class="tenant-help">每个供应商可绑定一本已发布价目表，调用按实际服务的供应商取价；未绑定时回落到平台价目表。AI、默认模型与 SD2 认证请通过“AI / SD2 配置”维护；保存价目不会改动这些配置。</p></el-form-item></el-form><template #footer><el-button @click="showTenant = false">取消</el-button><el-button type="primary" @click="saveTenant">保存</el-button></template></el-dialog>
     <el-dialog v-model="showTenantConfigs" class="tenant-config-dialog" :title="`${configTenant?.name || ''} · AI 与 SD2 配置`" width="min(1180px, 96vw)" destroy-on-close><AIConfigContent v-if="configTenant" :tenant-id="configTenant.id" :tenant-name="configTenant.name" /></el-dialog>
@@ -325,15 +393,17 @@
 import { computed, defineAsyncComponent, defineComponent, h, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElCheckbox, ElDatePicker, ElInput, ElMessage, ElMessageBox, ElPagination, ElTable, ElTableColumn, ElTimeline, ElTimelineItem } from 'element-plus'
-import { ArrowRight, CircleCheckFilled, PictureFilled, Search, Setting, VideoCamera, WalletFilled, WarningFilled } from '@element-plus/icons-vue'
+import { readAuthUser } from '@/utils/authUser'
+import { accountState, actionDetails, listedAccounts, recycleEntries } from '@/utils/accountLifecycle'
+import { ArrowRight, ArrowDown, CircleCheckFilled, Search, PictureFilled, Setting, VideoCamera, WalletFilled, WarningFilled } from '@element-plus/icons-vue'
 import { adminAPI } from '@/api/account'
 import { costsAPI } from '@/api/costs'
 import request from '@/utils/request'
 import BillingTransactionTable from '@/components/BillingTransactionTable.vue'
 import GptBillingPanel from '@/components/GptBillingPanel.vue'
 import UsageOwnershipFilters from '@/components/UsageOwnershipFilters.vue'
-import { formatCredits } from '@/utils/billingPresentation'
 import { comparePersonalBalance, userBalanceGroups } from '@/utils/userBalanceGroups'
+import { formatCredits } from '@/utils/billingPresentation'
 import { meterNames, sourceKindLabel, serviceTypeLabel } from '@/utils/costPresentation'
 import { ownershipLabels } from '@/utils/costOwnership'
 import { defaultUsageDates, readUsageRange, usageDateLabel, usageProjectOptionsScope, usageRangeParams, usageRangeQuery } from '@/utils/operationsUsageQuery'
@@ -359,7 +429,7 @@ const route = useRoute(); const router = useRouter()
 const validViews = ['overview', 'production', 'archives', 'reconciliations', 'projectUsage', 'governance']
 const activeView = ref(validViews.includes(route.query.tab) ? route.query.tab : 'overview')
 const showGpt = ref(false)
-const governanceSettings = ['users', 'organizations', 'tenants', 'assetRebind', 'paymentOrders', 'prices', 'transactions', 'usage', 'audit']
+const governanceSettings = ['users', 'organizations', 'recycle', 'tenants', 'assetRebind', 'paymentOrders', 'prices', 'transactions', 'usage', 'audit']
 const governanceTab = ref(route.query.settings === 'tenants' ? 'tenants' : route.query.settings === 'organizations' ? 'organizations' : 'users')
 if (governanceSettings.includes(route.query.settings)) governanceTab.value = route.query.settings
 const loading = ref(false); const overview = ref(null)
@@ -538,10 +608,66 @@ async function waiveReconciliation(row) {
 }
 const filteredArchives = computed(() => filters.archives.status ? archives.value.filter((row) => row.archive_status === filters.archives.status) : archives.value)
 const filteredReconciliations = computed(() => filters.reconciliations.status ? reconciliations.value.filter((row) => row.status === filters.reconciliations.status) : reconciliations.value)
+const signedInId = Number(readAuthUser()?.id)
 const userSearch = ref('')
+const userStatus = ref('')
+const customerSearch = ref('')
+const recycleSearch = ref('')
+const changingAccount = ref(false)
+const listedUsers = computed(() => listedAccounts(users.value, userSearch.value, userStatus.value))
 const expandedGroupId = ref('all')
-const balanceGroups = computed(() => userBalanceGroups(users.value, tenants.value, userSearch.value))
+const balanceGroups = computed(() => userBalanceGroups(listedUsers.value, tenants.value))
 const expandedGroup = computed(() => balanceGroups.value.find(group => group.id === expandedGroupId.value))
+const listedOrganizations = computed(() => listedAccounts(customerOrganizations.value, customerSearch.value))
+const recycled = computed(() => recycleEntries(users.value, customerOrganizations.value, recycleSearch.value))
+const memberChoices = computed(() => users.value.filter(user => organizationForm.member_ids.includes(user.id) ||
+  (!user.archived_at && !customerOrganizations.value.some(org => org.id === user.organization_id && org.archived_at))))
+
+let directoryRequest = 0
+async function refreshDirectory() {
+  const ticket = ++directoryRequest
+  const [people, organizations] = await Promise.all([adminAPI.users(), adminAPI.customerOrganizations()])
+  if (ticket !== directoryRequest) return
+  users.value = people
+  customerOrganizations.value = organizations
+}
+
+async function changeAccount(kind, row, action) {
+  if (changingAccount.value) return
+  const [label, consequence] = actionDetails(kind, action)
+  const target = kind === 'user' ? row.username : row.name
+  const expected_state = accountState(row)
+  const destructive = action === 'disable' || action === 'archive'
+  let reason
+  try {
+    const result = await ElMessageBox.prompt(() => h('div', { class: 'lifecycle-confirm' }, [
+      h('strong', target + '（ID ' + row.id + '）'),
+      h('p', consequence)
+    ]), '确认' + label, {
+      type: destructive ? 'warning' : 'info',
+      confirmButtonText: label, cancelButtonText: '取消',
+      confirmButtonClass: destructive ? 'el-button--danger' : '',
+      inputPlaceholder: '填写操作原因，记录到审计日志',
+      inputValidator: value => !!value?.trim() && value.trim().length <= 200 || '请填写 1 至 200 字的原因',
+      closeOnClickModal: false, customClass: 'account-confirm-box',
+    })
+    reason = result.value.trim()
+  } catch { return }
+  changingAccount.value = true
+  try {
+    await adminAPI.changeAccount(kind, row.id, {
+      action, expected_state, reason, confirm: true, idempotency_key: createClientRequestId(),
+    })
+    const message = { archive: kind === 'user' ? '账号已移入回收站' : '客户已归档', restore: '已恢复，当前仍为停用状态', disable: '账号已停用', enable: '账号已启用' }
+    ElMessage.success(message[action])
+  } catch (error) {
+    ElMessage.error(error.message || '操作失败，请刷新后重试')
+  } finally {
+    try { await refreshDirectory() } catch { ElMessage.warning('无法刷新账户列表，请重新加载页面核对状态') }
+    changingAccount.value = false
+  }
+}
+
 const filteredBillingUsers = computed(() => users.value.filter((user) => !filters.billing.role || user.role === filters.billing.role))
 const publishedBooks = computed(() => books.value.filter((book) => book.status === 'published'))
 const priceBookProviders = computed(() => [...new Set(publishedBooks.value.map((book) => book.provider || '').filter((p) => p))])
@@ -563,7 +689,7 @@ async function loadRebindCandidates() { if (!rebindCutoff.value) return ElMessag
 async function loadRebindRun() { if (!rebindRun.value?.id) return; rebindLoading.value = true; try { rebindRun.value = await adminAPI.richbestRebind(rebindRun.value.id) } catch (error) { ElMessage.error(error?.message || '读取任务失败') } finally { rebindLoading.value = false } }
 async function startRichbestRebind() { try { const result = await ElMessageBox.prompt(`将重新上传并绑定 ${selectedRebindBindings.value.length} 个素材。旧素材 ID 保留。请填写原因。`, '确认素材重绑', { inputPattern: /.+/, inputErrorMessage: '必须填写原因', confirmButtonText: '开始重绑', cancelButtonText: '取消', type: 'warning' }); rebindLoading.value = true; rebindRun.value = await adminAPI.createRichbestRebind({ confirm: true, reason: result.value, idempotency_key: createClientRequestId('richbest-rebind'), cutoff_at: new Date(rebindCutoff.value).toISOString(), binding_ids: selectedRebindBindings.value }); ElMessage.success('重绑任务已在后台启动') } catch (error) { if (error !== 'cancel' && error !== 'close') ElMessage.error(error?.message || '启动重绑失败') } finally { rebindLoading.value = false } }
 function ensureTenantDefaults() { const selected = new Set(tenantForm.ai_config_ids); for (const group of selectedConfigGroups.value) { if (!selected.has(tenantForm.default_config_ids[group.service_type])) tenantForm.default_config_ids[group.service_type] = group.configs[0].id } for (const type of Object.keys(tenantForm.default_config_ids)) { if (!selectedConfigGroups.value.some((group) => group.service_type === type)) delete tenantForm.default_config_ids[type] } }
-function billingUserLabel(user) { return `${user.display_name || user.username}（${user.username} · ${user.role === 'admin' ? '管理员' : '普通用户'}）` }
+function billingUserLabel(user) { return `${user.archived_at ? '已删除 · ' : ''}${user.display_name || user.username}（${user.username} · ${user.role === 'admin' ? '管理员' : '普通用户'}）` }
 function paymentOrderStatus(status) { return ({ pending:{label:'等待支付',type:'warning'},paid:{label:'已到账',type:'success'},closed:{label:'已关闭',type:'info'},expired:{label:'已过期',type:'info'},review_required:{label:'需要核查',type:'danger'},failed:{label:'下单失败',type:'danger'} })[status] || {label:status,type:'info'} }
 function billingFilterParams(page) { const [date_from, date_to] = filters.billing.dates || []; return { ...page, ...(date_from ? { date_from } : {}), ...(date_to ? { date_to } : {}), ...(filters.billing.role ? { role: filters.billing.role } : {}), ...(filters.billing.user_id ? { user_id: filters.billing.user_id } : {}), ...(filters.billing.drama_id ? { drama_id: filters.billing.drama_id } : {}), ...((filters.billing.tenant_id === 0 || filters.billing.tenant_id) ? { tenant_id: filters.billing.tenant_id } : {}), ...((filters.billing.organization_id === 0 || filters.billing.organization_id) ? { organization_id: filters.billing.organization_id } : {}) } }
 function usageBarHeight(value) { const values = usageSummary.value?.time_series || []; const max = Math.max(1, ...values.map((item) => Number(item.charged_micro || 0))); return Math.max(6, Math.round(Number(value || 0) / max * 100)) }
@@ -701,6 +827,11 @@ function exitProjectAudit() {
   return router.push({ query: { ...route.query, audit_drama_id: undefined } })
 }
 function onGovernanceTabChange(tab) {
+  if (['users', 'organizations', 'recycle'].includes(tab) && !auditProjectId(route.query)) {
+    router.replace({ query: { ...route.query, tab: 'governance', settings: tab } })
+    refreshDirectory().catch(() => ElMessage.warning('账户列表刷新失败'))
+  }
+  if (tab === 'audit') refreshGovernanceTab().catch(() => {})
   if (auditProjectId(route.query) && tab !== 'usage') {
     return router.push({ query: { ...route.query, settings: tab, audit_drama_id: undefined } })
   }
@@ -728,15 +859,13 @@ async function loadModelUsage() {
   usageSummary.value = summary
 }
 async function loadGovernance() {
-  const [nextUsers, nextBooks, nextTenants, nextOrganizations, nextConfigs, nextTransactions, nextPayments, nextAudit] = await Promise.all([
-    adminAPI.users(), adminAPI.priceBooks(), adminAPI.tenants(), adminAPI.customerOrganizations(), request.get('/ai-configs'),
+  const [nextBooks, nextTenants, nextConfigs, nextTransactions, nextPayments, nextAudit] = await Promise.all([
+    adminAPI.priceBooks(), adminAPI.tenants(), request.get('/ai-configs'),
     adminAPI.transactions(billingFilterParams(pages.transactions)), adminAPI.paymentOrders({ ...pages.paymentOrders, ...filters.payments }),
-    adminAPI.audit(pages.audit), loadModelUsage(),
+    adminAPI.audit(pages.audit), loadModelUsage(), refreshDirectory(),
   ])
-  users.value = nextUsers
   books.value = nextBooks
   tenants.value = nextTenants
-  customerOrganizations.value = nextOrganizations
   availableConfigs.value = nextConfigs
   applyPage(transactions, 'transactions', nextTransactions)
   applyPage(paymentOrders, 'paymentOrders', nextPayments)
@@ -745,8 +874,7 @@ async function loadGovernance() {
 // 轮询治理视图时只刷新当前 tab 的数据源，避免每 30s 并发十个请求。
 async function refreshGovernanceTab() {
   const tab = governanceTab.value
-  if (tab === 'users') users.value = await adminAPI.users()
-  else if (tab === 'organizations') customerOrganizations.value = await adminAPI.customerOrganizations()
+  if (['recycle', 'users', 'organizations'].includes(tab)) await refreshDirectory()
   else if (tab === 'tenants') tenants.value = await adminAPI.tenants()
   else if (tab === 'transactions') applyPage(transactions, 'transactions', await adminAPI.transactions(billingFilterParams(pages.transactions)))
   else if (tab === 'paymentOrders') applyPage(paymentOrders, 'paymentOrders', await adminAPI.paymentOrders({ ...pages.paymentOrders, ...filters.payments }))
@@ -799,8 +927,16 @@ function openProductionReproduction() {
 }
 async function handleProductionAction(action) { const labels = { generation: '重试生成', upscale: '仅重试超分', interpolation: '仅重试插帧', adopt: '采用原片', archive: '仅重试 OSS' }; const prompts = { generation: '将使用失败任务的请求快照重新提交生成。', adopt: '将按既有安全流程执行，不会重新提交原始视频。' }; try { const result = await ElMessageBox.prompt(`${prompts[action] || '将按既有安全流程执行。'}请填写处置原因。`, '二次确认', { inputPattern: /.+/, inputErrorMessage: '必须填写原因', confirmButtonText: '确认处置', cancelButtonText: '取消' }); const data = { confirm: true, reason: result.value, idempotency_key: createClientRequestId() }; if (action === 'generation') await adminAPI.retryGeneration(productionDetail.value.omni_job_id, data); else if (action === 'adopt') await adminAPI.adoptProductionSource(productionDetail.value.id, data); else if (action === 'archive') await adminAPI.retryProductionArchive(productionDetail.value.id, data); else await adminAPI.retryProductionPostprocess(productionDetail.value.id, { ...data, stage: action }); await openProduction(productionDetail.value.id); await loadProduction(); ElMessage.success(`${labels[action]}已提交`) } catch (error) { if (error !== 'cancel' && error !== 'close') ElMessage.error(error?.message || '处置失败') } }
 async function downloadProduction() { const blob = await adminAPI.productionExport(filters.production); const url = URL.createObjectURL(blob); const anchor = document.createElement('a'); anchor.href = url; anchor.download = `production-${new Date().toISOString().slice(0, 10)}.csv`; anchor.click(); URL.revokeObjectURL(url) }
-function auditResult(detail) {
-  try { const result = JSON.parse(detail || '{}').result; return ({ success: '成功', rejected: '拒绝', sent: '已发送', failed: '失败', ignored: '未发送' })[result] || '—' } catch (_) { return '—' }
+const lifecycleLabels = {
+  'user.disable': '停用账号', 'user.enable': '启用账号', 'user.archive': '删除账号', 'user.restore': '恢复账号',
+  'customer_organization.archive': '归档客户', 'customer_organization.restore': '恢复客户',
+}
+function auditResult(row) {
+  try {
+    const { result, reason } = JSON.parse(row.detail_json || '{}')
+    if (lifecycleLabels[row.action] && reason && result === 'success') return '成功 · ' + reason
+    return ({ success: '成功', rejected: '拒绝', sent: '已发送', failed: '失败', ignored: '未发送' })[result] || '—'
+  } catch (_) { return '—' }
 }
 async function resetUserPassword(user) {
   try { await ElMessageBox.confirm(`将为账号「${user.username}」生成临时密码，并使原密码和登录状态失效。`, '确认重置密码', { confirmButtonText: '生成临时密码', cancelButtonText: '取消', type: 'warning' }) } catch (_) { return }
@@ -1222,9 +1358,24 @@ html.light .console{--ink:var(--text-primary);--muted:var(--text-muted);--line:v
 .user-groups button[aria-expanded="true"] .el-icon { transform: rotate(90deg); }
 .user-groups button[aria-expanded="true"] small { color: inherit; }
 .user-groups, .users-table-scroll { font-variant-numeric: tabular-nums; }
-.users-table-scroll :deep(.el-table) { min-width: 1060px; }
-@media(max-width: 76rem) {
-  .users-table-scroll :deep(.el-table__cell.is-fixed-column--right) { position: static !important; }
+.directory-toolbar { display:flex; align-items:center; flex-wrap:wrap; gap:.75rem; margin:0 0 1rem }
+.directory-toolbar .el-input { width:min(100%, 20rem) }
+.directory-toolbar .el-select { width:8rem }
+.directory-count { color:var(--muted); font-size:.86rem; margin-right:auto }
+.restore-note, .current-operator { font-size:.86rem; color:var(--muted) }
+.directory-table { max-width:100%; overflow-x:auto; font-variant-numeric:tabular-nums }
+.directory-table small { display:block; color:var(--muted); line-height:1.5 }
+.directory-table strong, .directory-table small { overflow-wrap:anywhere }
+.directory-actions { display:flex; flex-wrap:wrap; gap:.65rem; align-items:center }
+.directory-actions :deep(.el-button) { margin:0 }
+.delete-account { color:var(--el-color-danger) }
+:global(.account-confirm-box) { max-height:90dvh; overflow:auto }
+:global(.lifecycle-confirm) { overflow-wrap:anywhere; line-height:1.6 }
+:global(.lifecycle-confirm p) { margin-top:.5rem }
+@media(max-width:45rem){
+  .directory-toolbar .el-input { width:100% }
+  .directory-table :deep(.el-table__cell.is-fixed-column--right) { position:static!important }
+  .directory-table :deep(.el-table__cell.is-fixed-column--right::before) { display:none }
 }
 .production-output{margin:18px 0}.production-output h3{margin:0 0 12px}.production-output video{display:block;width:100%;max-height:min(420px,44vh);background:#000;border-radius:10px;object-fit:contain}.production-output p{color:var(--text-secondary);font-size:13px}
 .project-usage-workbench,.historical-usage,.historical-usage>div,.historical-overview-grid>section,.historical-detail,.historical-usage .table-scroll{min-width:0}

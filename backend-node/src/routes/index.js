@@ -187,6 +187,7 @@ function setupRouter(cfg, db, log) {
   adminRouter.post('/users', admin.createUser);
   adminRouter.post('/users/:id/reset-password', recovery.adminReset);
   adminRouter.patch('/users/:id', admin.updateUser);
+  adminRouter.post('/users/:id/lifecycle', admin.userLifecycle);
   adminRouter.post('/users/:id/balance-adjustments', admin.balanceAdjustment);
   adminRouter.post('/users/:id/balance-corrections', admin.balanceCorrection);
   adminRouter.get('/tenants', admin.tenants);
@@ -199,6 +200,7 @@ function setupRouter(cfg, db, log) {
   adminRouter.post('/customer-organizations', admin.createCustomerOrganization);
   adminRouter.get('/customer-organizations/:id', admin.customerOrganization);
   adminRouter.patch('/customer-organizations/:id', admin.updateCustomerOrganization);
+  adminRouter.post('/customer-organizations/:id/lifecycle', admin.organizationLifecycle);
   adminRouter.put('/customer-organizations/:id/members', admin.replaceCustomerOrganizationMembers);
   adminRouter.post('/customer-organizations/:id/balance-adjustments', admin.adjustCustomerOrganizationBalance);
   adminRouter.get('/price-books', admin.priceBooks);

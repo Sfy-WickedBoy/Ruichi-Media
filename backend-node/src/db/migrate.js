@@ -323,6 +323,10 @@ function ensureAllColumns(database) {
     { name: 'deleted_at',   type: 'TEXT' },
   ]);
 
+  // Nullable markers leave existing accounts and historical ownership unchanged.
+  ensureColumns(database, 'users', [{ name: 'archived_at', type: 'TEXT' }]);
+  ensureColumns(database, 'customer_organizations', [{ name: 'archived_at', type: 'TEXT' }]);
+
   // --- tenants ---（兜底列：新用户默认分组标记，见 migrations/61）
   try {
     database.exec(`CREATE TABLE IF NOT EXISTS tenants (

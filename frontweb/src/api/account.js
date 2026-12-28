@@ -36,7 +36,11 @@ export const gptAPI = {
 
 export const adminAPI = {
   resetPassword: (id) => request.post(`/admin/users/${id}/reset-password`, { confirm: true }),
-  users: () => request.get('/admin/users'),
+  users: () => request.get('/admin/users', { params: { include_archived: 1 } }),
+  changeAccount: (kind, id, data) => request.post(
+    '/admin/' + (kind === 'user' ? 'users' : 'customer-organizations') + '/' + id + '/lifecycle', data,
+    { errorHandledLocally: true, headers: { 'X-Request-ID': data.idempotency_key } },
+  ),
   createUser: (data) => request.post('/admin/users', data),
   updateUser: (id, data) => request.patch(`/admin/users/${id}`, data),
   adjustBalance: (id, data) => request.post(`/admin/users/${id}/balance-adjustments`, data),
@@ -47,7 +51,7 @@ export const adminAPI = {
   updateTenant: (id, data) => request.patch(`/admin/tenants/${id}`, data),
   setTenantMember: (tenantId, userId, data) => request.put(`/admin/tenants/${tenantId}/members/${userId}`, data),
   replaceTenantBindings: (id, data) => request.put(`/admin/tenants/${id}/bindings`, data),
-  customerOrganizations: () => request.get('/admin/customer-organizations'),
+  customerOrganizations: () => request.get('/admin/customer-organizations', { params: { include_archived: 1 } }),
   customerOrganization: (id) => request.get(`/admin/customer-organizations/${id}`),
   createCustomerOrganization: (data) => request.post('/admin/customer-organizations', data),
   updateCustomerOrganization: (id, data) => request.patch(`/admin/customer-organizations/${id}`, data),

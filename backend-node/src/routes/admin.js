@@ -1,3 +1,4 @@
+const { changeAccount } = require('../services/accountLifecycleService');
 const auth = require('../services/authService');
 const billing = require('../services/billingService');
 const operations = require('../services/adminOperationsService');
@@ -10,6 +11,17 @@ const response = require('../response');
 
 module.exports = function adminRoutes(db, log = console, cfg = {}) {
   function guarded(fn) { return (req, res) => { try { fn(req, res); } catch (e) { response.badRequest(res, e.message); } }; }
+  function lifecycle(kind) {
+    return guarded((req, res) => response.success(res, changeAccount(db, req.auth.id, kind, Number(req.params.id), confirmed(req))));
+  }
+  function directory(req, rows) {
+    return req.query.include_archived === '1' ? rows : rows.filter(row => !row.archived_at);
+  }
+  function requireListedUser(id) {
+    if (db.prepare('SELECT archived_at FROM users WHERE id=?').get(Number(id))?.archived_at) {
+      throw new Error('账号已删除，请先从回收站恢复');
+    }
+  }
   function guardedAsync(fn) { return async (req, res) => { try { await fn(req, res); } catch (e) { response.badRequest(res, e.message); } }; }
   function usageQuery(fn) {
     return (req, res) => {
@@ -66,7 +78,9 @@ module.exports = function adminRoutes(db, log = console, cfg = {}) {
       response.success(res, require('../services/modelCatalogService').save(db, req.auth.id, req.body || {}, log));
     }),
     modelPriceDraft: guarded((req, res) => response.created(res, require('../services/modelCatalogService').createPriceDraft(db, req.auth.id, req.body || {}))),
-    users: (_req, res) => response.success(res, billing.listUsers(db)),
+    userLifecycle: lifecycle('user'),
+    organizationLifecycle: lifecycle('customer_organization'),
+    users: (req, res) => response.success(res, directory(req, billing.listUsers(db))),
     createUser: guarded((req, res) => {
       auth.validateNewPassword(req.body?.password);
       const user = auth.createUser(db, req.body || {}, req.auth.id);
@@ -82,7 +96,7 @@ module.exports = function adminRoutes(db, log = console, cfg = {}) {
         if (!target || target.role !== 'user' || target.console_access || target.account_kind !== 'creator') return response.forbidden(res, '只能重置创作账号的密码');
       }
       const user = db.transaction(() => {
-        const updated = auth.updateUser(db, Number(req.params.id), req.body || {});
+        const updated = auth.updateUser(db, Number(req.params.id), req.body || {}, req.auth.id);
         if (updated) billing.audit(db, req.auth.id, req.body?.password ? 'user.password.admin_reset' : 'user.update', 'user', updated.id, {
           role: updated.role, account_kind: updated.account_kind || 'creator', is_active: updated.is_active,
           ...(req.body?.password ? { result: 'success', method: 'legacy_password_patch' } : {}),
@@ -109,6 +123,7 @@ module.exports = function adminRoutes(db, log = console, cfg = {}) {
       response.success(res, tenant);
     }),
     setTenantMember: guarded((req, res) => {
+      requireListedUser(req.params.userId);
       const tenant = tenants.setMember(db, Number(req.params.id), Number(req.params.userId), req.body?.role);
       billing.audit(db, req.auth.id, 'tenant.member.set', 'tenant', tenant.id, { user_id: Number(req.params.userId), role: req.body?.role || 'creator' });
       response.success(res, tenant);
@@ -118,7 +133,7 @@ module.exports = function adminRoutes(db, log = console, cfg = {}) {
       billing.audit(db, req.auth.id, 'tenant.bindings.replace', 'tenant', tenant.id, { ai_config_ids: req.body?.ai_config_ids || [], sd2_config_ids: req.body?.sd2_config_ids || [], price_book_id: req.body?.price_book_id || null });
       response.success(res, tenant);
     }),
-    customerOrganizations: (_req, res) => response.success(res, customerOrganizations.listOrganizations(db).map((item) => ({ ...item, ...billing.publicAccount({ ...item, organization_id: item.id, account_scope: 'organization', account_name: item.name }) }))),
+    customerOrganizations: (req, res) => response.success(res, directory(req, customerOrganizations.listOrganizations(db)).map((item) => ({ ...item, ...billing.publicAccount({ ...item, organization_id: item.id, account_scope: 'organization', account_name: item.name }) }))),
     customerOrganization: (req, res) => {
       const organization = customerOrganizations.organizationDetail(db, Number(req.params.id));
       return organization ? response.success(res, { ...organization, account: billing.publicAccount({ ...organization.account, organization_id: organization.id, account_scope: 'organization', account_name: organization.name }) }) : response.notFound(res, '客户账户不存在');
@@ -145,6 +160,7 @@ module.exports = function adminRoutes(db, log = console, cfg = {}) {
       response.success(res, billing.publicAccount({ ...result, organization_id: Number(req.params.id), account_scope: 'organization' }));
     }),
     adjust: guarded((req, res) => {
+      requireListedUser(req.params.id);
       const body = req.body || {};
       const account = body.target_credits !== undefined
         ? billing.setBalance(db, req.auth.id, Number(req.params.id), body.target_credits, body.reason)
@@ -152,6 +168,7 @@ module.exports = function adminRoutes(db, log = console, cfg = {}) {
       response.success(res, billing.publicAccount(account));
     }),
     balanceAdjustment: guarded((req, res) => {
+      requireListedUser(req.params.id);
       const body = req.body || {};
       const account = billing.adjustBalance(db, req.auth.id, Number(req.params.id), body.amount_credits, body.reason, {
         operation: body.operation, idempotency_key: body.idempotency_key,
@@ -159,6 +176,7 @@ module.exports = function adminRoutes(db, log = console, cfg = {}) {
       response.success(res, billing.publicAccount(account));
     }),
     balanceCorrection: guarded((req, res) => {
+      requireListedUser(req.params.id);
       const body = req.body || {};
       response.success(res, billing.publicAccount(billing.setBalance(db, req.auth.id, Number(req.params.id), body.target_credits, body.reason, {
         idempotency_key: body.idempotency_key,

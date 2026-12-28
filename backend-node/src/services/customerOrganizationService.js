@@ -55,6 +55,9 @@ function saveOrganization(db, actorId, input, organizationId) {
   const at = new Date().toISOString();
   let id = Number(organizationId);
   if (id) {
+    if (db.prepare('SELECT archived_at FROM customer_organizations WHERE id=?').get(id)?.archived_at) {
+      throw new Error('客户已归档，请先从回收站恢复');
+    }
     const changed = db.prepare('UPDATE customer_organizations SET name=?,status=?,config_tenant_id=?,updated_at=? WHERE id=?')
       .run(name, status, tenantId, at, id);
     if (!changed.changes) return null;
@@ -74,12 +77,19 @@ function saveOrganization(db, actorId, input, organizationId) {
 function replaceMembers(db, organizationId, members) {
   const organization = organizationDetail(db, organizationId);
   if (!organization) throw new Error('客户账户不存在');
+  if (organization.archived_at) throw new Error('客户已归档，请先从回收站恢复');
   const requested = Array.isArray(members) ? members : [];
   const seen = new Set();
   const normalized = requested.map((item) => {
     const userId = Number(typeof item === 'object' ? item.user_id : item);
     if (!Number.isSafeInteger(userId) || userId <= 0 || seen.has(userId)) throw new Error('成员列表无效');
-    if (!db.prepare('SELECT 1 FROM users WHERE id=?').get(userId)) throw new Error('成员不存在');
+    const member = db.prepare(`SELECT u.archived_at, m.organization_id, o.archived_at AS customer_archived_at
+      FROM users u LEFT JOIN customer_organization_memberships m ON m.user_id=u.id
+      LEFT JOIN customer_organizations o ON o.id=m.organization_id WHERE u.id=?`).get(userId);
+    if (!member) throw new Error('成员不存在');
+    if (member.organization_id !== organization.id && (member.archived_at || member.customer_archived_at)) {
+      throw new Error('请先恢复已删除的账号或已归档的客户，再调整成员');
+    }
     seen.add(userId);
     return { user_id: userId, role: item?.role === 'organization_admin' ? 'organization_admin' : 'member' };
   });

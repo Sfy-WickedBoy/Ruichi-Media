@@ -4,7 +4,7 @@ const { audit } = require('./billingService');
 const { operationsInternalMemberIds } = require('./operationsUsageScope');
 
 const CUSTOMERS = `
-  SELECT o.id,o.name,o.status,o.config_tenant_id,t.name config_tenant_name,
+  SELECT o.id,o.name,o.status,o.archived_at,o.config_tenant_id,t.name config_tenant_name,
     CASE
       WHEN t.id IS NULL OR t.status <> 'active' THEN 'missing'
       WHEN t.name = '默认项目组' OR t.is_new_user_default = 1
@@ -20,7 +20,7 @@ const CUSTOMERS = `
   FROM customer_organizations o LEFT JOIN tenants t ON t.id=o.config_tenant_id`;
 
 const INDIVIDUAL_USERS = `
-  SELECT u.id,u.username,u.display_name,t.id config_tenant_id,t.name config_tenant_name
+  SELECT u.id,u.username,u.display_name,u.archived_at,t.id config_tenant_id,t.name config_tenant_name
   FROM users u LEFT JOIN tenant_memberships tm ON tm.user_id=u.id
   LEFT JOIN tenants t ON t.id=tm.tenant_id`;
 
@@ -39,6 +39,7 @@ function individualCustomer(row) {
   return {
     id: row.id,
     name: row.display_name || row.username,
+    ...(row.archived_at && { archived_at: row.archived_at }),
     config_tenant_id: row.config_tenant_id,
     config_tenant_name: row.config_tenant_name,
     members: [{ id: row.id, username: row.username, display_name: row.display_name }],
@@ -80,7 +81,7 @@ function tree(db) {
     customers, individual_customers: individualCustomers, internal, pending,
     available_users: db.prepare(`
       SELECT u.id,u.username,u.display_name FROM users u
-      WHERE NOT EXISTS (SELECT 1 FROM operations_individual_customers i WHERE i.user_id=u.id)
+      WHERE u.archived_at IS NULL AND NOT EXISTS (SELECT 1 FROM operations_individual_customers i WHERE i.user_id=u.id)
       ORDER BY u.id
     `).all(),
     available_individual_users: db.prepare(`
@@ -95,7 +96,7 @@ function addIndividualCustomer(db, actorId, userId) {
   return db.transaction(() => {
     const row = db.prepare(`
       ${INDIVIDUAL_USERS} LEFT JOIN operations_individual_customers i ON i.user_id=u.id
-      WHERE u.id=? AND (i.user_id IS NOT NULL OR (${INDIVIDUAL_ELIGIBILITY}))
+      WHERE u.id=? AND u.archived_at IS NULL AND (i.user_id IS NOT NULL OR (${INDIVIDUAL_ELIGIBILITY}))
     `).get(id);
     if (!row) throw new Error('请选择未加入共享客户账户或内部漫剧的有效创作账号');
     const insert = db.prepare(`
@@ -119,8 +120,11 @@ function setProject(db, actorId, dramaId, input) {
   const individualId = hasIndividual ? positiveId(input.individual_user_id, '请选择独立客户') : null;
   return db.transaction(() => {
     if (!db.prepare('SELECT 1 FROM dramas WHERE id=? AND deleted_at IS NULL').get(id)) throw new Error('项目不存在');
-    if (organizationId && !db.prepare('SELECT 1 FROM customer_organizations WHERE id=?').get(organizationId)) {
+    if (organizationId && !db.prepare('SELECT 1 FROM customer_organizations WHERE id=? AND archived_at IS NULL').get(organizationId)) {
       throw new Error('客户账户不存在');
+    }
+    if (individualId && db.prepare('SELECT archived_at FROM users WHERE id=?').get(individualId)?.archived_at) {
+      throw new Error('独立客户已删除，请先从回收站恢复');
     }
     if (individualId && !db.prepare('SELECT 1 FROM operations_individual_customers WHERE user_id=?').get(individualId)) {
       if (!db.prepare('SELECT 1 FROM operations_effective_members WHERE individual_user_id=?').get(individualId)) {
@@ -167,13 +171,14 @@ function replaceInternalMembers(db, actorId, userIds) {
   const next = new Set(userIds.map(value => positiveId(value, '成员列表无效')));
   if (next.size !== userIds.length) throw new Error('成员列表有重复账号');
   return db.transaction(() => {
-    const existingUser = db.prepare('SELECT 1 FROM users WHERE id=?');
+    const current = new Set(operationsInternalMemberIds(db));
+    const existingUser = db.prepare('SELECT archived_at FROM users WHERE id=?');
     const independent = db.prepare('SELECT 1 FROM operations_individual_customers WHERE user_id=?');
     for (const id of next) {
-      if (!existingUser.get(id)) throw new Error('成员不存在');
+      const member = existingUser.get(id);
+      if (!member || (member.archived_at && !current.has(id))) throw new Error('成员不存在或已删除');
       if (independent.get(id)) throw new Error('已标记为独立客户的账号不能归入内部漫剧');
     }
-    const current = new Set(operationsInternalMemberIds(db));
     const added = [...next].filter(id => !current.has(id));
     const removed = [...current].filter(id => !next.has(id));
     if (added.length || removed.length) {
@@ -223,6 +228,7 @@ function ensureCustomerConfigGroup(db, actorId, organizationId) {
     const selectCustomer = db.prepare(`${CUSTOMERS} WHERE o.id=?`);
     const customer = selectCustomer.get(id);
     if (!customer) throw new Error('客户账户不存在');
+    if (customer.archived_at) throw new Error('客户已归档，请先从回收站恢复');
     if (customer.config_group_state === 'dedicated') return customer;
     const members = db.prepare(`
       SELECT m.user_id,m.role organization_role,tm.role tenant_role,t.id effective_tenant_id
