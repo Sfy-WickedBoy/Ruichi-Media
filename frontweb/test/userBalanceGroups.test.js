@@ -17,7 +17,7 @@ const users = [
 test('按配置组 ID 归类，保留停用组、空组、共享额度成员和未分组用户', () => {
   const groups = userBalanceGroups(users, tenants)
   assert.deepEqual(groups.map(g => [g.name, g.members.map(u => u.id)]), [
-    ['全部用户', [1, 2, 3, 4]], ['内部漫剧', [1, 4]], ['制作组', [2]], ['新建组', []], ['未分组', [3]],
+    ['全部配置组', [1, 2, 3, 4]], ['内部漫剧', [1, 4]], ['制作组', [2]], ['新建组', []], ['未分组', [3]],
   ])
   assert.equal(groups[2].members[0], users[1])
 })
@@ -27,6 +27,16 @@ test('搜索忽略大小写和首尾空格，按组显示匹配的账号或显�
   assert.deepEqual(matches('  EDITOR-b '), [[4], [4], [], [], []])
   assert.deepEqual(matches('周'), [[1, 2], [1], [2], [], []])
   assert.deepEqual(matches('未知'), [[], [], [], [], []])
+})
+
+test('配置组下拉选项在搜索后仍保留原值和空组，人数与当前结果一致', () => {
+  const groupIds = ['all', '1', '2', '3', 'ungrouped']
+  for (const query of ['', 'member', 'guest', '无匹配']) {
+    const groups = userBalanceGroups(users, tenants, query)
+    assert.deepEqual(groups.map(group => group.id), groupIds)
+    assert.equal(groups[0].members.length, groups.slice(1).reduce((n, group) => n + group.members.length, 0))
+    assert.equal(groups.find(group => group.id === '1').members.length, query ? 0 : 2)
+  }
 })
 
 test('个人余额按数字升降序排列，不影响原始用户顺序和其他组', () => {
