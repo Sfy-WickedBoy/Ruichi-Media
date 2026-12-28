@@ -188,8 +188,8 @@ function finalize(db, log, id, actor, input = {}) {
     const at = new Date().toISOString();
     const task = require('./taskService').createTask(db, log, 'video_generation', String(p.row.drama_id || ''), actor.id, p.row.tenant_id);
     const newId = Number(db.prepare(`INSERT INTO video_generations
-      (drama_id,storyboard_id,owner_user_id,tenant_id,billing_authorization_id,provider,prompt,model,duration,aspect_ratio,resolution,watermark,ai_config_id,status,task_id,created_at,updated_at)
-      VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,'processing',?,?,?)`).run(p.row.drama_id, p.row.storyboard_id, actor.id, p.row.tenant_id,
+      (drama_id,storyboard_id,owner_user_id,tenant_id,billing_authorization_id,provider,prompt,model,duration,duration_locked,aspect_ratio,resolution,watermark,ai_config_id,status,task_id,created_at,updated_at)
+      VALUES (?,?,?,?,?,?,?,?,?,1,?,?,?,?,'processing',?,?,?)`).run(p.row.drama_id, p.row.storyboard_id, actor.id, p.row.tenant_id,
       auth.authorization_id, p.row.provider, p.row.prompt, p.row.model, p.row.duration, p.row.aspect_ratio, p.resolution, p.row.watermark,
       p.config.id, task.id, at, at).lastInsertRowid);
     const job = db.prepare('SELECT * FROM omni_video_jobs WHERE video_generation_id=? ORDER BY id DESC LIMIT 1').get(p.row.id);

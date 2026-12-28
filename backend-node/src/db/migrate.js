@@ -457,6 +457,8 @@ function ensureAllColumns(database) {
     { name: 'prompt',               type: 'TEXT' },
     { name: 'model',                type: 'TEXT' },
     { name: 'duration',             type: 'REAL' },
+    // Old jobs and callers that omit duration retain the storyboard fallback.
+    { name: 'duration_locked',      type: 'INTEGER NOT NULL DEFAULT 0' },
     { name: 'aspect_ratio',         type: 'TEXT' },
     { name: 'resolution',           type: 'TEXT' },
     { name: 'seed',                 type: 'INTEGER' },

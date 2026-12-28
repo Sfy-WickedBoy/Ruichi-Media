@@ -81,3 +81,32 @@ test('Seedance selector labels preserve model variants and omit release numbers'
   assert.equal(seedanceDisplayName('dreamina-seedance-2.0-mini'), 'Dreamina Seedance 2.0 Mini');
   assert.equal(seedanceDisplayName('happywan-prime'), null);
 });
+
+test('explicit durations must be representable by both the selected model and its adapter', () => {
+  const { validateDuration } = require('../src/services/videoModelCapabilities');
+  for (const [provider, model, seconds, invalid] of [
+    ['richbest', 'doubao-seedance-2.5-flash', 30, 31],
+    ['richbest', 'vega-1.5-pro', 30, 31],
+    ['qianwenai-happywan', 'happywan-prime', 45, 46],
+    ['volcengine', 'doubao-seedance-2-0-fast-260128', 15, 30],
+    ['volcengine', 'doubao-seedance-1.5-pro', 12, 13],
+    ['kling', 'kling-v2', 10, 8],
+    ['kling_omni', 'kling-video-o1', 5, 6],
+    ['sora', 'sora', 12, 10],
+    ['gemini', 'veo', 8, 10],
+    ['vidu', 'viduq2', 10, 12],
+    ['agnes', 'agnes-video-v2.0', 5, 15],
+    ['jimeng_ai_api', 'seedance', 6, 5],
+    ['xai', 'grok-video', 15, 16],
+  ]) {
+    const config = { provider, api_protocol: provider };
+    const capability = { model, limits: modelLimits({}, {}, model, config) };
+    assert.equal(validateDuration(capability, config, String(seconds)), seconds, model);
+    assert.throws(() => validateDuration(capability, config, invalid), /秒/, model);
+    assert.equal(validateDuration(capability, config, undefined), null);
+  }
+  assert.throws(() => validateDuration({ model: 'veo3' }, { api_protocol: 'veo3' }, 15), /不支持指定时长/);
+  const custom = { model: 'custom-video', limits: { duration: { min: 5, max: 35, step: 5 } } };
+  assert.equal(validateDuration(custom, {}, 35), 35);
+  for (const invalid of [6, 15.5, 40, 'invalid']) assert.throws(() => validateDuration(custom, {}, invalid), /时长/);
+});

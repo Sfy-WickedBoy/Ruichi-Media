@@ -145,6 +145,22 @@ function modelLimits(settings, declared, model, config = null) {
     : limits;
 }
 
+// An explicit choice must survive both capability checks and serialization.
+// Missing durations retain the existing defaults and storyboard fallback.
+function validateDuration(capability, config, value) {
+  if (value == null || value === '') return null;
+  const seconds = Number(value);
+  const { min = 1, max, step = 1, values } = capability?.limits?.duration || {};
+  const model = capability.model;
+  if (!Number.isSafeInteger(seconds) || seconds < 1 || seconds < min || seconds > max
+      || (step > 0 && (seconds - min) % step !== 0)
+      || (Array.isArray(values) && !values.some(item => Number(item) === seconds))) {
+    throw new Error(`模型 ${model} 不支持该时长，请选择${Array.isArray(values) ? values.join('、') : max ? min + '–' + max : '有效的整数'} 秒`);
+  }
+  require('./videoClient').assertAdapterDuration(config, model, seconds);
+  return seconds;
+}
+
 function validateResolution(capability, requestedResolution) {
   const requested = String(requestedResolution || '').trim().toLowerCase();
   const allowed = Array.isArray(capability?.limits?.resolutions)
@@ -233,6 +249,7 @@ module.exports = {
   seedance20FastLimits,
   configuredModelLimits,
   modelLimits,
+  validateDuration,
   validateResolution,
   validateAspectRatio,
 };

@@ -85,10 +85,6 @@ function buildAuthorizationUsage(meters, billingSettings, duration, options = {}
   return usage;
 }
 
-function maxDurationForModel(model) {
-  return /seedance[-_]?2[-_]?5|2[-_]?5[-_]?260628|seedance[-_.]?2[-_.]?6(?:[-_.]?flash)?(?=$|[-_.])/i.test(String(model || '')) ? 30 : 15;
-}
-
 function quote(db, body, payer) {
   const model = String(body?.model || '').trim();
   if (!model || model === 'auto') throw new Error('请选择一个明确的视频模型');
@@ -112,7 +108,8 @@ function quote(db, body, payer) {
   const meters = billing.activeMeters(db, payer, 'video', billingTarget.billing_key, billingTarget.provider);
   const reserveOptions = { resolution: body.resolution || '480p', aspect_ratio: body.aspect_ratio || '16:9', model: billingTarget.provider_model, has_video_input: !!body.has_video_input, requested_duration: body.duration };
   // 与 create 的落库口径一致：缺省时长按 15s 估算，不再按 1s 报给用户。
-  const reserveDuration = videoTokenEstimate.normalizeDurationSeconds(body.duration);
+  const reserveDuration = capabilityService.validateDuration(capability, config, body.duration)
+    ?? videoTokenEstimate.normalizeDurationSeconds(body.duration);
   const usage = buildAuthorizationUsage(meters, billingSettings, reserveDuration, reserveOptions);
   if (!Object.keys(usage).length) throw new Error(`视频模型 ${billingTarget.billing_key} 未配置可用计费项，已拒绝调用`);
   const quoted = billing.quote(db, payer, {
@@ -196,6 +193,11 @@ function create(db, log, body, billingUser, savedVoices = null, savedResolutions
   capabilityService.validateResolution(resolutionCapability, body.resolution);
   capabilityService.validateAspectRatio(capability, body.aspect_ratio);
   validateShotAssetLimits(assets, capability);
+  const aiConfigs = require('./aiConfigService');
+  const config = aiConfigs.getConfig(db, capability.config_id);
+  // Waiting jobs already contain the admitted seconds. Keep their original policy.
+  const requestedDuration = body.__sd2_waiting_generation_id
+    ? body.duration : capabilityService.validateDuration(capability, config, body.duration);
   if (relayProfile?.omniReference) {
     require('./richbestProvider').assertVideoRequestShape({ model: capability.model, params: body });
     body.duration = Number(body.duration ?? 15);
@@ -207,12 +209,10 @@ function create(db, log, body, billingUser, savedVoices = null, savedResolutions
     if (assets.length) throw new Error('Vega 基础链路当前仅开放文生视频，请移除参考素材');
     require('./richbestProvider').assertVideoRequestShape({ model: capability.model, references: [], params: body });
     body.duration = Number(body.duration ?? 15);
-  } else body.duration = Math.min(maxDurationForModel(capability.model), Math.max(4, Math.round(Number(body.duration) || 15)));
+  } else body.duration = requestedDuration ?? 15;
   const creationMode = body.creation_mode || body.settings?.creation_mode || 'multi_reference';
   validateCreationMode(creationMode, assets, capability);
   const routed = routeAssets(db, expandVideoReferences(db, log, assets, capability.supports), capability.supports, body.audio_strategy);
-  const aiConfigs = require('./aiConfigService');
-  const config = aiConfigs.getConfig(db, capability.config_id);
   // Recovery keeps the policy recorded at original submission. A manual retry
   // creates a new generation and receives the current validation policy.
   const waitingSnapshot = body.__sd2_waiting_generation_id
@@ -330,9 +330,9 @@ function create(db, log, body, billingUser, savedVoices = null, savedResolutions
     db.prepare(`UPDATE video_generations SET billing_authorization_id = ?, provider = ?, prompt = ?, model = ?, duration = ?, aspect_ratio = ?, resolution = ?, upscale_resolution = ?, target_fps = ?, seed = ?, camera_fixed = ?, watermark = ?, image_url = ?, first_frame_url = ?, last_frame_url = ?, reference_image_urls = ?, draft_node_id = ?, status = ?, error_msg = NULL, updated_at = ? WHERE id = ?`)
       .run(authorization.authorization_id, billingTarget.provider, modelPrompt, capability.model, Number(body.duration) || null, body.aspect_ratio || null, body.resolution || null, upscaleResolution, targetFps, body.seed != null ? Number(body.seed) : null, body.camera_fixed ? 1 : 0, body.watermark ? 1 : 0, previewImage, first?.model_url || first?.local_path || first?.url || null, last?.model_url || last?.local_path || last?.url || null, imageUrls.length ? JSON.stringify(imageUrls) : null, body.source_context === 'creative_board' && body.draft_node_id != null ? String(body.draft_node_id).slice(0, 200) : null, 'processing', now, videoGenerationId);
   } else {
-    const result = db.prepare(`INSERT INTO video_generations (drama_id, storyboard_id, board_id, board_request_id, owner_user_id, tenant_id, billing_authorization_id, provider, prompt, model, duration, aspect_ratio, resolution, upscale_resolution, target_fps, seed, camera_fixed, watermark, image_url, first_frame_url, last_frame_url, reference_image_urls, intermediate_cleanup_enabled, postprocess_recovery_version, draft_node_id, status, task_id, created_at, updated_at)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, 1, ?, ?, ?, ?, ?)`)
-      .run(Number(body.drama_id) || null, body.storyboard_id ? Number(body.storyboard_id) : null, body.board_id ? Number(body.board_id) : null, body.source_context === 'creative_board' ? idempotencyKey : null, body.owner_user_id || payer.id, tenantId, authorization?.authorization_id || null, billingTarget.provider, modelPrompt, capability.model, Number(body.duration) || null, body.aspect_ratio || null, body.resolution || null, upscaleResolution,
+    const result = db.prepare(`INSERT INTO video_generations (drama_id, storyboard_id, board_id, board_request_id, owner_user_id, tenant_id, billing_authorization_id, provider, prompt, model, duration, duration_locked, aspect_ratio, resolution, upscale_resolution, target_fps, seed, camera_fixed, watermark, image_url, first_frame_url, last_frame_url, reference_image_urls, intermediate_cleanup_enabled, postprocess_recovery_version, draft_node_id, status, task_id, created_at, updated_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, 1, ?, ?, ?, ?, ?)`)
+      .run(Number(body.drama_id) || null, body.storyboard_id ? Number(body.storyboard_id) : null, body.board_id ? Number(body.board_id) : null, body.source_context === 'creative_board' ? idempotencyKey : null, body.owner_user_id || payer.id, tenantId, authorization?.authorization_id || null, billingTarget.provider, modelPrompt, capability.model, Number(body.duration) || null, Number(requestedDuration != null), body.aspect_ratio || null, body.resolution || null, upscaleResolution,
         targetFps, body.seed != null ? Number(body.seed) : null, body.camera_fixed ? 1 : 0, body.watermark ? 1 : 0,
         previewImage, first?.model_url || first?.local_path || first?.url || null, last?.model_url || last?.local_path || last?.url || null,
         imageUrls.length ? JSON.stringify(imageUrls) : null, body.source_context === 'creative_board' && body.draft_node_id != null ? String(body.draft_node_id).slice(0, 200) : null, waitingForSd2 ? 'sd2_waiting' : 'processing', task.id, now, now);
@@ -989,7 +989,7 @@ function list(db, query = {}) {
   const generationTime = toolOnly ? 'v.updated_at AS generation_updated_at,' : '';
   let sql = `SELECT j.*, v.status, v.video_url, v.local_path, v.poster_local_path, v.source_local_path, v.upscale_local_path,
     ${generationTime}
-    v.resolution, v.aspect_ratio, v.upscale_resolution, v.target_fps, v.upscale_status, v.interpolation_status,
+    v.duration, v.resolution, v.aspect_ratio, v.upscale_resolution, v.target_fps, v.upscale_status, v.interpolation_status,
     v.output_width, v.output_height, v.output_resolution, v.output_fps, v.output_duration_ms, v.error_msg, v.task_id, v.provider_task_id, v.billing_authorization_id, (SELECT charged_micro / 10000.0 FROM billing_usage_logs u WHERE u.authorization_id=v.billing_authorization_id LIMIT 1) AS actual_points, t.progress AS task_progress, t.message AS task_message, t.updated_at AS task_updated_at,
     s.active_video_generation_id, s.local_path AS storyboard_local_path, sequence_shot.omni_job_id AS sequence_current_omni_job_id
     FROM omni_video_jobs j JOIN video_generations v ON v.id = j.video_generation_id

@@ -8,7 +8,16 @@ const generationSettings = require('../src/services/generationSettingsService');
 
 const log = { info() {}, warn() {}, error() {} };
 
-test('only Seedance 2.5 generation settings allow durations above 15 seconds', () => {
+test('Seedance duration limits match capabilities and submission for Flash aliases', () => {
+  const { normalizeVolcengineDuration } = require('../src/services/videoClient');
+  const { modelLimits } = require('../src/services/videoModelCapabilities');
+  for (const model of ['doubao-seedance-2-5-flash-261115', 'doubao-seedance-2.5-flash', 'seedance2.5-flash', 'doubao-seedance-2-6-flash-261215']) {
+    assert.equal(modelLimits({}, {}, model).duration.max, 30);
+    assert.equal(generationSettings.normalize({ video_model: model, duration: 30 }).duration, 30, model);
+    assert.equal(normalizeVolcengineDuration(model, 30), 30, model);
+    assert.equal(normalizeVolcengineDuration(model, 31), 30, model);
+  }
+  assert.equal(normalizeVolcengineDuration('doubao-seedance-2-0-fast-260128', 30), 15);
   assert.equal(generationSettings.normalize({ video_model: 'doubao-seedance-2-5-260628', duration: 30 }).duration, 30);
   assert.equal(generationSettings.normalize({ video_model: 'doubao-seedance-2-5-260628', duration: 31 }).duration, 30);
   assert.equal(generationSettings.normalize({ video_model: 'doubao-seedance-2-0-mini-260615', duration: 30 }).duration, 15);
@@ -22,9 +31,29 @@ test('Seedance 2.5 duration survives a storyboard-only override', () => {
   db.prepare('INSERT INTO episodes (id) VALUES (1)').run();
   db.prepare('INSERT INTO storyboards (id, episode_id, storyboard_number) VALUES (1,1,1),(2,1,2)').run();
   generationSettings.setEpisodeDefaults(db, 1, { video_model: 'doubao-seedance-2-5-260628', duration: 30 }, 'replace');
+  assert.equal(generationSettings.setStoryboardSettings(db, 1, { duration: 27 }).defaults.duration, 27);
   const updated = generationSettings.setStoryboardSettings(db, 2, { duration: 30 });
   assert.equal(updated.effective.duration, 30);
+  generationSettings.setEpisodeDefaults(db, 1, { video_model: 'doubao-seedance-2-5-260628', duration: 10 }, 'preserve');
   assert.equal(db.prepare('SELECT duration FROM storyboards WHERE id=2').get().duration, 30);
+});
+
+test('a Flash shot uses its own model for full and partial edits under a 15s master', () => {
+  const db = new Database(':memory:');
+  db.exec(`CREATE TABLE episodes (id INTEGER PRIMARY KEY, generation_defaults_json TEXT, updated_at TEXT, deleted_at TEXT);
+    CREATE TABLE storyboards (id INTEGER PRIMARY KEY, episode_id INTEGER, storyboard_number INTEGER, sort_order INTEGER DEFAULT 0, duration REAL, text_model TEXT, video_model TEXT, video_resolution TEXT, video_aspect_ratio TEXT, video_upscale_resolution TEXT, video_target_fps INTEGER, generation_overrides_json TEXT, updated_at TEXT, deleted_at TEXT);
+    INSERT INTO episodes (id) VALUES (1);
+    INSERT INTO storyboards (id, episode_id, storyboard_number) VALUES (1,1,1),(2,1,2);`);
+  const master = { video_model: 'doubao-seedance-2-0-fast-260128', duration: 15 };
+  generationSettings.setEpisodeDefaults(db, 1, master);
+  const flash = { video_model: 'doubao-seedance-2-5-flash-261115', duration: 30 };
+  assert.equal(generationSettings.setStoryboardSettings(db, 2, flash).effective.duration, 30);
+  assert.equal(generationSettings.setStoryboardSettings(db, 2, { duration: 27 }).effective.duration, 27);
+  generationSettings.setEpisodeDefaults(db, 1, { ...master, duration: 12 }, 'preserve');
+  assert.equal(generationSettings.getEpisodeSettings(db, 1).storyboards[1].effective.duration, 27);
+  assert.equal(db.prepare('SELECT duration FROM storyboards WHERE id=2').get().duration, 27);
+  assert.equal(generationSettings.setStoryboardSettings(db, 2, { video_model: master.video_model }).effective.duration, 15);
+  db.close();
 });
 
 test('free-create shot stores independent model, duration and resolution', () => {
@@ -35,6 +64,10 @@ test('free-create shot stores independent model, duration and resolution', () =>
     CREATE TABLE video_generations (id INTEGER PRIMARY KEY, status TEXT, video_url TEXT, local_path TEXT, error_msg TEXT);`);
   const sequence = sequenceService.createSequence(db, { name: 'test' });
   const shot = sequence.shots[0];
+  for (const [model, duration] of [['happywan', 45], ['happywan-prime', 2], ['vega-1.5-pro', 30], ['custom-video', 24]]) {
+    assert.equal(generationSettings.normalize({ video_model: model, duration }).duration, duration);
+    assert.equal(sequenceService.updateShot(db, sequence.id, shot.id, { settings: { model, duration } }).settings.duration, duration);
+  }
   const updated = sequenceService.updateShot(db, sequence.id, shot.id, { settings: { model: 'seedance-2', duration: 10, resolution: '1080p', aspect_ratio: '9:16' } });
   assert.deepEqual(updated.settings, { model: 'seedance-2', aspect_ratio: '9:16', duration: 10, resolution: '1080p', upscale_resolution: null, target_fps: null, audio_strategy: 'reference_only' });
 });

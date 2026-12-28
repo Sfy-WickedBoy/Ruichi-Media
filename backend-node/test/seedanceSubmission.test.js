@@ -87,8 +87,10 @@ test('authenticated submissions reject invalid assets before billing and preserv
       const authenticate = require('../src/middleware/auth').requireAuth(db);
       const omni = require('../src/routes/omniVideo')(db, log, config.loadConfig());
       const videos = require('../src/routes/videos')(db, log);
-      app.post('/api/v1/omni-video/jobs', authenticate, omni.create);
-      app.get('/api/v1/omni-video/jobs/:id', authenticate, omni.get);
+      app.post('/api/v1/omni-video-jobs/quote', authenticate, omni.quote);
+      app.post(['/api/v1/omni-video/jobs', '/api/v1/omni-video-jobs'], authenticate, omni.create);
+      app.get('/api/v1/omni-video-jobs', authenticate, omni.list);
+      app.get(['/api/v1/omni-video/jobs/:id', '/api/v1/omni-video-jobs/:id'], authenticate, omni.get);
       app.post('/api/v1/videos', authenticate, videos.create);
       server = app.listen(0, '127.0.0.1');
       await new Promise((resolve) => server.once('listening', resolve));
@@ -112,6 +114,13 @@ test('authenticated submissions reject invalid assets before billing and preserv
       account: billing.account(db, user.id),
     });
     const before = baseline();
+    for (const route of ['/api/v1/omni-video-jobs/quote', '/api/v1/omni-video-jobs', '/api/v1/videos']) {
+      const invalid = await post(route, { ...input, duration: 30, assets: [] });
+      assert.equal(invalid.status, 400);
+      assert.match(invalid.json.error.message, /时长/);
+      assert.equal(authorizationCalls, 0);
+      assert.deepEqual(baseline(), before);
+    }
     for (const [type, max, name] of [['image', 10, 'png'], ['audio', 5, 'wav']]) {
       const assets = Array.from({ length: max + 1 }, (_, index) => ({ asset_id: addAsset(`flash-${type}-${index}.${name}`, type, type === 'audio' ? 2 : null) }));
       const invalid = await post('/api/v1/omni-video/jobs', { ...input, model: FLASH, assets });
@@ -243,6 +252,37 @@ test('authenticated submissions reject invalid assets before billing and preserv
       }
       frameJobs.push(job);
     }
+    // Project multi-reference and classic generation both share the same worker.
+    // A later edit to the storyboard must not change an already authorized duration.
+    db.prepare('UPDATE characters SET deleted_at=? WHERE drama_id=?').run(now, dramaId);
+    const quote = await post('/api/v1/omni-video-jobs/quote', { model: FLASH, resolution: '480p', aspect_ratio: '16:9', duration: 30 });
+    assert.equal(quote.status, 200, JSON.stringify(quote.json));
+    assert.equal(quote.json.data.reserve.duration_seconds, 30);
+    const durationJobs = [];
+    for (const [route, duration, expected, historical, selectedModel = FLASH] of [
+      ['/api/v1/omni-video-jobs', 30, 30],
+      ['/api/v1/videos', 30, 30],
+      ['/api/v1/omni-video-jobs', 7, 7, false, MODEL],
+      ['/api/v1/videos', 9, 9, false, MODEL],
+      ['/api/v1/omni-video-jobs', undefined, 12],
+      ['/api/v1/omni-video-jobs', 30, 15, true],
+    ]) {
+      const number = 3 + durationJobs.length;
+      const storyboardId = Number(db.prepare(`INSERT INTO storyboards
+        (episode_id,storyboard_number,title,characters,duration,video_model,created_at,updated_at)
+        VALUES (?,?,'Flash','[]',30,?,?,?)`).run(episode, number, FLASH, now, now).lastInsertRowid);
+      const result = await post(route, {
+        ...input, storyboard_id: storyboardId, model: selectedModel, duration, aspect_ratio: '16:9',
+        ...(route.endsWith('/videos') ? { assets: undefined, reference_image_urls: ['/static/image.png'] } : { assets: [{ asset_id: imageId }] }),
+        creation_mode: 'multi_reference', idempotency_key: 'flash-duration-' + number,
+      });
+      assert.equal(result.status, 201, JSON.stringify(result.json));
+      const data = result.json.data;
+      const videoId = data.video_generation_id || data.id;
+      if (historical) db.prepare('UPDATE video_generations SET duration_locked=0 WHERE id=?').run(videoId);
+      durationJobs.push({ video_generation_id: videoId, omni_job_id: data.omni_job_id, selectedModel, expected });
+      db.prepare('UPDATE storyboards SET duration=? WHERE id=?').run(duration ? 15 : 12, storyboardId);
+    }
     assert.equal(upstream.length, 0, 'Both quoting and queueing must leave provider submission to the worker');
 
     await new Promise((resolve) => server.close(resolve)); server = null; closeDb();
@@ -253,6 +293,20 @@ test('authenticated submissions reject invalid assets before billing and preserv
     assert.equal(restored.data.assets.filter((asset) => asset.media_type === 'audio').length, 2);
     assert.equal(db.prepare('SELECT request_snapshot_json FROM omni_video_jobs WHERE id=?').get(jobId).request_snapshot_json, snapshot);
     assert.deepEqual(db.prepare('SELECT * FROM video_generations WHERE id=?').get(historyId), history);
+    const headers = { Authorization: `Bearer ${token}`, 'X-Request-Id': 'flash-duration-read' };
+    const detail = await fetch(`${base}/api/v1/omni-video-jobs/${durationJobs[0].omni_job_id}`, { headers });
+    assert.equal(detail.status, 200);
+    const savedFlash = (await detail.json()).data;
+    assert.equal(savedFlash.request_snapshot.duration, 30);
+    assert.equal(savedFlash.generation.duration, 30);
+    const list = await fetch(`${base}/api/v1/omni-video-jobs?storyboard_id=${savedFlash.storyboard_id}`, { headers });
+    assert.equal(list.status, 200);
+    const listed = (await list.json()).data[0];
+    assert.equal(listed.request_snapshot.duration, 30);
+    assert.equal(listed.duration, 30);
+    const reservation = db.prepare(`SELECT snapshot_json FROM billing_transactions
+      WHERE authorization_id=? AND type='authorization'`).get(savedFlash.generation.billing_authorization_id);
+    assert.equal(JSON.parse(reservation.snapshot_json).pricing_context.reserve.duration_seconds, 30);
     const multiRead = await fetch(`${base}/api/v1/omni-video/jobs/${multiJobId}`, { headers: { Authorization: `Bearer ${token}` } });
     assert.equal(multiRead.status, 200);
     const restoredMulti = (await multiRead.json()).data;
@@ -260,9 +314,10 @@ test('authenticated submissions reject invalid assets before billing and preserv
       .map(asset => [asset.alias, asset.send_to_model]), [['manual.wav', 1], ['小周 · 角色音色', 1], ['林老师 · 角色音色', 1]]);
     assert.deepEqual(restoredMulti.request_snapshot.storyboard_voice_bindings, bindings);
     assert.equal(db.prepare('SELECT request_snapshot_json FROM omni_video_jobs WHERE id=?').get(multiJobId).request_snapshot_json, multiSnapshot);
-    assert.equal(processed.length, 10);
-    for (const { video_generation_id } of frameJobs) await originalProcess(db, log, video_generation_id);
-    assert.equal(upstream.length, 6);
+    assert.equal(processed.length, 10 + durationJobs.length);
+    const allJobs = [...frameJobs, ...durationJobs];
+    for (const { video_generation_id } of allJobs) await originalProcess(db, log, video_generation_id);
+    assert.equal(upstream.length, allJobs.length);
     const expectedIdentifier = createHash('sha256').update(String(user.id)).digest('hex');
     for (const capture of upstream) {
       assert.equal(capture.path, '/api/v3/contents/generations/tasks');
@@ -287,7 +342,13 @@ test('authenticated submissions reject invalid assets before billing and preserv
     assert.equal(upstream[3].body.model, FLASH);
     assert.equal(upstream[3].body.duration, 30);
     assert.equal(upstream[3].body.ratio, 'adaptive');
-    for (const { video_generation_id } of frameJobs) {
+    for (const [index, job] of durationJobs.entries()) {
+      const capture = upstream[frameJobs.length + index].body;
+      assert.equal(capture.model, job.selectedModel);
+      assert.equal(capture.resolution, '480p');
+      assert.equal(capture.duration, job.expected, 'worker duration after storyboard edit and restart');
+    }
+    for (const { video_generation_id } of allJobs) {
       const row = db.prepare('SELECT status,billing_authorization_id FROM video_generations WHERE id=?').get(video_generation_id);
       assert.equal(row.status, 'failed');
       const transactions = db.prepare('SELECT type FROM billing_transactions WHERE authorization_id=? ORDER BY type').all(row.billing_authorization_id);

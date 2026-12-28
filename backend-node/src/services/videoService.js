@@ -1427,9 +1427,9 @@ async function processVideoGeneration(db, log, videoGenId) {
       // generation without the selected source video.
       if (!/no such table:\s*omni_video_/i.test(String(error?.message || ''))) throw error;
     }
-    // 优先使用分镜自身的镜头时长（storyboard.duration），其次用 video_generations.duration
+    // Keep the authorized duration even if the storyboard has since changed.
     let effectiveDuration = row.duration || null;
-    if (row.storyboard_id && !happywan.applies(config.provider, row.model)) {
+    if (row.storyboard_id && !row.duration_locked && !happywan.applies(config.provider, row.model)) {
       const sb = db.prepare('SELECT duration FROM storyboards WHERE id = ?').get(row.storyboard_id);
       if (sb && sb.duration > 0) {
         effectiveDuration = sb.duration;

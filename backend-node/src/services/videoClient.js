@@ -649,7 +649,7 @@ function normalizeVolcengineDuration(modelName, durationNum) {
   const d = Number(durationNum);
   const safe = Number.isFinite(d) && d > 0 ? Math.round(d) : 5;
 
-  if (/seedance[-_]?2[-_]?5|2[-_]?5[-_]?260628|seedance[-_.]?2[-_.]?6(?:[-_.]?flash)?(?=$|[-_.])/.test(m)) {
+  if (/seedance[-_]?2[-_]?5|2[-_]?5[-_]?260628|seedance[-_.]?2[-_.]?[56][-_.]?flash(?=$|[-_.])|seedance[-_.]?2[-_.]?6(?=$|[-_.])/.test(m)) {
     return Math.min(30, Math.max(4, safe));
   }
   if (isSeedance2FamilyModel(m)) {
@@ -665,6 +665,37 @@ function normalizeVolcengineDuration(modelName, durationNum) {
   }
 
   return Math.min(12, Math.max(5, safe));
+}
+
+// Check the same conversions the adapters apply, before reserving any funds.
+// The legacy conversions remain available for jobs queued before this change.
+function assertAdapterDuration(config, model, seconds) {
+  const protocol = resolveVideoProtocol(config || {}, model);
+  let supported = true;
+  switch (protocol) {
+    case 'volcengine':
+    case 'volcengine_omni':
+      supported = normalizeVolcengineDuration(normalizeVolcModel(model), seconds) === seconds;
+      break;
+    case 'kling_omni': supported = Number(omniDurationString(model, seconds)) === seconds; break;
+    case 'kling': supported = seconds === 5 || seconds === 10; break;
+    case 'sora': supported = [4, 8, 12].includes(seconds); break;
+    case 'veo3':
+      // This adapter has no field for the requested duration.
+      throw new Error('当前 Veo3 渠道不支持指定时长，请使用渠道默认时长或更换模型');
+    case 'gemini': supported = seconds >= 5 && seconds <= 8; break;
+    case 'vidu': supported = seconds <= 10; break;
+    case 'xai': supported = clampXaiDuration(seconds) === seconds; break;
+    case 'jimeng_ai_api':
+      supported = isJimengFreeApiSeedanceModel(model)
+        ? seconds >= 4 && seconds <= 15 && seconds !== 5
+        : seconds === 5 || seconds === 10;
+      break;
+    case 'agnes':
+      supported = Math.abs(agnesSnapNumFrames(seconds) - seconds * 24) <= 1;
+      break;
+  }
+  if (!supported) throw new Error(`模型 ${model} 当前渠道不支持 ${seconds} 秒，请更换时长或模型`);
 }
 
 /** @deprecated 名称保留，实现与 normalizeVolcengineDuration 一致 */
@@ -3867,6 +3898,12 @@ async function callVideoApi(db, log, opts) {
   const config = resolveVideoConfigForSubmit(db, opts);
   const row = opts.video_gen_id ? db.prepare('SELECT * FROM video_generations WHERE id=?').get(opts.video_gen_id) : null;
   const draftMeta = row ? require('./videoDraftService').record(db, row.id) : null;
+  if (row?.duration_locked && config && draftMeta?.stage !== 'final') {
+    // Commands can resume after a routing change. Never silently switch the
+    // model or shorten the authorized duration on the replacement adapter.
+    if (getModelFromConfig(config, row.model) !== row.model) throw new Error('视频模型配置已改变，请重新选择模型');
+    assertAdapterDuration(config, row.model, row.duration);
+  }
   return costTransport.run(db, { config, model: config ? getModelFromConfig(config, opts.model) : opts.model,
     service_type: 'video', authorization_id: opts.billing_authorization_id || row?.billing_authorization_id,
     user_id: row?.owner_user_id, drama_id: opts.drama_id || row?.drama_id,
@@ -4840,6 +4877,7 @@ module.exports = {
   extractVideoProviderUsage,
   sanitizeVideoProviderResponse,
   isSeedance2FamilyModel,
+  assertAdapterDuration,
   normalizeVolcengineDuration,
   buildSd2ActiveAssetUrlLookup,
   applySeedance2CertifiedAssetUrlsToVideoOpts,

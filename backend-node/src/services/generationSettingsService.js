@@ -13,13 +13,19 @@ function parseObject(value) {
 }
 
 function maxDurationForModel(model) {
-  return /seedance[-_]?2[-_]?5|2[-_]?5[-_]?260628|seedance[-_.]?2[-_.]?6(?:[-_.]?flash)?(?=$|[-_.])/i.test(String(model || '')) ? 30 : 15;
+  const name = String(model || 'auto').trim().toLowerCase();
+  if (name === 'auto' || /seedance[-_.]?2[-_.]?0/.test(name)) return 15;
+  if (require('./happywanVideo').MODELS.includes(name)) return 45;
+  if (name.startsWith('vega-')) return require('./richbestProvider').videoProfile(name).durationMax || 15;
+  if (/seedance[-_.]?2[-_.]?[56]|2[-_]?5[-_]?260628/.test(name)) return 30;
+  // Custom limits depend on the connection. Validate those at submission.
+  return Number.MAX_SAFE_INTEGER;
 }
 
-function normalize(input, partial = false, modelForDuration = null) {
+function normalize(input, partial = false, inheritedModel = DEFAULTS.video_model) {
   const source = parseObject(input);
   const out = {};
-  const durationModel = modelForDuration || (source.video_model === undefined ? DEFAULTS.video_model : source.video_model);
+  const durationModel = source.video_model === undefined ? inheritedModel : source.video_model;
   const durationLimit = maxDurationForModel(durationModel);
   for (const key of KEYS) {
     if (partial && source[key] === undefined) continue;
@@ -154,7 +160,7 @@ function setEpisodeDefaults(db, episodeId, input, overridePolicy = 'preserve') {
     const rows = db.prepare('SELECT id, generation_overrides_json FROM storyboards WHERE episode_id=? AND deleted_at IS NULL').all(Number(episodeId));
     const masterId = firstStoryboard(db, episodeId)?.id;
     for (const row of rows) {
-      const overrides = replace || Number(row.id) === Number(masterId) ? {} : normalize(row.generation_overrides_json, true);
+      const overrides = replace || Number(row.id) === Number(masterId) ? {} : row.generation_overrides_json;
       if (replace || Number(row.id) === Number(masterId)) db.prepare('UPDATE storyboards SET generation_overrides_json=NULL WHERE id=?').run(row.id);
       materializeStoryboard(db, row.id, effective(defaults, overrides), at);
       affected += 1;
@@ -170,9 +176,9 @@ function setStoryboardSettings(db, storyboardId, input, scope = 'current') {
   const defaults = ensureEpisodeMaster(db, row.episode_id);
   if (!defaults) return null;
   const master = firstStoryboard(db, row.episode_id);
-  if (scope === 'episode_default' || Number(master?.id) === Number(row.id)) return setEpisodeDefaults(db, row.episode_id, input, 'preserve');
-  const supplied = normalize(input, true, defaults.video_model);
-  const overrides = { ...normalize(row.generation_overrides_json, true, defaults.video_model), ...supplied };
+  if (scope === 'episode_default' || Number(master?.id) === Number(row.id)) return setEpisodeDefaults(db, row.episode_id, { ...defaults, ...parseObject(input) }, 'preserve');
+  // Resolve the shot's model before clamping a duration-only edit.
+  const overrides = normalize({ ...parseObject(row.generation_overrides_json), ...parseObject(input) }, true, defaults.video_model);
   const at = new Date().toISOString();
   db.transaction(() => {
     db.prepare('UPDATE storyboards SET generation_overrides_json=? WHERE id=?').run(JSON.stringify(overrides), Number(storyboardId));

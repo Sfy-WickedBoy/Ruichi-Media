@@ -146,9 +146,8 @@ function updateShot(db, sequenceId, shotId, body) {
   const shot = db.prepare('SELECT * FROM omni_video_sequence_shots WHERE id = ? AND sequence_id = ? AND deleted_at IS NULL').get(Number(shotId), Number(sequenceId));
   if (!shot) throw new Error('镜头不存在');
   const settings = normalizedShotSettings(body.settings !== undefined ? { ...parse(shot.settings_json, {}), ...body.settings } : parse(shot.settings_json, {}));
-  // Persisted drafts may target Seedance 2.5 (4–30s). The actual generation
-  // route applies the selected model's capability limit before submission.
-  if (settings.duration != null) settings.duration = Math.min(30, Math.max(4, Math.round(Number(settings.duration) || 15)));
+  // Drafts may target different providers. Check capability limits at submission.
+  if (settings.duration != null) settings.duration = Math.max(1, Math.round(Number(settings.duration) || 15));
   if (settings.model === 'auto') settings.model = '';
   if (settings.resolution != null && !['480p', '720p', '1080p', '4k'].includes(String(settings.resolution))) settings.resolution = '720p';
   db.prepare(`UPDATE omni_video_sequence_shots SET title = ?, prompt = ?, prompt_document_json = ?, assets_json = ?, settings_json = ?, updated_at = ? WHERE id = ?`).run(

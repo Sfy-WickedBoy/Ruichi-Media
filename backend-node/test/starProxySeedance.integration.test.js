@@ -46,9 +46,15 @@ for (const flash of ['doubao-seedance-2.5-flash', 'doubao-seedance-2.6-flash']) 
   ], { encoding: 'utf8', windowsHide: true });
   assert.equal(encoded.status, 0, encoded.stderr);
   const video = fs.readFileSync(clip);
+  const longClip = path.join(f.root, 'long.mp4');
+  const encodedLong = spawnSync(require('../src/utils/ffmpegPath').getFfmpegPath(), [
+    '-hide_banner', '-loglevel', 'error', '-f', 'lavfi', '-i', 'color=c=blue:s=854x480:r=24:d=30',
+    '-c:v', 'libx264', '-preset', 'ultrafast', '-pix_fmt', 'yuv420p', longClip,
+  ], { encoding: 'utf8', windowsHide: true });
+  assert.equal(encodedLong.status, 0, encodedLong.stderr);
   const server = http.createServer((req, res) => {
     res.setHeader('content-type', 'video/mp4');
-    res.end(video);
+    res.end(req.url === '/long.mp4' ? fs.readFileSync(longClip) : video);
   });
   server.listen(0, '127.0.0.1');
   await once(server, 'listening');
@@ -80,7 +86,7 @@ for (const flash of ['doubao-seedance-2.5-flash', 'doubao-seedance-2.6-flash']) 
   const nativeFetch = global.fetch;
   t.mock.method(global, 'fetch', (url, init) => {
     if (String(url) === 'https://' + host + '/api/v3/contents/generations/tasks/mock-copy') {
-      return Promise.resolve(Response.json({ id:'mock-copy', status:'succeeded', content:{ video_url:resultUrl },
+      return Promise.resolve(Response.json({ id:'mock-copy', status:'succeeded', content:{ video_url:calls.at(-1).body.duration === 30 ? resultUrl.replace('offline.mp4','long.mp4') : resultUrl },
         usage:{ completion_tokens:1000, total_tokens:1000 } }));
     }
     const parsed = new URL(url);
@@ -167,7 +173,10 @@ for (const flash of ['doubao-seedance-2.5-flash', 'doubao-seedance-2.6-flash']) 
   assert.equal(calls[0].body.resolution, '720p');
   assert.equal(calls[0].body.omni_reference_task_type, 'auto');
   const resolution = flash.includes('2.6') ? '1080p' : '720p';
-  const classic = await submit(user, { model: flash, resolution, duration: 30, seed: 17, camera_fixed: true });
+  // The project workbench requests 30s even when an older 15s storyboard is still visible to the worker.
+  const episodeId = f.db.prepare("INSERT INTO episodes(drama_id,episode_number,title) VALUES (?,5,'episode')").run(user.drama).lastInsertRowid;
+  const shotId = f.db.prepare("INSERT INTO storyboards(episode_id,storyboard_number,title,duration) VALUES (?,1,'shot',15)").run(episodeId).lastInsertRowid;
+  const classic = await submit(user, { storyboard_id: shotId, model: flash, resolution, duration: 30, seed: 17, camera_fixed: true });
   await failed(classic);
   assert.equal(calls.length, 2);
   assert.equal(calls[1].body.model, flash);
@@ -205,7 +214,7 @@ for (const flash of ['doubao-seedance-2.5-flash', 'doubao-seedance-2.6-flash']) 
   assert.equal(holds(),before);
   assert.equal(calls.length,2);
   bind(addConfig('fixture-only'), 'certified-copy', 'same-version');
-  const img = await submit(user, { assets }, true);
+  const img = await submit(user, { assets, storyboard_id: shotId, model: flash, resolution: '480p', duration: 30 }, true);
   const result = await waitFor(async () => {
     const row = await read(img);
     return row.status !== 'processing' && row;
@@ -214,11 +223,15 @@ for (const flash of ['doubao-seedance-2.5-flash', 'doubao-seedance-2.6-flash']) 
   assert.ok(fs.existsSync(path.join(storage, result.local_path)));
   assert.equal(calls.length,3);
   assert.equal(calls[2].body.omni_reference_task_type,'reference');
+  assert.equal(calls[2].body.duration, 30);
+  assert.equal(result.duration, 30);
+  assert.equal(result.output_duration_ms, 30000);
   assert.deepEqual(calls[2].body.content[1], { type:'image_url', role:'reference_image', image_url:{url:'asset://certified-copy'} });
   assert.equal(f.db.prepare('SELECT seedance2_asset FROM assets WHERE id=?').get(id).seedance2_asset,cert);
-  const frames = await submit(user, {model:flash,creation_mode:'first_last_frame',assets:[{asset_id:id,usage:'first_frame'}]},true);
+  const frames = await submit(user, {storyboard_id:shotId,model:flash,duration:30,creation_mode:'first_last_frame',assets:[{asset_id:id,usage:'first_frame'}]},true);
   const frameResult = await failed(frames);
   assert.equal(calls.length,4,frameResult.error_msg);
+  assert.equal(calls[3].body.duration, 30);
   assert.equal(calls[3].body.content[1].role,'first_frame');
   assert.equal(calls[3].body.ratio,'adaptive');
   const media = (type, name, remote) => {
@@ -248,6 +261,7 @@ for (const flash of ['doubao-seedance-2.5-flash', 'doubao-seedance-2.6-flash']) 
   const restored = await read(img);
   assert.equal(restored.status,'completed');
   assert.equal(restored.local_path,result.local_path);
+  assert.equal(restored.output_duration_ms, 30000);
   assert.equal((await read(text)).status,'failed');
   assert.equal(calls.length,5);
   assert.equal(holds(),before+3);

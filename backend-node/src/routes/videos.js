@@ -128,7 +128,10 @@ function routes(db, log) {
         const meters = billing.activeMeters(db, req.auth, body.service_type || 'video', billingTarget.billing_key, billingTarget.provider);
         // 冻结与落库/提交必须共用同一组值：时长缺省按落库默认 15s（不能让估算回落成 1s），
         // 分辨率用 postprocessPolicy 归一化后的值（那才是实际提交给供应商的值）。
-        const duration = videoTokenEstimate.normalizeDurationSeconds(body.duration);
+        let requestedDuration;
+        try { requestedDuration = capabilityService.validateDuration(capability, configForBilling, body.duration); }
+        catch (error) { return response.badRequest(res, error.message); }
+        const duration = requestedDuration ?? videoTokenEstimate.normalizeDurationSeconds(body.duration);
         const resolution = policy.resolution;
         const usage = {};
         if (meters.includes('second')) usage.second = duration;
@@ -189,9 +192,9 @@ function routes(db, log) {
             ? JSON.stringify(body.reference_image_urls.slice(0, inputValidation.rulesForModel(model)?.image || 10))
             : null;
         db.prepare(
-          `INSERT INTO video_generations (drama_id, storyboard_id, owner_user_id, tenant_id, billing_authorization_id, provider, prompt, model, duration, aspect_ratio, resolution, upscale_resolution, target_fps, seed, camera_fixed, watermark, image_url, first_frame_url, last_frame_url, reference_image_urls, intermediate_cleanup_enabled, postprocess_recovery_version, status, task_id, created_at, updated_at)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, 1, 'processing', ?, ?, ?)`
-        ).run(dramaId, storyboardId, req.auth.id, tenant?.id || null, authorization.authorization_id, provider, prompt, model, duration, aspectRatio, resolution, upscaleResolution, targetFps, seed, cameraFixed, watermark, imageUrl, firstFrameUrl, lastFrameUrl, refImagesJson, task.id, now, now);
+          `INSERT INTO video_generations (drama_id, storyboard_id, owner_user_id, tenant_id, billing_authorization_id, provider, prompt, model, duration, duration_locked, aspect_ratio, resolution, upscale_resolution, target_fps, seed, camera_fixed, watermark, image_url, first_frame_url, last_frame_url, reference_image_urls, intermediate_cleanup_enabled, postprocess_recovery_version, status, task_id, created_at, updated_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, 1, 'processing', ?, ?, ?)`
+        ).run(dramaId, storyboardId, req.auth.id, tenant?.id || null, authorization.authorization_id, provider, prompt, model, duration, Number(requestedDuration != null), aspectRatio, resolution, upscaleResolution, targetFps, seed, cameraFixed, watermark, imageUrl, firstFrameUrl, lastFrameUrl, refImagesJson, task.id, now, now);
         const videoGenId = db.prepare('SELECT last_insert_rowid() as id').get().id;
         if (happywan.applies(billingTarget.provider, modelForBilling) || relayAssets.applies(configForBilling, modelForBilling)) db.prepare('UPDATE video_generations SET ai_config_id=? WHERE id=?').run(billingTarget.config_id, videoGenId);
         try {
