@@ -68,7 +68,60 @@ function resolvePrivate(db, config, tenantId, ownerId, url, plan = null) {
   return value;
 }
 
-function preflight(db, config, tenantId, ownerId, dramaId, refs) {
+// Collaboration grants use of an exact project asset, never a remote ID or
+// another member's credential. Both groups must already share the service.
+function projectBinding(db, config, tenantId, userId, dramaId, ref) {
+  const denied = () => new Error('该协作项目的私有素材权限或认证已变化，请刷新分镜并核对素材与当前渠道。');
+  const access = require('./projectAccessService').access(db, dramaId, userId);
+  if (!access?.collaboration_enabled || !access.can_edit ||
+      require('./tenantService').tenantForUser(db, userId)?.id !== tenantId ||
+      !/^asset:\/\/[^\s/?#]+$/.test(ref.url)) throw denied();
+  const rows = db.prepare(`SELECT b.id,b.ai_config_id,b.source_fingerprint,a.seedance2_asset
+    FROM assets a JOIN external_asset_bindings b ON b.resource_id=a.id AND b.resource_type='asset'
+      AND b.owner_user_id=a.owner_user_id AND b.local_asset_id=a.id AND b.source_local_path=a.local_path
+    JOIN tenant_sd2_config_bindings t ON t.tenant_id=b.tenant_id AND t.ai_config_id=b.ai_config_id AND t.is_active=1
+    JOIN tenant_sd2_config_bindings r ON r.tenant_id=? AND r.ai_config_id=b.ai_config_id AND r.is_active=1
+    JOIN ai_service_configs c ON c.id=b.ai_config_id AND c.service_type='jimeng2_character_auth'
+      AND c.provider=b.provider AND (c.owner_tenant_id IS NULL OR (c.owner_tenant_id=t.tenant_id AND t.tenant_id=r.tenant_id))
+    JOIN users u ON u.id=b.owner_user_id AND u.is_active=1
+    WHERE a.id=? AND a.drama_id=? AND a.type=? AND a.deleted_at IS NULL
+      AND b.provider='richbest_asset_v3' AND b.status='active' AND b.stale_at IS NULL
+      AND b.remote_asset_id=? LIMIT 2`)
+    .all(tenantId, ref.assetId, dramaId, ref.kind, ref.url.slice(8));
+  if (rows.length !== 1) throw denied();
+  const binding = rows[0];
+  if (!sameChannel(require('./aiConfigService').getConfig(db, binding.ai_config_id), config)) throw denied();
+  let cert;
+  try { cert = JSON.parse(binding.seedance2_asset); } catch { throw denied(); }
+  if (cert?.status !== 'active' || cert.sd2_provider !== 'richbest_asset_v3' ||
+      cert.asset_url !== ref.url || !cert.source_fingerprint || cert.source_fingerprint !== binding.source_fingerprint) throw denied();
+  return binding.id;
+}
+
+// Only new Omni jobs carry server-created pins. Recheck them after any queue
+// delay, including registration of the submitter's own cross-channel assets.
+function resolveForSubmission(db, config, generationId, references) {
+  const job = db.prepare(`SELECT v.tenant_id,v.owner_user_id,v.drama_id,j.request_snapshot_json
+    FROM video_generations v LEFT JOIN omni_video_jobs j ON j.video_generation_id=v.id AND j.owner_user_id=v.owner_user_id
+    WHERE v.id=?`).get(generationId);
+  let snapshot;
+  try { snapshot = JSON.parse(job?.request_snapshot_json || '{}'); } catch { /* historical owner-only lookup */ }
+  const shared = new Set();
+  for (const pin of snapshot?.project_asset_bindings_v1 || []) {
+    const asset = snapshot.assets.find(a => a.asset_id === pin.assetId && a.send_to_model && a.strategy === 'sd2_library_asset');
+    const ref = { assetId: pin.assetId, kind: asset?.type, url: asset?.model_url };
+    if (!asset || projectBinding(db, config, job.tenant_id, job.owner_user_id, job.drama_id, ref) !== pin.bindingId) {
+      throw new Error('协作素材认证已更新，请刷新分镜后重试');
+    }
+    shared.add(ref.kind + ':' + ref.url);
+  }
+  for (const ref of references) {
+    if (shared.has(ref.kind + ':' + ref.url)) continue;
+    ref.url = resolvePrivate(db, config, job?.tenant_id, job?.owner_user_id, ref.url);
+  }
+}
+
+function preflight(db, config, tenantId, ownerId, dramaId, refs, projectPins = null) {
   if (!refs.length) return;
   // Mirror character substitution before authorization, including saved local paths.
   const urls = refs.map(ref => ref.url);
@@ -81,8 +134,15 @@ function preflight(db, config, tenantId, ownerId, dramaId, refs) {
     refs.forEach((ref, i) => { if (ref.kind === 'image') urls[i] = result.reference_urls[index++]; });
   }
   const plan = new Map();
-  for (const url of urls) resolvePrivate(db, config, tenantId, ownerId, url, plan);
+  urls.forEach((url, i) => {
+    const { asset, kind } = refs[i];
+    if (projectPins && asset?.id && asset.owner_user_id && asset.owner_user_id !== ownerId &&
+        asset.strategy === 'sd2_library_asset' && url === asset.model_url) {
+      const ref = { assetId: asset.id, kind, url };
+      projectPins.push({ assetId: asset.id, bindingId: projectBinding(db, config, tenantId, ownerId, dramaId, ref) });
+    } else resolvePrivate(db, config, tenantId, ownerId, url, plan);
+  });
   return [...plan.values()];
 }
 
-module.exports = { applies, isDoubaoAlias, preflight, resolvePrivate, targetFor };
+module.exports = { applies, isDoubaoAlias, preflight, resolvePrivate, resolveForSubmission, targetFor };

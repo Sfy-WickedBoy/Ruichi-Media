@@ -3929,10 +3929,7 @@ async function callRichbestVideoApi(db, config, log, opts, model, ownerUserId) {
   try {
     const assets = require('./richbestVideoAssets');
     if (db && assets.applies(config, model) && references.some(r => /^asset:\/\//i.test(r.url))) {
-      const job = db.prepare('SELECT tenant_id,owner_user_id FROM video_generations WHERE id=?').get(genId);
-      for (const ref of references) {
-        ref.url = assets.resolvePrivate(db, config, job?.tenant_id, job?.owner_user_id, ref.url);
-      }
+      assets.resolveForSubmission(db, config, genId, references);
     }
     built = richbest.buildVideoBody({ model, prompt: opts.prompt, references, params });
   } catch (error) {

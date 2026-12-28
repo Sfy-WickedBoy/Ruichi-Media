@@ -65,7 +65,7 @@ for (const flash of ['doubao-seedance-2.5-flash', 'doubao-seedance-2.6-flash']) 
       calls.push(call);
       const res = new PassThrough();
       const accept = call.body.omni_reference_task_type === 'reference'
-        && call.body.content[1]?.image_url?.url === 'asset://certified-copy'
+        && ['asset://certified-copy','asset://old-shared'].includes(call.body.content[1]?.image_url?.url)
         && !['camera_fixed', 'task_type', 'seed'].some(key => key in call.body);
       res.statusCode = accept ? 200 : 422;
       res.headers = { 'x-request-id': 'fixture-' + calls.length };
@@ -338,4 +338,77 @@ for (const flash of ['doubao-seedance-2.5-flash', 'doubao-seedance-2.6-flash']) 
   assert.equal(assetRequests.filter(r=>r==='/api/asset/upload-file').length,2);
   assert.equal(f.db.prepare('SELECT status FROM external_asset_bindings WHERE id=?').get(extra.binding).status,'active');
   assert.equal(holds(),before+8);
+
+  if (flash !== 'doubao-seedance-2.6-flash') return;
+  // An editor uses an image registered by another group on the same service.
+  user.cookie = await login(user.username);
+  const artist = await create('project-artist');
+  const group = f.db.prepare("INSERT INTO tenants(name,created_at,updated_at) VALUES('art',?,?)").run(now,now).lastInsertRowid;
+  f.db.prepare('UPDATE tenant_memberships SET tenant_id=? WHERE user_id=?').run(group,artist.id);
+  f.db.prepare('INSERT INTO tenant_sd2_config_bindings(tenant_id,ai_config_id,is_active,created_at,updated_at) VALUES(?,?,1,?,?)')
+    .run(group,target,now,now);
+  const shared = await localPhoto('shared');
+  const approved = JSON.stringify({ ...JSON.parse(shared.certification), source_fingerprint:shared.hash });
+  f.db.prepare('UPDATE assets SET owner_user_id=?,drama_id=?,seedance2_asset=? WHERE id=?')
+    .run(artist.id,artist.drama,approved,shared.photo);
+  f.db.prepare('UPDATE external_asset_bindings SET local_asset_id=?,tenant_id=?,owner_user_id=?,ai_config_id=? WHERE id=?')
+    .run(shared.photo,group,artist.id,target,shared.binding);
+  const role = value => request('PUT','/dramas/'+artist.drama+'/collaboration/members',
+    {username:user.username,role:value},artist.cookie);
+  const input = { drama_id:artist.drama,model:flash,assets:shared.assets };
+  const noSubmit = async (overrides={}) => {
+    const result = await f.request('POST','/omni-video-jobs',{...input,prompt:'lake',duration:4,resolution:'720p',
+      idempotency_key:randomUUID(),...overrides},user.cookie,{'X-Request-ID':randomUUID()});
+    assert.ok([400,403,404].includes(result.status),JSON.stringify(result.body));
+    assert.equal(holds(),before+8);
+    assert.equal(calls.length,9);
+  };
+  await noSubmit();
+  await role('viewer');
+  await noSubmit();
+  await role('editor');
+  await noSubmit({ drama_id:user.drama });
+  await noSubmit({ assets:[{url:'asset://old-shared',type:'image'}] });
+  f.db.prepare('UPDATE external_asset_bindings SET ai_config_id=? WHERE id=?').run(sourceConfig,shared.binding);
+  await noSubmit();
+  f.db.prepare('UPDATE external_asset_bindings SET ai_config_id=?,source_fingerprint=? WHERE id=?').run(target,'changed',shared.binding);
+  await noSubmit();
+  f.db.prepare('UPDATE external_asset_bindings SET source_fingerprint=? WHERE id=?').run(shared.hash,shared.binding);
+  const requestsBefore = assetRequests.length;
+  const sent = await submit(user,input,true);
+  const completed = await waitFor(async () => {
+    const row = await read(sent);
+    return row.status !== 'processing' && row;
+  },30000);
+  assert.equal(completed.status,'completed',completed.error_msg);
+  assert.equal(calls.at(-1).body.content[1].image_url.url,'asset://old-shared');
+  assert.equal(holds(),before+9);
+  assert.equal(assetRequests.length,requestsBefore);
+  assert.equal(f.db.prepare('SELECT owner_user_id FROM video_generations WHERE id=?').get(sent.id).owner_user_id,user.id);
+
+  // Revoke edit rights between admission and provider submission.
+  let resume;
+  const pauseWorker = t.mock.method(videoService,'processVideoGeneration',(...args) => {
+    resume = () => videoService.processVideoGeneration(...args);
+  });
+  const revoked = await submit(user,input,true);
+  await waitFor(()=>resume);
+  pauseWorker.mock.restore();
+  await role('viewer');
+  await resume();
+  assert.match((await failed(revoked)).error_msg,/协作项目/);
+  assert.equal(calls.length,10);
+  assert.ok(f.db.prepare("SELECT 1 FROM billing_transactions b JOIN video_generations v ON v.billing_authorization_id=b.authorization_id WHERE v.id=? AND b.type='void'").get(revoked.id));
+  await f.restart();
+  user.cookie=await login(user.username);
+  assert.equal((await read(sent)).status,'completed');
+  const jobId = f.db.prepare('SELECT id FROM omni_video_jobs WHERE video_generation_id=?').get(sent.id).id;
+  for (const path of ['/omni-video-jobs','/omni-video-jobs/'+jobId,'/video-generations/'+sent.id+'/history-detail','/videos/'+sent.id]) {
+    const response = await request('GET',path,undefined,user.cookie);
+    assert.doesNotMatch(JSON.stringify(response.body), /project_asset_bindings_v1|asset:\/\/old-shared/);
+  }
+  assert.equal((await read(img)).local_path,result.local_path);
+  assert.equal(f.db.prepare('SELECT seedance2_asset FROM assets WHERE id=?').get(shared.photo).seedance2_asset,approved);
+  assert.equal(calls.length,10);
+  assert.equal(assetRequests.length,requestsBefore);
 });

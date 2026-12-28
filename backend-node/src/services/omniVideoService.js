@@ -268,10 +268,12 @@ function create(db, log, body, billingUser, savedVoices = null, savedResolutions
   const waitingForSd2 = sd2.pending.length > 0;
   applySd2CertifiedAssetReferences(routed, capability);
   let privateCopies;
+  const projectPins = [];
   if (relayAssets.applies(config, capability.model)) {
-    const refs = routed.filter(a => a.send_to_model).map(a => ({ kind: a.type, url: a.model_url || a.local_path || a.url }));
+    const refs = routed.filter(a => a.send_to_model).map(a => ({ asset: a, kind: a.type, url: a.model_url || a.local_path || a.url }));
     if (inputValidation?.automatic_voice_url) refs.push({ kind: 'audio', url: inputValidation.automatic_voice_url });
-    privateCopies = relayAssets.preflight(db, config, tenantId, payer.id, body.drama_id, refs);
+    const allowProjectAssets = body.drama_id && (!body.__sd2_waiting_generation_id || waitingSnapshot?.project_asset_bindings_v1);
+    privateCopies = relayAssets.preflight(db, config, tenantId, payer.id, body.drama_id, refs, allowProjectAssets ? projectPins : null);
   }
   const modelPrompt = bindPromptReferences(prompt, body.prompt_document, routed) + voicePrompt;
   const now = new Date().toISOString();
@@ -321,15 +323,18 @@ function create(db, log, body, billingUser, savedVoices = null, savedResolutions
     videoGenerationId = existingWaiting.id;
   } else task = taskService.createTask(db, log, 'video_generation', '', body.owner_user_id || payer.id, tenantId);
   const imageUrls = routed.filter((asset) => asset.send_to_model && asset.type === 'image').map((asset) => asset.model_url || asset.local_path || asset.url).filter(Boolean);
+  // The generic video DTO displays image_url. Shared private IDs belong only
+  // in the worker's reference list, never in the preview field.
+  const previewImage = projectPins.length && /^asset:\/\//i.test(imageUrls[0]) ? null : imageUrls[0] || null;
   if (existingWaitingId) {
     db.prepare(`UPDATE video_generations SET billing_authorization_id = ?, provider = ?, prompt = ?, model = ?, duration = ?, aspect_ratio = ?, resolution = ?, upscale_resolution = ?, target_fps = ?, seed = ?, camera_fixed = ?, watermark = ?, image_url = ?, first_frame_url = ?, last_frame_url = ?, reference_image_urls = ?, draft_node_id = ?, status = ?, error_msg = NULL, updated_at = ? WHERE id = ?`)
-      .run(authorization.authorization_id, billingTarget.provider, modelPrompt, capability.model, Number(body.duration) || null, body.aspect_ratio || null, body.resolution || null, upscaleResolution, targetFps, body.seed != null ? Number(body.seed) : null, body.camera_fixed ? 1 : 0, body.watermark ? 1 : 0, imageUrls[0] || null, first?.model_url || first?.local_path || first?.url || null, last?.model_url || last?.local_path || last?.url || null, imageUrls.length ? JSON.stringify(imageUrls) : null, body.source_context === 'creative_board' && body.draft_node_id != null ? String(body.draft_node_id).slice(0, 200) : null, 'processing', now, videoGenerationId);
+      .run(authorization.authorization_id, billingTarget.provider, modelPrompt, capability.model, Number(body.duration) || null, body.aspect_ratio || null, body.resolution || null, upscaleResolution, targetFps, body.seed != null ? Number(body.seed) : null, body.camera_fixed ? 1 : 0, body.watermark ? 1 : 0, previewImage, first?.model_url || first?.local_path || first?.url || null, last?.model_url || last?.local_path || last?.url || null, imageUrls.length ? JSON.stringify(imageUrls) : null, body.source_context === 'creative_board' && body.draft_node_id != null ? String(body.draft_node_id).slice(0, 200) : null, 'processing', now, videoGenerationId);
   } else {
     const result = db.prepare(`INSERT INTO video_generations (drama_id, storyboard_id, board_id, board_request_id, owner_user_id, tenant_id, billing_authorization_id, provider, prompt, model, duration, aspect_ratio, resolution, upscale_resolution, target_fps, seed, camera_fixed, watermark, image_url, first_frame_url, last_frame_url, reference_image_urls, intermediate_cleanup_enabled, postprocess_recovery_version, draft_node_id, status, task_id, created_at, updated_at)
       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, 1, ?, ?, ?, ?, ?)`)
       .run(Number(body.drama_id) || null, body.storyboard_id ? Number(body.storyboard_id) : null, body.board_id ? Number(body.board_id) : null, body.source_context === 'creative_board' ? idempotencyKey : null, body.owner_user_id || payer.id, tenantId, authorization?.authorization_id || null, billingTarget.provider, modelPrompt, capability.model, Number(body.duration) || null, body.aspect_ratio || null, body.resolution || null, upscaleResolution,
         targetFps, body.seed != null ? Number(body.seed) : null, body.camera_fixed ? 1 : 0, body.watermark ? 1 : 0,
-        imageUrls[0] || null, first?.model_url || first?.local_path || first?.url || null, last?.model_url || last?.local_path || last?.url || null,
+        previewImage, first?.model_url || first?.local_path || first?.url || null, last?.model_url || last?.local_path || last?.url || null,
         imageUrls.length ? JSON.stringify(imageUrls) : null, body.source_context === 'creative_board' && body.draft_node_id != null ? String(body.draft_node_id).slice(0, 200) : null, waitingForSd2 ? 'sd2_waiting' : 'processing', task.id, now, now);
     videoGenerationId = Number(result.lastInsertRowid);
   }
@@ -337,6 +342,9 @@ function create(db, log, body, billingUser, savedVoices = null, savedResolutions
   if (happywan.applies(capability.provider, capability.model) || relayAssets.applies(config, capability.model)) db.prepare('UPDATE video_generations SET ai_config_id=? WHERE id=?').run(capability.config_id, videoGenerationId);
   const requestSnapshot = { source_context: body.source_context || null, board_id: body.board_id || null, idempotency_key: idempotencyKey || String(body.idempotency_key || '').trim() || null, prompt: modelPrompt, original_prompt: prompt, prompt_document: body.prompt_document || null, asset_selection_policy: assetSelectionPolicy, negative_prompt: body.negative_prompt || '', creation_mode: creationMode, model: capability.model, aspect_ratio: body.aspect_ratio || null, duration: body.duration || null, resolution: body.resolution || null, upscale_resolution: upscaleResolution, target_fps: targetFps, audio_strategy: body.audio_strategy || 'reference_only', post_process: postProcess, assets: routed.map(publicAsset) };
   if (inputValidation) requestSnapshot.input_validation = inputValidation;
+  if (projectPins.length || (waitingForSd2 && body.drama_id && relayAssets.applies(config, capability.model) && !existingWaitingId)) {
+    requestSnapshot.project_asset_bindings_v1 = projectPins;
+  }
   if (usesArkFrameRoles) requestSnapshot.ark_frame_roles_version = 1;
   if (useStoryboardVoices) {
     requestSnapshot.storyboard_voices = storyboardVoices;
@@ -645,7 +653,7 @@ function safeAssetSummary(asset) {
 }
 function safeSnapshot(snapshot) {
   if (!snapshot) return null;
-  const { idempotency_key: _idempotencyKey, input_validation: _inputValidation, storyboard_voices: storyboardVoices, ...safe } = snapshot;
+  const { idempotency_key: _idempotencyKey, input_validation: _inputValidation, project_asset_bindings_v1: _projectPins, storyboard_voices: storyboardVoices, ...safe } = snapshot;
   if (Array.isArray(storyboardVoices)) safe.storyboard_voice_bindings = storyboardVoices.map(voiceIdentity);
   return { ...safe, original_prompt: originalPromptFromSnapshot(snapshot), assets: Array.isArray(snapshot.assets) ? snapshot.assets.map(safeAssetSummary) : [] };
 }
@@ -833,6 +841,21 @@ function importRealPersonFailureAsset(db, log, omniJobId, actor, options = {}) {
   return { ...locateRealPersonFailureAsset(db, omniJobId, actor), asset_id: created.id, in_asset_library: true, requires_sd2_identity: requiresIdentity };
 }
 
+// Keep the legacy JSON fields for callers, using the public projections for
+// new jobs that reference another member's certification.
+function publicProjectJob(job) {
+  if (!job.request_snapshot_json?.includes('"project_asset_bindings_v1"')) return job;
+  job.request_snapshot_json = JSON.stringify(job.request_snapshot);
+  job.preprocess_snapshot_json = JSON.stringify((parse(job.preprocess_snapshot_json) || []).map(safeAssetSummary));
+  if (job.assets) for (const asset of job.assets) asset.snapshot_json = JSON.stringify(asset.snapshot);
+  if (job.generation) {
+    for (const field of ['image_url','first_frame_url','last_frame_url','reference_image_urls']) {
+      if (job.generation[field]?.includes('asset://')) job.generation[field] = null;
+    }
+  }
+  return job;
+}
+
 function get(db, id) {
   const job = db.prepare('SELECT * FROM omni_video_jobs WHERE id = ?').get(Number(id));
   if (!job) return null;
@@ -856,7 +879,7 @@ function get(db, id) {
       WHERE s.id=? AND s.sequence_id=? AND s.deleted_at IS NULL`).get(job.shot_id,job.sequence_id);
     isCurrent = shot?.omni_job_id != null && Number(shot.omni_job_id) === Number(job.id);
   }
-  return { ...job, is_current: isCurrent, actual_points: actualPoints, can_retry_generation: canRetryGeneration(generation), capability_snapshot: parse(job.capability_snapshot_json), request_snapshot: safeSnapshot(parse(job.request_snapshot_json)), input_summary: parse(job.input_summary_json), assets: assets.map((asset) => ({ ...asset, snapshot: safeAssetSummary(parse(asset.snapshot_json)) })), real_person_failure_asset: locateRealPersonFailureAsset(db, job.id), copyright_failure_asset_summary: copyrightFailureAssetSummary(db, job.id), generation: safeGeneration };
+  return publicProjectJob({ ...job, is_current: isCurrent, actual_points: actualPoints, can_retry_generation: canRetryGeneration(generation), capability_snapshot: parse(job.capability_snapshot_json), request_snapshot: safeSnapshot(parse(job.request_snapshot_json)), input_summary: parse(job.input_summary_json), assets: assets.map((asset) => ({ ...asset, snapshot: safeAssetSummary(parse(asset.snapshot_json)) })), real_person_failure_asset: locateRealPersonFailureAsset(db, job.id), copyright_failure_asset_summary: copyrightFailureAssetSummary(db, job.id), generation: safeGeneration });
 }
 
 function generationHistoryDetail(db, videoGenerationId, actor) {
@@ -875,10 +898,14 @@ function generationHistoryDetail(db, videoGenerationId, actor) {
     created_at: generation.created_at, updated_at: generation.updated_at,
   };
   const job = db.prepare('SELECT * FROM omni_video_jobs WHERE video_generation_id=? ORDER BY id DESC LIMIT 1').get(generation.id);
-  const snapshot = safeSnapshot(parse(job?.request_snapshot_json)) || null;
+  const stored = parse(job?.request_snapshot_json);
+  const snapshot = safeSnapshot(stored) || null;
   const assets = job
     ? db.prepare('SELECT * FROM omni_video_job_assets WHERE omni_job_id=? ORDER BY ordinal').all(job.id)
-      .map((asset) => ({ ...asset, snapshot: safeAssetSummary(parse(asset.snapshot_json)) }))
+      .map((asset) => {
+        const summary = safeAssetSummary(parse(asset.snapshot_json));
+        return { ...asset, snapshot: summary, ...(stored?.project_asset_bindings_v1 ? { snapshot_json: JSON.stringify(summary) } : {}) };
+      })
     : [];
   let usage = null;
   if (generation.billing_authorization_id) {
@@ -1018,7 +1045,7 @@ function list(db, query = {}) {
     postprocess_chain: `${require('./videoPostprocessPolicy').describe(item)} → 本地规范 ${item.aspect_ratio || '原画幅'}`,
     request_snapshot: safeSnapshot(parse(item.request_snapshot_json)),
   })).map(({ billing_authorization_id, sequence_current_omni_job_id, ...item }) => item)
-    .map(item => !query.owner_user_id || Number(item.owner_user_id) === Number(query.owner_user_id) ? item : sharedProjectJob(item));
+    .map(item => !query.owner_user_id || Number(item.owner_user_id) === Number(query.owner_user_id) ? publicProjectJob(item) : sharedProjectJob(item));
 }
 
 function sharedProjectJob(item) {
