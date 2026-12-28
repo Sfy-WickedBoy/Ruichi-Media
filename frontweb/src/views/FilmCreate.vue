@@ -2781,16 +2781,22 @@ async function loadDrama(change = null) {
   const active = () => !disposed && version === loadVersion && id === store.dramaId
   if (readError.value) { readError.value = ''; firstRead.value = true }
   try {
-    let d = await dramaAPI.getStoryboardSummaryProject(id)
+    // Socket notices can lag a summary read by several edits. Only use
+    // the hint for a continuous range. A later unscoped notice must still
+    // refresh resources even if its revision is already in this snapshot.
+    const shotEdit = Array.isArray(change?.ids) && !firstRead.value && !refreshNeeded &&
+      store.drama?.revision >= change.from
+    let d = shotEdit && store.drama.revision === change.to
+      ? store.drama
+      : await dramaAPI.getStoryboardSummaryProject(id)
     if (!active()) return
-    if (Array.isArray(change?.ids) && d.revision < change.to) {
+    if (shotEdit && d.revision < change.to) {
       d = await dramaAPI.getStoryboardSummaryProject(id)
       if (!active()) return
     }
     // Keep the normal project snapshot for optimistic writes. Never reset
     // script drafts, scan the asset library or recover jobs on shot edits.
-    if (Array.isArray(change?.ids) && !firstRead.value && !refreshNeeded &&
-        store.drama?.revision === change.from && d.revision === change.to) {
+    if (shotEdit && d.revision >= change.to && d.revision >= store.drama.revision) {
       const ep = d.episodes?.find(item => Number(item.id) === Number(currentEpisodeId.value))
       if (ep) {
         store.setDrama(d)

@@ -80,8 +80,17 @@ test('project editor keeps one summary read, preserves drafts and avoids task/as
   await reading
   assert.equal(store.drama.revision, 4)
   assert.deepEqual(counts, { summary: 2, shots: 2, tasks: 0, assets: 0, drafts: 0 })
+  // A summary can already include the next edit, before its socket frame.
+  await ctx.refreshProject(edit(4))
+  assert.equal(store.drama.revision, 5)
+  ctx.dramaAPI.getStoryboardSummaryProject = async () => { counts.summary++; return project(8) }
+  await ctx.refreshProject(edit(5))
+  assert.equal(store.drama.revision, 8)
+  await ctx.refreshProject({ from: 6, to: 8, ids: [2] })
+  assert.deepEqual(counts, { summary: 4, shots: 5, tasks: 0, assets: 0, drafts: 0 })
+  // An unknown change after the hint must still refresh all resources.
   await ctx.refreshProject(null)
-  assert.deepEqual(counts, { summary: 3, shots: 3, tasks: 1, assets: 1, drafts: 1 })
+  assert.deepEqual(counts, { summary: 5, shots: 6, tasks: 1, assets: 1, drafts: 1 })
 })
 
 test('workbench skips unrelated shots, fetches missing assets and retains full changes during a save', async () => {
