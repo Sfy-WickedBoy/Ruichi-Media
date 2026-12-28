@@ -1,7 +1,22 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { imageToolModels, preferredMediaModels } from '../src/utils/toolMediaModels.js'
+import { imageToolModels, preferredMediaModels, selectedMediaOption } from '../src/utils/toolMediaModels.js'
 import { getDefaultCapabilityModel } from '../src/utils/modelSelection.js'
+
+test('分镜按可用型号回显，已保存的直连 ID 和规格保持不变', () => {
+  const saved = { model: 'doubao-seedance-2-5-260628', provider: 'volcengine', limits: { resolutions: ['4k'] } }
+  const relay = { model: 'doubao-seedance-2.5', provider: 'richbest', limits: { resolutions: ['720p'] } }
+  const wan = { model: 'happywan-prime' }
+  const choices = preferredMediaModels([saved, relay, wan])
+  assert.equal(selectedMediaOption(choices, saved), relay.model)
+  assert.equal(selectedMediaOption(choices, relay), relay.model)
+  assert.equal(selectedMediaOption(choices, wan), wan.model)
+  assert.equal(selectedMediaOption(choices, null), '')
+  assert.equal(selectedMediaOption(choices, { model: 'unavailable' }), '')
+  assert.equal(saved.model, 'doubao-seedance-2-5-260628')
+  assert.deepEqual(saved.limits.resolutions, ['4k'])
+  assert.deepEqual(choices[0].limits.resolutions, ['720p'])
+})
 
 test('单图按型号合并中转和直连，保留 Flash 的实际调用 ID', () => {
   const direct = {
