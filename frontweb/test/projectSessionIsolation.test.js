@@ -148,6 +148,25 @@ test('received text updates skip redundant reads while unseen revisions still re
   state(4)
   assert.equal(sent.filter(message => message.type === 'text_read').length, 2)
   await Promise.resolve()
+  sent.length = 0
+  function edit(revision, from_revision, ids) {
+    socket.onmessage({ data: JSON.stringify({ type: 'state', revision, participants: [], storyboard_changes: { from_revision, ids } }) })
+  }
+  edit(5, 4, [3])
+  assert.equal(sent.length, 0, 'other shot needs no text reads')
+  edit(6, 5, [2])
+  assert.deepEqual(sent.map(m => m.id), [2])
+  assert.equal(collaboration.projectSession.resourceRevision, 4)
+  await Promise.resolve()
+  sent.length = 0
+  edit(9, 8, [3])
+  assert.equal(sent.length, 2, 'revision gap falls back to a full refresh')
+  assert.equal(collaboration.projectSession.resourceRevision, 9)
+  await Promise.resolve()
+  sent.length = 0
+  edit(10, 9, [])
+  assert.equal(sent.length, 2, 'empty hint is not a valid scope')
+  await Promise.resolve()
 })
 
 test('deleted collaborative text stops revision reads and keeps an unsaved draft', async t => {

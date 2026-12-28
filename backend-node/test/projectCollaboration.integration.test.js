@@ -182,6 +182,42 @@ test('project HTTP permissions, concurrent text, copies and restart persistence'
     if (item.details.transport === 'socket') assert.ok(item.details.connection_id);
     assert.equal(JSON.stringify(item).includes('协作诊断测试'), false);
   }
+  // Observe actual state frames, including a confirmed save, a text update
+  // that advances two revisions and an unrelated project change.
+  const nextState = (revision, socket = ownerSocket) => new Promise((resolve, reject) => {
+    const timer = setTimeout(() => { socket.off('message', receive); reject(new Error('state timeout')); }, 5000);
+    function receive(bytes) {
+      const frame = JSON.parse(bytes.toString());
+      if (frame.type !== 'state' || frame.revision < revision) return;
+      clearTimeout(timer);
+      socket.off('message', receive);
+      resolve(frame);
+    }
+    socket.on('message', receive);
+    socket.send(JSON.stringify({ type: 'presence', editing: crypto.randomUUID() }));
+  });
+  const revision = (await request(owner.token, 'GET', prefix)).body.data.revision;
+  const baseState = await nextState(revision);
+  assert.equal(baseState.storyboard_changes, undefined);
+  const renamed = nextState(revision + 1);
+  const saveHeaders = { 'x-project-operation': crypto.randomUUID(), 'x-project-revision': String(revision) };
+  const save = () => request(editor.token, 'PUT', `/storyboards/${shotId}`, { title: '协作改名' }, saveHeaders);
+  assert.equal((await save()).status, 200);
+  assert.equal((await save()).status, 200);
+  assert.deepEqual((await renamed).storyboard_changes, { from_revision: revision, ids: [shotId] });
+  const target = { kind: 'storyboards', id: shotId, field: 'universal_segment_text' };
+  const loaded = await sendText(editorSocket, target, 'text_read');
+  const doc = new Y.Doc();
+  Y.applyUpdate(doc, Buffer.from(loaded.state, 'base64'));
+  doc.getText('content').insert(0, '同步');
+  const changed = nextState(revision + 3);
+  const result = await sendText(editorSocket, { ...target, epoch: loaded.epoch, update: Buffer.from(Y.encodeStateAsUpdate(doc)).toString('base64') });
+  doc.destroy();
+  assert.equal(result.revision, revision + 3);
+  assert.deepEqual((await changed).storyboard_changes, { from_revision: revision + 1, ids: [shotId] });
+  const fallback = nextState(revision + 4);
+  assert.equal((await request(editor.token, 'PUT', prefix, { title: '协作项目' })).status, 200);
+  assert.equal((await fallback).storyboard_changes, undefined);
   const scopedBaseline = require('../src/services/projectCollaborationService').captureTextBaseline(db, id, { kind: 'storyboards', id: shotId });
   assert.ok(scopedBaseline.size > 0);
   assert.ok([...scopedBaseline.keys()].every(key => key.startsWith(`storyboards:${shotId}:`)));

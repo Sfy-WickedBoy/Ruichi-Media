@@ -72,7 +72,7 @@
         <span>{{ pendingQueries.length }} 个任务等待确认，将保留原任务编号。</span>
         <el-button size="small" @click="queryOriginalTasks">查询原任务</el-button>
       </div>
-      <ProjectCollaborationBar v-if="dramaId && !firstRead && !readError" :drama-id="dramaId" :snapshot-revision="store.drama?.revision" quiet @refresh="loadDrama" @refresh-workbench="freeCreateRef?.refreshCollaboration()" />
+      <ProjectCollaborationBar v-if="dramaId && !firstRead && !readError" :drama-id="dramaId" :snapshot-revision="store.drama?.revision" quiet @refresh="refreshProject" @refresh-workbench="freeCreateRef?.refreshCollaboration($event)" />
       <!-- 角色/道具/场景上传图片用，单例放在外层避免 v-for 导致 ref 为数组 -->
       <input
         ref="resourceImageFileInput"
@@ -1262,6 +1262,7 @@
 <script setup>
 import { projectSession } from '@/composables/useProjectCollaboration'
 import { useScriptDrafts } from '@/composables/useScriptDrafts'
+import { mergeRefresh } from '@/utils/projectRefresh'
 import ProjectCollaborationBar from '@/components/ProjectCollaborationBar.vue'
 import { ref, computed, onMounted, onBeforeUnmount, watch, reactive, nextTick } from 'vue'
 import { episodeFromRoute, requestedEpisode, resolveEpisode, storyboardTarget } from '@/utils/routePolicy'
@@ -2756,15 +2757,54 @@ function applyEpisode(epId) {
   recoverAndSyncEpisodeTasks(epId)
 }
 
-async function loadDrama() {
+// A shared request started before the socket notification can contain an
+// older revision. Serialize collaboration reads and catch up after it settles.
+let pendingProjectRefresh
+let readingProject = false
+async function refreshProject(change) {
+  pendingProjectRefresh = mergeRefresh(pendingProjectRefresh, change)
+  if (readingProject) return
+  readingProject = true
+  try {
+    while (pendingProjectRefresh !== undefined && !disposed) {
+      const batch = pendingProjectRefresh
+      pendingProjectRefresh = undefined
+      await loadDrama(batch)
+    }
+  } finally { readingProject = false }
+}
+
+async function loadDrama(change = null) {
   const id = store.dramaId
   if (!id || disposed) return
   const version = ++loadVersion
   const active = () => !disposed && version === loadVersion && id === store.dramaId
   if (readError.value) { readError.value = ''; firstRead.value = true }
   try {
-    const d = await dramaAPI.getStoryboardSummaryProject(id)
+    // Socket notices can lag a summary read by several edits. Only use
+    // the hint for a continuous range. A later unscoped notice must still
+    // refresh resources even if its revision is already in this snapshot.
+    const shotEdit = Array.isArray(change?.ids) && !firstRead.value && !refreshNeeded &&
+      store.drama?.revision >= change.from
+    let d = shotEdit && store.drama.revision === change.to
+      ? store.drama
+      : await dramaAPI.getStoryboardSummaryProject(id)
     if (!active()) return
+    if (shotEdit && d.revision < change.to) {
+      d = await dramaAPI.getStoryboardSummaryProject(id)
+      if (!active()) return
+    }
+    // Keep the normal project snapshot for optimistic writes. Never reset
+    // script drafts, scan the asset library or recover jobs on shot edits.
+    if (shotEdit && d.revision >= change.to && d.revision >= store.drama.revision) {
+      const ep = d.episodes?.find(item => Number(item.id) === Number(currentEpisodeId.value))
+      if (ep) {
+        store.setDrama(d)
+        store.setCurrentEpisode(ep)
+        if (ep.storyboards?.some(shot => change.ids.includes(Number(shot.id)))) syncStoryboardStateFromEpisode(ep)
+        return
+      }
+    }
     void backfillDramaStylePromptMetadataIfNeeded(dramaAPI, id, d)
     refreshNeeded = false
     store.setDrama(d)

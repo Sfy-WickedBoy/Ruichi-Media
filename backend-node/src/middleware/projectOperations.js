@@ -3,6 +3,7 @@
 const crypto = require('crypto');
 const response = require('../response');
 const edits = require('../services/projectEditService');
+const hints = require('../services/projectRefreshHints');
 const recovery = require('../services/projectOperationRecovery');
 
 module.exports = function projectOperations(db) {
@@ -68,10 +69,16 @@ module.exports = function projectOperations(db) {
     };
     if (!atomic) return apply();
     try {
+      const shotId = hints.editedShot(req);
+      const revision = shotId && db.prepare('SELECT revision FROM project_collaboration WHERE drama_id=?');
+      let before, after;
       db.transaction(() => {
+        if (shotId) before = revision.get(dramaId)?.revision;
         apply();
         if (pendingResponse === undefined) throw new Error('Project edit handler must complete synchronously');
+        if (shotId && res.statusCode < 400) after = revision.get(dramaId)?.revision;
       }).immediate();
+      if (shotId && after === before + 1) hints.record(db, dramaId, before, after, shotId);
       return json(pendingResponse);
     } catch (error) {
       res.json = json;

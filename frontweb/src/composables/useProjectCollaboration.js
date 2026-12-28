@@ -3,7 +3,7 @@ import * as Y from 'yjs'
 import request from '@/utils/request'
 import { createClientRequestId } from '@/utils/requestId'
 
-export const projectSession = reactive({ id: null, enabled: false, connected: false, canEdit: false, revision: 0, writeContractVersion: 0, participants: [], pending: 0, error: '', errorCode: '', drafts: [], invalidTargets: [] })
+export const projectSession = reactive({ id: null, enabled: false, connected: false, canEdit: false, revision: 0, resourceRevision: 0, writeContractVersion: 0, participants: [], pending: 0, error: '', errorCode: '', drafts: [], invalidTargets: [] })
 let socket
 let reconnectTimer
 let reconnectAttempts = 0
@@ -147,10 +147,19 @@ function connect() {
       projectSession.revision = message.revision
       if (message.permissions) projectSession.canEdit = message.permissions.can_edit
       if (latestRevision !== message.revision) {
+        const hint = message.storyboard_changes
+        const edits = hint && hint.from_revision === latestRevision && latestRevision >= 0 &&
+          Number.isSafeInteger(message.revision) && message.revision > latestRevision &&
+          Array.isArray(hint.ids) && hint.ids.length > 0 && hint.ids.every(id => Number.isSafeInteger(id) && id > 0)
+          ? { from: latestRevision, to: message.revision, ids: hint.ids } : null
+        if (!edits) projectSession.resourceRevision = message.revision
         const needsTextRead = textRevision !== message.revision
         latestRevision = message.revision
-        if (needsTextRead) for (const entry of documents.values()) if (!entry.invalid) void send({ type: 'text_read', ...entry.target, epoch: entry.epoch, state_vector: encode(Y.encodeStateVector(entry.doc)) }).catch(showError)
-        refreshCallback?.()
+        if (needsTextRead) for (const entry of documents.values()) {
+          if (entry.invalid || (edits && (entry.target.kind !== 'storyboards' || !edits.ids.includes(Number(entry.target.id))))) continue
+          void send({ type: 'text_read', ...entry.target, epoch: entry.epoch, state_vector: encode(Y.encodeStateVector(entry.doc)) }).catch(showError)
+        }
+        refreshCallback?.(edits)
       }
     }
     if (message.type === 'text') {
@@ -199,6 +208,7 @@ export async function openProjectSession(dramaId, onRefresh, snapshotRevision) {
   projectSession.enabled = state.permissions.collaboration_enabled
   projectSession.canEdit = state.permissions.can_edit
   projectSession.revision = state.revision
+  projectSession.resourceRevision = state.revision
   projectSession.writeContractVersion = state.write_contract_version || 0
   if (projectSession.enabled) {
     await request.post('/auth/session-cookie', {}, { timeout: 6000 }).catch(error => { if (version === sessionVersion) throw error })
@@ -217,6 +227,7 @@ export function closeProjectSession() {
   projectSession.canEdit = false
   projectSession.pending = 0
   projectSession.revision = 0
+  projectSession.resourceRevision = 0
   refreshCallback = null
   projectSession.writeContractVersion = 0
   projectSession.participants = []

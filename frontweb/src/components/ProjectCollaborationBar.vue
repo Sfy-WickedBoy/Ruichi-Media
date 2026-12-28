@@ -14,6 +14,7 @@
 
 <script setup>
 import { computed, onBeforeUnmount, watch } from 'vue'
+import { createRefreshQueue } from '@/utils/projectRefresh'
 import ProjectSuggestions from './ProjectSuggestions.vue'
 import { closeProjectSession, openProjectSession, projectSession, retryPendingProjectText, hasUnsavedProjectText } from '@/composables/useProjectCollaboration'
 const props = defineProps({
@@ -30,21 +31,26 @@ function editingLabel(location) {
   return ` · 正在编辑${entity} ${id || ''} 的${label}`
 }
 const names = computed(() => [...new Map(projectSession.participants.map(person => [person.id, person])).values()].map(person => person.name + editingLabel(person.editing)).join('、'))
-let deferred
-const refreshPage = () => {
-  clearTimeout(deferred)
-  if (hasUnsavedProjectText() || document.activeElement?.matches('input,textarea,[contenteditable="true"]') || document.querySelector('.el-dialog[aria-modal="true"]')) {
-    deferred = setTimeout(refreshPage, 1000)
-    return
-  }
-  emit('refresh')
+const workbench = createRefreshQueue(change => emit('refresh-workbench', change))
+const page = createRefreshQueue(change => emit('refresh', change), {
+  blocked: () => hasUnsavedProjectText() ||
+    document.activeElement?.matches('input,textarea,[contenteditable="true"]') ||
+    document.querySelector('.el-dialog[aria-modal="true"]'),
+})
+function refresh(change) {
+  workbench.push(change)
+  page.push(change)
 }
-const refresh = () => {
-  emit('refresh-workbench')
-  refreshPage()
+function resume() {
+  if (!document.hidden) { workbench.flush(); page.flush() }
+}
+function resetRefresh() {
+  workbench.reset()
+  page.reset()
 }
 let retryOpen = false
 async function startSession(id) {
+  resetRefresh()
   retryOpen = false
   if (!id) return
   try { await openProjectSession(id, refresh, props.snapshotRevision) }
@@ -58,9 +64,11 @@ function recoverSession() {
 }
 watch(() => props.dramaId, startSession, { immediate: true })
 window.addEventListener('lmd:network-restored', recoverSession)
+document.addEventListener('visibilitychange', resume)
 onBeforeUnmount(() => {
   window.removeEventListener('lmd:network-restored', recoverSession)
-  clearTimeout(deferred)
+  document.removeEventListener('visibilitychange', resume)
+  resetRefresh()
   closeProjectSession()
 })
 </script>
