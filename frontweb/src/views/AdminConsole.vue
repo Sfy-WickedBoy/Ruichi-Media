@@ -143,26 +143,25 @@
       <el-tabs v-model="governanceTab" @tab-change="onGovernanceTabChange">
         <el-tab-pane label="用户与余额" name="users">
           <div class="directory-toolbar users-toolbar">
-            <el-input v-model="userSearch" clearable :prefix-icon="Search" placeholder="搜索用户名、显示名或客户" aria-label="搜索用户名、显示名或客户" @input="expandedGroupId ??= 'all'" />
-            <el-select v-model="userStatus" placeholder="全部状态" aria-label="按账号状态筛选" @change="expandedGroupId ??= 'all'">
+            <el-input v-model="userSearch" clearable :prefix-icon="Search" placeholder="搜索用户名、显示名或客户" aria-label="搜索用户名、显示名或客户" />
+            <el-select v-model="userStatus" placeholder="全部状态" aria-label="按账号状态筛选">
               <el-option label="全部状态" value=""/><el-option label="已启用" value="active"/><el-option label="已停用" value="disabled"/>
             </el-select>
-            <span class="directory-count">{{ listedUsers.length }} 个账号</span>
+            <el-select v-model="selectedGroupId" class="user-group-select" filterable
+              aria-label="按配置组筛选用户" placeholder="全部配置组" no-match-text="未找到配置组">
+              <el-option v-for="group in balanceGroups" :key="group.id" :value="group.id" :label="group.name">
+                <span class="user-group-option">
+                  <span :title="group.name">{{ group.name }}</span>
+                  <small>{{ group.members.length }} 人</small>
+                </span>
+              </el-option>
+            </el-select>
+            <span class="directory-count" aria-live="polite">{{ visibleUsers.length }} 个账号</span>
             <div><el-button @click="showGpt = true">GPT 积分</el-button><el-button type="primary" @click="showCreate = true">新建账号</el-button></div>
           </div>
-          <div class="user-groups" role="group" aria-label="按配置组查看成员">
-            <span>配置组</span>
-            <button v-for="group in balanceGroups" :key="group.id" type="button"
-              :aria-expanded="expandedGroupId === group.id" aria-controls="user-balance-members"
-              @click="expandedGroupId = expandedGroupId === group.id ? null : group.id">
-              <el-icon aria-hidden="true"><ArrowRight /></el-icon>
-              <span>{{ group.name }}</span>
-              <small>{{ group.members.length }} 人</small>
-            </button>
-          </div>
           <GptBillingPanel v-if="showGpt" admin @close="showGpt = false" />
-          <div v-show="expandedGroup" id="user-balance-members" class="table-scroll directory-table users-table-scroll">
-            <el-table :data="expandedGroup?.members || []" row-key="id" empty-text="没有匹配的账号，请调整筛选条件或切换配置组">
+          <div class="table-scroll directory-table users-table-scroll">
+            <el-table :data="visibleUsers" row-key="id" empty-text="没有匹配的账号，请调整筛选条件或切换配置组">
               <el-table-column label="用户" min-width="150">
                 <template #default="{ row }">
                   <strong>{{ row.username }}</strong>
@@ -183,7 +182,7 @@
               <el-table-column label="状态" width="98" align="center">
                 <template #default="{ row }"><el-tag :type="row.is_active ? 'success' : 'info'">{{ row.is_active ? '已启用' : '已停用' }}</el-tag></template>
               </el-table-column>
-              <el-table-column label="操作" width="268" fixed="right">
+              <el-table-column label="操作" width="268">
                 <template #default="{ row }">
                   <div class="directory-actions">
                     <el-button link @click="openUserGroup(row)">配置组</el-button>
@@ -395,7 +394,7 @@ import { useRoute, useRouter } from 'vue-router'
 import { ElCheckbox, ElDatePicker, ElInput, ElMessage, ElMessageBox, ElPagination, ElTable, ElTableColumn, ElTimeline, ElTimelineItem } from 'element-plus'
 import { readAuthUser } from '@/utils/authUser'
 import { accountState, actionDetails, listedAccounts, recycleEntries } from '@/utils/accountLifecycle'
-import { ArrowRight, ArrowDown, CircleCheckFilled, Search, PictureFilled, Setting, VideoCamera, WalletFilled, WarningFilled } from '@element-plus/icons-vue'
+import { ArrowDown, CircleCheckFilled, Search, PictureFilled, Setting, VideoCamera, WalletFilled, WarningFilled } from '@element-plus/icons-vue'
 import { adminAPI } from '@/api/account'
 import { costsAPI } from '@/api/costs'
 import request from '@/utils/request'
@@ -615,9 +614,9 @@ const customerSearch = ref('')
 const recycleSearch = ref('')
 const changingAccount = ref(false)
 const listedUsers = computed(() => listedAccounts(users.value, userSearch.value, userStatus.value))
-const expandedGroupId = ref('all')
+const selectedGroupId = ref('all')
 const balanceGroups = computed(() => userBalanceGroups(listedUsers.value, tenants.value))
-const expandedGroup = computed(() => balanceGroups.value.find(group => group.id === expandedGroupId.value))
+const visibleUsers = computed(() => balanceGroups.value.find(group => group.id === selectedGroupId.value)?.members ?? [])
 const listedOrganizations = computed(() => listedAccounts(customerOrganizations.value, customerSearch.value))
 const recycled = computed(() => recycleEntries(users.value, customerOrganizations.value, recycleSearch.value))
 const memberChoices = computed(() => users.value.filter(user => organizationForm.member_ids.includes(user.id) ||
@@ -1328,39 +1327,13 @@ html.light .console{--ink:var(--text-primary);--muted:var(--text-muted);--line:v
   border-bottom: 1px solid var(--border-subtle);
   overflow-wrap: anywhere;
 }
-.user-groups {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: .4rem;
-  margin-bottom: .8rem;
-  padding: .25rem;
-  color: var(--text-muted);
-  font-size: 14px;
-}
-.user-groups > span { margin-right: .4rem; }
-.user-groups button {
-  display: inline-flex;
-  align-items: center;
-  gap: .45rem;
-  max-width: 100%;
-  padding: .42rem .7rem;
-  color: var(--text-regular);
-  background: transparent;
-  border: 1px solid var(--border-color);
-  border-radius: var(--radius-sm);
-  cursor: pointer;
-}
-.user-groups button span { overflow-wrap: anywhere; text-align: left; }
-.user-groups small { white-space: nowrap; color: var(--text-muted); font-size: 13px; }
-.user-groups button:hover { background: var(--bg-hover); border-color: var(--border-strong); }
-.user-groups button[aria-expanded="true"] { border-color: var(--accent); background: var(--el-color-primary-light-9); color: var(--accent); }
-.user-groups button[aria-expanded="true"] .el-icon { transform: rotate(90deg); }
-.user-groups button[aria-expanded="true"] small { color: inherit; }
-.user-groups, .users-table-scroll { font-variant-numeric: tabular-nums; }
+.user-group-option { display:flex; align-items:center; justify-content:space-between; gap:1rem; max-width:min(24rem, 75vw) }
+.user-group-option > span { overflow:hidden; text-overflow:ellipsis }
+.user-group-option small { flex:none; font-size:13px; color:var(--text-muted); font-variant-numeric:tabular-nums }
 .directory-toolbar { display:flex; align-items:center; flex-wrap:wrap; gap:.75rem; margin:0 0 1rem }
 .directory-toolbar .el-input { width:min(100%, 20rem) }
 .directory-toolbar .el-select { width:8rem }
+.users-toolbar .user-group-select { width:min(100%, 14rem) }
 .directory-count { color:var(--muted); font-size:.86rem; margin-right:auto }
 .restore-note, .current-operator { font-size:.86rem; color:var(--muted) }
 .directory-table { max-width:100%; overflow-x:auto; font-variant-numeric:tabular-nums }
@@ -1374,6 +1347,7 @@ html.light .console{--ink:var(--text-primary);--muted:var(--text-muted);--line:v
 :global(.lifecycle-confirm p) { margin-top:.5rem }
 @media(max-width:45rem){
   .directory-toolbar .el-input { width:100% }
+  .users-toolbar .user-group-select { flex:1 1 9rem; min-width:0 }
   .directory-table :deep(.el-table__cell.is-fixed-column--right) { position:static!important }
   .directory-table :deep(.el-table__cell.is-fixed-column--right::before) { display:none }
 }

@@ -1,6 +1,6 @@
 export function userBalanceGroups(users, tenants, keyword = '') {
   const query = keyword.trim().toLowerCase()
-  const all = { id: 'all', name: '全部用户', members: [] }
+  const all = { id: 'all', name: '全部配置组', members: [] }
   const ungrouped = { id: 'ungrouped', name: '未分组', members: [] }
   const groups = new Map(tenants.map(({ id, name }) => [String(id), { id: String(id), name, members: [] }]))
 
