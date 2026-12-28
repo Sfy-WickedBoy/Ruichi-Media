@@ -141,11 +141,51 @@
       </div>
       <el-tabs v-model="governanceTab" @tab-change="onGovernanceTabChange">
         <el-tab-pane label="用户与余额" name="users">
-          <div class="governance-toolbar"><el-button type="primary" @click="showCreate = true">新建账号</el-button>
-            <el-button @click="showGpt = true">GPT 积分</el-button>
+          <div class="governance-toolbar users-toolbar">
+            <el-input v-model="userSearch" clearable :prefix-icon="Search" placeholder="搜索用户名或显示名"
+              aria-label="搜索用户名或显示名" @input="expandedGroupId ??= 'all'" />
+            <div>
+              <el-button type="primary" @click="showCreate = true">新建账号</el-button>
+              <el-button @click="showGpt = true">GPT 积分</el-button>
+            </div>
+          </div>
+          <div class="user-groups" role="group" aria-label="按配置组查看成员">
+            <span>配置组</span>
+            <button v-for="group in balanceGroups" :key="group.id" type="button"
+              :aria-expanded="expandedGroupId === group.id" aria-controls="user-balance-members"
+              @click="expandedGroupId = expandedGroupId === group.id ? null : group.id">
+              <el-icon aria-hidden="true"><ArrowRight /></el-icon>
+              <span>{{ group.name }}</span>
+              <small>{{ group.members.length }} 人</small>
+            </button>
           </div>
           <GptBillingPanel v-if="showGpt" admin @close="showGpt = false" />
-          <div class="table-scroll users-table-scroll"><el-table :data="users"><el-table-column prop="username" label="用户"/><el-table-column prop="display_name" label="显示名"/><el-table-column label="账号类型"><template #default="{row}">{{ row.account_kind === 'platform_admin' ? '运营后台账号' : '创作账号' }}</template></el-table-column><el-table-column label="配置组" min-width="130"><template #default="{row}">{{ row.tenant_name || '未分组' }}</template></el-table-column><el-table-column label="客户账户" min-width="140"><template #default="{row}">{{ row.organization_name || '个人账户' }}</template></el-table-column><el-table-column prop="balance" label="个人余额"/><el-table-column prop="frozen" label="个人冻结"/><el-table-column label="操作" width="260" fixed="right"><template #default="{ row }"><el-button v-if="row.account_kind === 'creator' && !row.console_access" link type="warning" :disabled="resetting" @click="resetUserPassword(row)">重置密码</el-button><el-button link @click="openUserGroup(row)">配置组</el-button><el-button link class="balance-adjust-action" :disabled="!!row.organization_id" :title="row.organization_id ? '该成员使用客户共享额度' : ''" @click="openBalance(row)">个人积分</el-button></template></el-table-column></el-table></div>
+          <div v-show="expandedGroup" id="user-balance-members" class="table-scroll users-table-scroll">
+            <el-table :data="expandedGroup?.members || []" row-key="id"
+              :empty-text="userSearch.trim() ? '没有匹配的用户，请更换关键词或切换配置组' : '暂无成员'">
+              <el-table-column prop="username" label="用户" min-width="128"/>
+              <el-table-column prop="display_name" label="显示名"/>
+              <el-table-column label="账号类型" min-width="118">
+                <template #default="{ row }">{{ row.account_kind === 'platform_admin' ? '运营后台账号' : '创作账号' }}</template>
+              </el-table-column>
+              <el-table-column label="配置组" min-width="115">
+                <template #default="{ row }">{{ row.tenant_name || '未分组' }}</template>
+              </el-table-column>
+              <el-table-column label="客户账户" min-width="120">
+                <template #default="{ row }">{{ row.organization_name || '个人账户' }}</template>
+              </el-table-column>
+              <el-table-column prop="balance" label="个人余额" align="right" min-width="130" sortable :sort-method="comparePersonalBalance"/>
+              <el-table-column prop="frozen" label="个人冻结" align="right" min-width="100"/>
+              <el-table-column label="操作" width="260" fixed="right">
+                <template #default="{ row }">
+                  <el-button v-if="row.account_kind === 'creator' && !row.console_access" link type="warning" :disabled="resetting" @click="resetUserPassword(row)">重置密码</el-button>
+                  <el-button link @click="openUserGroup(row)">配置组</el-button>
+                  <el-button link class="balance-adjust-action" :disabled="!!row.organization_id"
+                    :title="row.organization_id ? '该成员使用客户共享额度' : ''" @click="openBalance(row)">个人积分</el-button>
+                </template>
+              </el-table-column>
+            </el-table>
+          </div>
         </el-tab-pane>
         <el-tab-pane label="客户账户" name="organizations">
           <div class="governance-toolbar"><el-button type="primary" @click="openOrganization()">新建客户账户</el-button></div>
@@ -232,7 +272,30 @@
     <el-dialog v-model="showOrganizationBalance" title="调整客户共享额度" width="min(460px, 94vw)"><el-form label-position="top"><el-form-item label="客户账户"><el-input :model-value="selectedOrganization?.name" disabled/></el-form-item><el-form-item label="变动积分"><el-input-number v-model="organizationBalance.amount_credits" :precision="4" :step="100" style="width:100%"/><p class="tenant-help">正数发放额度。负数扣减额度。</p></el-form-item><el-form-item label="原因"><el-input v-model="organizationBalance.reason" type="textarea" :rows="3"/></el-form-item></el-form><template #footer><el-button @click="showOrganizationBalance = false">取消</el-button><el-button type="primary" @click="adjustOrganizationBalance">确认调整</el-button></template></el-dialog>
     <el-dialog v-model="showTenant" class="tenant-dialog" :title="tenantForm.id ? '编辑项目分组' : '新建项目分组'" width="min(560px, 94vw)"><el-form label-position="top"><el-form-item label="分组名称"><el-input v-model="tenantForm.name"/></el-form-item><el-form-item v-if="tenantForm.id" label="共享价目表（按供应商）"><div v-for="(binding, idx) in tenantForm.price_book_bindings" :key="idx" class="price-binding-row"><el-select v-model="binding.provider" style="width:200px" @change="binding.price_book_id = null"><el-option label="全部供应商（兜底）" value=""/><el-option v-for="p in priceBookProviders" :key="p" :label="p" :value="p"/></el-select><el-select v-model="binding.price_book_id" clearable placeholder="不绑定" style="flex:1"><el-option v-for="book in publishedBooksForProvider(binding.provider)" :key="book.id" :label="book.name" :value="book.id"/></el-select><el-button link type="danger" @click="tenantForm.price_book_bindings.splice(idx, 1)">删除</el-button></div><el-button size="small" @click="tenantForm.price_book_bindings.push({ provider: '', price_book_id: null })">添加供应商价目表</el-button><p class="tenant-help">每个供应商可绑定一本已发布价目表，调用按实际服务的供应商取价；未绑定时回落到平台价目表。AI、默认模型与 SD2 认证请通过“AI / SD2 配置”维护；保存价目不会改动这些配置。</p></el-form-item></el-form><template #footer><el-button @click="showTenant = false">取消</el-button><el-button type="primary" @click="saveTenant">保存</el-button></template></el-dialog>
     <el-dialog v-model="showTenantConfigs" class="tenant-config-dialog" :title="`${configTenant?.name || ''} · AI 与 SD2 配置`" width="min(1180px, 96vw)" destroy-on-close><AIConfigContent v-if="configTenant" :tenant-id="configTenant.id" :tenant-name="configTenant.name" /></el-dialog>
-    <el-dialog v-model="showBalance" title="调整账户积分" width="min(500px, 94vw)"><el-form label-position="top"><el-form-item label="方式"><el-radio-group v-model="balance.mode"><el-radio-button value="adjust">增减</el-radio-button><el-radio-button value="correct">校正到</el-radio-button></el-radio-group></el-form-item><el-form-item :label="balance.mode === 'adjust' ? '变动积分（可为负数）' : '目标积分余额'"><el-input-number v-model="balanceValue" :precision="2" :step="10"/></el-form-item><el-form-item label="情况说明（选填）"><el-input v-model="balance.reason" type="textarea" :rows="3" maxlength="200" show-word-limit/></el-form-item></el-form><template #footer><el-button @click="showBalance = false">取消</el-button><el-button type="primary" @click="adjustBalance">确认调整</el-button></template></el-dialog>
+    <el-dialog v-model="showBalance" title="调整账户积分" width="min(500px, 94vw)">
+      <div v-if="selected" class="balance-recipient">
+        <strong>{{ selected.display_name || selected.username }}<template v-if="selected.display_name && selected.display_name !== selected.username">（{{ selected.username }}）</template></strong>
+        <span>个人余额 {{ selected.balance }}</span>
+      </div>
+      <el-form label-position="top">
+        <el-form-item label="方式">
+          <el-radio-group v-model="balance.mode">
+            <el-radio-button value="adjust">增减</el-radio-button>
+            <el-radio-button value="correct">校正到</el-radio-button>
+          </el-radio-group>
+        </el-form-item>
+        <el-form-item :label="balance.mode === 'adjust' ? '变动积分（可为负数）' : '目标积分余额'">
+          <el-input-number v-model="balanceValue" :precision="2" :step="10"/>
+        </el-form-item>
+        <el-form-item label="情况说明（选填）">
+          <el-input v-model="balance.reason" type="textarea" :rows="3" maxlength="200" show-word-limit/>
+        </el-form-item>
+      </el-form>
+      <template #footer>
+        <el-button @click="showBalance = false">取消</el-button>
+        <el-button type="primary" @click="adjustBalance">确认调整</el-button>
+      </template>
+    </el-dialog>
     <el-dialog class="price-edit-dialog" top="5vh" v-model="showPrice" :title="editingPriceId ? '编辑价目草稿' : '新建价目草稿'" width="min(760px, 94vw)"><el-form label-position="top"><el-form-item label="名称"><el-input v-model="price.name"/></el-form-item><el-form-item label="供应商归属（选填）"><el-select v-model="price.provider" :disabled="price.rules_locked" clearable placeholder="不指定＝平台通用价目" style="width:min(320px,100%)"><el-option v-for="option in priceProviderOptions" :key="option.value" :label="option.label" :value="option.value"/></el-select><p class="price-item-help">指定供应商后，这本价目只服务该供应商的调用（视频本地化选「火山引擎 LAS 在线算子」）；留空＝平台通用价目，不限定供应商。</p></el-form-item><el-alert type="info" :closable="false" title="草稿需要通过人工发布操作生效。已发布版本不能原地修改。"/><PriceBookItemsEditor :items="price.items" :locked="price.rules_locked"/><p v-if="!price.rules_locked" class="price-item-help">单位数量表示每累计多少用量收一次单价，例如按百万 Token 收费填 1000000。供应商同步价目请通过复制新版本调整金额。</p><el-button v-if="!price.rules_locked" @click="addPriceItem">添加计价项</el-button></el-form><template #footer><el-button @click="showPrice = false">取消</el-button><el-button type="primary" @click="savePrice">保存草稿</el-button></template></el-dialog>
     <el-dialog v-model="showReconcileSettle" title="按供应商实测用量结算" width="min(520px, 94vw)">
       <el-form label-position="top">
@@ -262,7 +325,7 @@
 import { computed, defineAsyncComponent, defineComponent, h, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElCheckbox, ElDatePicker, ElInput, ElMessage, ElMessageBox, ElPagination, ElTable, ElTableColumn, ElTimeline, ElTimelineItem } from 'element-plus'
-import { CircleCheckFilled, PictureFilled, Setting, VideoCamera, WalletFilled, WarningFilled } from '@element-plus/icons-vue'
+import { ArrowRight, CircleCheckFilled, PictureFilled, Search, Setting, VideoCamera, WalletFilled, WarningFilled } from '@element-plus/icons-vue'
 import { adminAPI } from '@/api/account'
 import { costsAPI } from '@/api/costs'
 import request from '@/utils/request'
@@ -270,6 +333,7 @@ import BillingTransactionTable from '@/components/BillingTransactionTable.vue'
 import GptBillingPanel from '@/components/GptBillingPanel.vue'
 import UsageOwnershipFilters from '@/components/UsageOwnershipFilters.vue'
 import { formatCredits } from '@/utils/billingPresentation'
+import { comparePersonalBalance, userBalanceGroups } from '@/utils/userBalanceGroups'
 import { meterNames, sourceKindLabel, serviceTypeLabel } from '@/utils/costPresentation'
 import { ownershipLabels } from '@/utils/costOwnership'
 import { defaultUsageDates, readUsageRange, usageDateLabel, usageProjectOptionsScope, usageRangeParams, usageRangeQuery } from '@/utils/operationsUsageQuery'
@@ -474,6 +538,10 @@ async function waiveReconciliation(row) {
 }
 const filteredArchives = computed(() => filters.archives.status ? archives.value.filter((row) => row.archive_status === filters.archives.status) : archives.value)
 const filteredReconciliations = computed(() => filters.reconciliations.status ? reconciliations.value.filter((row) => row.status === filters.reconciliations.status) : reconciliations.value)
+const userSearch = ref('')
+const expandedGroupId = ref('all')
+const balanceGroups = computed(() => userBalanceGroups(users.value, tenants.value, userSearch.value))
+const expandedGroup = computed(() => balanceGroups.value.find(group => group.id === expandedGroupId.value))
 const filteredBillingUsers = computed(() => users.value.filter((user) => !filters.billing.role || user.role === filters.billing.role))
 const publishedBooks = computed(() => books.value.filter((book) => book.status === 'published'))
 const priceBookProviders = computed(() => [...new Set(publishedBooks.value.map((book) => book.provider || '').filter((p) => p))])
@@ -1112,7 +1180,52 @@ html.light .console{--ink:var(--text-primary);--muted:var(--text-muted);--line:v
     grid-column: auto;
   }
 }
-@media(max-width:45rem){.users-table-scroll{overflow-x:auto;max-width:100%}.users-table-scroll :deep(.el-table){min-width:1100px}.users-table-scroll :deep(.el-table__cell.is-fixed-column--right){position:static!important}}
+.users-toolbar { margin-bottom: .65rem; flex-wrap: wrap; gap: .65rem; }
+.users-toolbar .el-input { width: min(100%, 20rem); }
+.balance-recipient {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: .4rem;
+  padding-bottom: .8rem;
+  margin-bottom: .8rem;
+  border-bottom: 1px solid var(--border-subtle);
+  overflow-wrap: anywhere;
+}
+.user-groups {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: .4rem;
+  margin-bottom: .8rem;
+  padding: .25rem;
+  color: var(--text-muted);
+  font-size: 14px;
+}
+.user-groups > span { margin-right: .4rem; }
+.user-groups button {
+  display: inline-flex;
+  align-items: center;
+  gap: .45rem;
+  max-width: 100%;
+  padding: .42rem .7rem;
+  color: var(--text-regular);
+  background: transparent;
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+}
+.user-groups button span { overflow-wrap: anywhere; text-align: left; }
+.user-groups small { white-space: nowrap; color: var(--text-muted); font-size: 13px; }
+.user-groups button:hover { background: var(--bg-hover); border-color: var(--border-strong); }
+.user-groups button[aria-expanded="true"] { border-color: var(--accent); background: var(--el-color-primary-light-9); color: var(--accent); }
+.user-groups button[aria-expanded="true"] .el-icon { transform: rotate(90deg); }
+.user-groups button[aria-expanded="true"] small { color: inherit; }
+.user-groups, .users-table-scroll { font-variant-numeric: tabular-nums; }
+.users-table-scroll :deep(.el-table) { min-width: 1060px; }
+@media(max-width: 76rem) {
+  .users-table-scroll :deep(.el-table__cell.is-fixed-column--right) { position: static !important; }
+}
 .production-output{margin:18px 0}.production-output h3{margin:0 0 12px}.production-output video{display:block;width:100%;max-height:min(420px,44vh);background:#000;border-radius:10px;object-fit:contain}.production-output p{color:var(--text-secondary);font-size:13px}
 .project-usage-workbench,.historical-usage,.historical-usage>div,.historical-overview-grid>section,.historical-detail,.historical-usage .table-scroll{min-width:0}
 .project-usage-toolbar :deep(.usage-ownership-field){width:min(12rem,100%)}
