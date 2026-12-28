@@ -2,6 +2,8 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import vm from 'node:vm'
+import { preferredMediaModels, selectedMediaOption } from '../src/utils/toolMediaModels.js'
+import { modelLabel } from '../src/utils/modelDisplayNames.js'
 
 function mountLogic(file, props, extra = {}, expose = '') {
   const source = fs.readFileSync(new URL(file, import.meta.url), 'utf8').split('<script setup>')[1].split('</script>')[0]
@@ -18,6 +20,31 @@ function mountLogic(file, props, extra = {}, expose = '') {
   vm.runInContext(`${source}\nglobalThis.harness = { ${expose} };`, context)
   return { ...context.harness, emitted }
 }
+
+test('分镜只合并下拉选项，手动重选后才切换渠道并按新规格调整分辨率', () => {
+  const direct = 'doubao-seedance-2-5-260628'
+  const proxy = 'doubao-seedance-2.5'
+  const props = { groupVideoModels: true, modelValue: { video_model: direct, resolution: '4k', duration: 10 }, maxDuration: 15 }
+  const ui = mountLogic('../src/components/GenerationSettings.vue', props,
+    { preferredMediaModels, selectedMediaOption, modelLabel },
+    'setVideoModels, videoModelOptions, selectedVideoOption, selectedVideoCapability, set')
+  ui.setVideoModels([
+    { model: direct, provider: 'volcengine', limits: { resolutions: ['720p', '4k'] } },
+    { model: proxy, provider: 'richbest', display_name: 'Seedance 2.5 · Star Proxy', limits: { resolutions: ['720p'] } },
+    { model: 'happywan' },
+  ])
+  assert.deepEqual(Array.from(ui.videoModelOptions.value, item => item.label), ['Seedance 2.5', 'happywan'])
+  assert.equal(ui.selectedVideoOption.value, proxy)
+  assert.equal(ui.selectedVideoCapability.value.model, direct)
+  assert.equal(ui.emitted.length, 0)
+  ui.set('video_model', ui.videoModelOptions.value[0].value)
+  props.modelValue = ui.emitted.at(-1)[1]
+  assert.equal(props.modelValue.video_model, proxy)
+  assert.equal(props.modelValue.resolution, '720p')
+  props.modelValue = { video_model: 'doubao-seedance-2-5-241231' }
+  assert.equal(ui.selectedVideoOption.value, '')
+  assert.equal(ui.selectedVideoCapability.value, null)
+})
 
 test('4K is selectable only when advertised, and switching to Flash drops it safely', () => {
   const props = { modelValue: { video_model: 'regular', duration: 30, resolution: '720p', upscale_resolution: '1080p' }, maxDuration: 60 }

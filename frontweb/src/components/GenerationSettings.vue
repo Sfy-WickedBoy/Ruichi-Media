@@ -1,7 +1,7 @@
 <template>
   <section class="generation-settings" aria-label="生成参数">
     <UiChoiceField v-if="showTextModel" label="文本模型" :model-value="value.text_model || 'auto'" :options="textModelOptions" @update:model-value="set('text_model', $event)" />
-    <UiChoiceField label="视频模型" :model-value="value.video_model || ''" :options="videoModelOptions" :invalid="videoModelInvalid" :error="videoModelError" @update:model-value="set('video_model', $event)" />
+    <UiChoiceField label="视频模型" :model-value="selectedVideoOption" :options="videoModelOptions" :invalid="videoModelInvalid" :error="videoModelError" @update:model-value="set('video_model', $event)" />
     <UiChoiceField class="duration-setting" label="时长（秒）" :model-value="duration" :options="durationOptions.map((second) => ({ label: `${second} 秒`, value: second }))" @update:model-value="set('duration', $event)" />
     <UiChoiceField label="原片分辨率" :model-value="value.resolution || '720p'" :options="resolutionOptions" :disabled="!resolutionOptions.length" :invalid="resolutionInvalid" :error="resolutionError" @update:model-value="set('resolution', $event)" />
     <UiChoiceField label="AI 超分（新镜头默认 1080p）" :model-value="value.upscale_resolution || ''" :options="upscaleOptions" @update:model-value="set('upscale_resolution', $event || null)" />
@@ -21,6 +21,7 @@
 <script setup>
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { aiAPI } from '@/api/ai'
+import { preferredMediaModels, selectedMediaOption } from '@/utils/toolMediaModels'
 import { omniVideoAPI } from '@/api/omniVideo'
 import { videosAPI } from '@/api/videos'
 import UiChoiceField from '@/components/ui/UiChoiceField.vue'
@@ -30,6 +31,7 @@ const props = defineProps({
   modelValue: { type: Object, default: () => ({}) },
   showTextModel: { type: Boolean, default: false },
   videoCapabilities: { type: Array, default: null },
+  groupVideoModels: { type: Boolean, default: false },
   maxDuration: { type: Number, default: 60 },
   videoModelInvalid: { type: Boolean, default: false },
   videoModelError: { type: String, default: '' },
@@ -41,7 +43,11 @@ const emit = defineEmits(['update:modelValue'])
 const textModels = ref([]), videoModels = ref([]), modelNames = ref({})
 const value = computed(() => props.modelValue || {})
 const textModelOptions = computed(() => [{ label: '自动选择', description: '使用当前默认文本模型', value: 'auto' }, ...textModels.value.map((item) => ({ label: displayModelName(item), value: item }))])
-const videoModelOptions = computed(() => videoModels.value.map((item) => ({ label: displayModelName(item.model), description: item.is_default ? '默认模型' : '', value: item.model })))
+const videoChoices = computed(() => props.groupVideoModels ? preferredMediaModels(videoModels.value) : videoModels.value)
+const selectedVideoOption = computed(() => props.groupVideoModels
+  ? selectedMediaOption(videoChoices.value, selectedVideoCapability.value)
+  : value.value.video_model || '')
+const videoModelOptions = computed(() => videoChoices.value.map((item) => ({ label: displayModelName(item.model), description: item.is_default ? '默认模型' : '', value: item.model })))
 const defaultResolutionOptions = [{ label: '480p', value: '480p' }, { label: '720p', value: '720p' }, { label: '1080p', value: '1080p' }]
 const allResolutionOptions = [...defaultResolutionOptions, { label: '4K', value: '4k' }]
 function modelKey(model) { return String(model || '').trim().toLowerCase() }
@@ -160,7 +166,7 @@ onBeforeUnmount(() => clearTimeout(quoteTimer))
 function configModels(configs) { return [...new Set((configs || []).filter((item) => item.is_active !== false).flatMap((item) => Array.isArray(item.model) ? item.model : item.model ? [item.model] : []).filter(Boolean))] }
 function setVideoModels(items) {
   videoModels.value = items
-  for (const item of items) {
+  for (const item of videoChoices.value) {
     if (item.display_name) modelNames.value[item.model] = item.display_name
   }
 }

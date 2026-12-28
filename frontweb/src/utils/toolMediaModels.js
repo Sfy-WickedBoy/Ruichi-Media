@@ -16,11 +16,20 @@ function isStarProxy(item) {
   return /^(richbest|star[-_ ]?proxy)$/i.test(item.provider || '')
 }
 
+const modelKey = id => modelLabel(id).toLowerCase()
+
+// Only highlight a saved alias if it is still available. Never rewrite the shot on load.
+export function selectedMediaOption(choices, capability) {
+  if (!capability) return ''
+  const key = modelKey(capability.model)
+  return choices.find(item => modelKey(item.model) === key)?.model || ''
+}
+
 export function preferredMediaModels(items) {
   const choices = new Map()
   for (const item of Array.isArray(items) ? items : []) {
     if (!item?.model || item.is_active === false) continue
-    const key = modelLabel(item.model).toLowerCase()
+    const key = modelKey(item.model)
     const current = choices.get(key)
     if (current && (isStarProxy(current) || !isStarProxy(item))) {
       if (item.is_default) current.is_default = true

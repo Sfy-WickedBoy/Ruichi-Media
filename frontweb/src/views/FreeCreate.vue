@@ -190,6 +190,8 @@
           <summary class="t0-settings-summary"><b>生成参数</b><el-button v-if="isProjectMode && currentGenerationMode === 'custom'" class="t0-sync-button" size="small" @click.stop="restoreCurrentShotMaster">同首镜同步</el-button></summary>
           <fieldset class="project-generation-fields" :disabled="projectSession.enabled && !projectSession.canEdit"><GenerationSettings
             v-model="generationSettings"
+            :video-capabilities="capabilities"
+            group-video-models
             :max-duration="maxDuration"
             :video-model-invalid="videoModelState !== 'ready'"
             :video-model-error="videoModelFieldError"
