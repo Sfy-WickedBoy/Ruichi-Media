@@ -4,6 +4,7 @@ const { randomUUID } = require('node:crypto');
 const { WebSocketServer, WebSocket } = require('ws');
 const auth = require('./authService');
 const access = require('./projectAccessService');
+const hints = require('./projectRefreshHints');
 const collaboration = require('./projectCollaborationService');
 
 function attach(server, db, log) {
@@ -40,6 +41,8 @@ function attach(server, db, log) {
       const state = { type: 'state', revision, participants, permissions: permission };
       const serialized = JSON.stringify(state);
       if (serialized === socket.lastState) continue;
+      const changes = hints.changes(db, dramaId, socket.lastRevision, revision);
+      if (changes) state.storyboard_changes = changes;
       send(socket, state);
       socket.lastState = serialized;
       socket.lastRevision = revision;
@@ -88,6 +91,11 @@ function attach(server, db, log) {
           if (input.type === 'text_update') {
             result.before_revision = beforeRevision;
             result.revision = db.prepare('SELECT revision FROM project_collaboration WHERE drama_id=?').get(socket.dramaId)?.revision;
+            // Universal prompts also update the structured prompt in the same transaction.
+            const steps = result.field === 'universal_segment_text' ? 2 : 1;
+            if (result.kind === 'storyboards' && result.revision === beforeRevision + steps) {
+              hints.record(db, socket.dramaId, beforeRevision, result.revision, result.id);
+            }
           }
           send(socket, { type: 'text', request_id: requestId, ...result });
           if (input.type === 'text_update') {

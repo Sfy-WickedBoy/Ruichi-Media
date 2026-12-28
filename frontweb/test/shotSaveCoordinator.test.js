@@ -79,6 +79,15 @@ test('switching loads only the requested full shot and ignores a superseded resp
   assert.deepEqual(loads, ['最新选中的镜头'])
   assert.deepEqual(saves, [1])
   assert.equal(activeShotId.value, 3)
+  context.projectSession = { enabled: true }
+  context.assets = { value: [{ id: 10, usage: 'first_frame' }] }
+  context.loadProjectScopedAssets = async () => ({ items: [{ id: 10 }, { id: 12 }] })
+  context.route.hash = '#sb-2'
+  const updated = context.selectShot(rows[1])
+  reads.get(2)({ id: 2, prompt: '协作时新增素材', assets: [{ asset_id: 12 }] })
+  assert.equal(await updated, true)
+  assert.deepEqual(context.assets.value, [{ id: 10, usage: 'first_frame' }, { id: 12 }])
+  assert.equal(activeShotId.value, 2)
 })
 
 test('a late save response only updates the shot that started the save', () => {

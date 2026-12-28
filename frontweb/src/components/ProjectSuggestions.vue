@@ -32,7 +32,7 @@ async function compare(item) {
   catch(error) { ElMessage.error(error.message) }
 }
 async function apply() { try { await request.post(`/dramas/${props.dramaId}/collaboration/suggestions/${selected.value.id}/apply`, { expected_text: currentText.value }); visible.value = false; await load() } catch(error) { ElMessage.error(error.message) } }
-watch(() => [props.dramaId, projectSession.revision], load, { immediate: true })
+watch(() => [props.dramaId, projectSession.resourceRevision], load, { immediate: true })
 </script>
 <style scoped>
 .suggestions{width:100%;color:var(--text-primary)}article{padding:12px 0}pre{white-space:pre-wrap;overflow-wrap:anywhere;max-height:280px;overflow:auto;font:inherit}

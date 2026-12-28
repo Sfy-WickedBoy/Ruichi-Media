@@ -311,6 +311,7 @@ import { useProjectTextModel, projectSession } from '@/composables/useProjectCol
 import { advanceProjectEdit, mergeGenerationState, equalProjectValue } from '@/utils/projectWriteContract'
 import { projectSnapshot } from '@/utils/projectSnapshots'
 import { activeGenerationStatuses, pendingPreviewStatuses, localVideoUrl, normalizeJob, resolveShotPreviewJob, shotPreviewVideoUrl, syncPolledShotState, previewVersionLabel, markCurrentHistoryJob, isCurrentProjectVideo } from '@/utils/shotPreview'
+import { mergeRefresh } from '@/utils/projectRefresh'
 import ProjectCollaborationBar from '@/components/ProjectCollaborationBar.vue'
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { isTransient, offline, waitForNetwork } from '@/utils/networkPolicy'
@@ -519,7 +520,7 @@ let shotOpenRevision = 0
 let shotHistoryRevision = 0
 let applyingRemoteInputs = false
 let collaborationRefresh = null
-let collaborationRefreshPending = false
+let collaborationRefreshPending
 let shotSavesPending = 0
 const enqueueShotSave = createShotSaveQueue()
 let restoredDraftNoticeShown = false
@@ -1065,22 +1066,35 @@ async function refreshProjectShots(preferredId = activeShotId.value, { light = f
   if (target && (!light || target.id !== activeShotId.value)) await openShot(target)
   else if (!target) activeShotId.value = null
 }
-async function refreshCollaboration() {
+async function refreshCollaboration(change = null) {
   if (!isProjectMode.value || reproductionMode.value) return
-  collaborationRefreshPending = true
+  collaborationRefreshPending = mergeRefresh(collaborationRefreshPending, change)
+  return drainCollaboration()
+}
+async function drainCollaboration() {
   if (!workspaceReady.value || shotSavesPending) return
   if (collaborationRefresh) return collaborationRefresh
   collaborationRefresh = (async () => {
-    while (collaborationRefreshPending) {
-      collaborationRefreshPending = false
+    while (collaborationRefreshPending !== undefined && !pollLifecycleStopped) {
+      const batch = collaborationRefreshPending
+      collaborationRefreshPending = undefined
       const shotId = activeShotId.value
+      if (!shotId || !activeShotEditBaseline || reproductionMode.value) continue
+      if (batch && !batch.ids.includes(Number(shotId))) continue
       const readBaseline = JSON.stringify(activeShotEditBaseline)
-      if (!shotId || !activeShotEditBaseline) continue
-      const [remote, media] = await Promise.all([storyboardsAPI.getForWorkbench(shotId), loadProjectScopedAssets()])
+      const [remote, media] = await Promise.all([
+        storyboardsAPI.getForWorkbench(shotId),
+        batch ? null : loadProjectScopedAssets(),
+      ])
+      // A collaborator may have selected a global asset added since entry.
       if (pollLifecycleStopped) return
-      if (shotSavesPending) { collaborationRefreshPending = true; return }
+      const missing = batch && remote && projectShot(remote).assets.some(ref =>
+        !assets.value.some(asset => Number(asset.id) === ref.asset_id))
+      const pool = missing ? await loadProjectScopedAssets() : media
+      if (pollLifecycleStopped) return
+      if (shotSavesPending) { collaborationRefreshPending = null; return }
       if (Number(shotId) !== Number(activeShotId.value) || reproductionMode.value) continue
-      if (readBaseline !== JSON.stringify(activeShotEditBaseline)) { collaborationRefreshPending = true; continue }
+      if (readBaseline !== JSON.stringify(activeShotEditBaseline)) { collaborationRefreshPending = null; continue }
       if (!remote || !activeShotEditBaseline) continue
       applyingRemoteInputs = true
       try {
@@ -1090,11 +1104,13 @@ async function refreshCollaboration() {
           chosenAssets.value.map(asset => ({ asset_id: Number(asset.id), usage: asset.usage || 'reference' })),
           projectShot(baseline).assets,
         )
-        const previousAssets = new Map(assets.value.map(asset => [Number(asset.id), asset]))
-        assets.value = media.items.map(asset => ({ ...asset, usage: previousAssets.get(Number(asset.id))?.usage || 'reference' }))
-        if (!selectionUnchanged) {
-          for (const id of selectedOrder.value) {
-            if (!assets.value.some(asset => Number(asset.id) === Number(id)) && previousAssets.has(Number(id))) assets.value.push(previousAssets.get(Number(id)))
+        if (pool) {
+          const previousAssets = new Map(assets.value.map(asset => [Number(asset.id), asset]))
+          assets.value = pool.items.map(asset => ({ ...asset, usage: previousAssets.get(Number(asset.id))?.usage || 'reference' }))
+          if (!selectionUnchanged) {
+            for (const id of selectedOrder.value) {
+              if (!assets.value.some(asset => Number(asset.id) === Number(id)) && previousAssets.has(Number(id))) assets.value.push(previousAssets.get(Number(id)))
+            }
           }
         }
         if (selectionUnchanged) {
@@ -1122,7 +1138,7 @@ async function refreshCollaboration() {
     }
   })().catch(error => { ElMessage.error(error?.message || '协作素材刷新失败') }).finally(() => {
     collaborationRefresh = null
-    if (collaborationRefreshPending && !shotSavesPending && !pollLifecycleStopped) void refreshCollaboration()
+    if (collaborationRefreshPending !== undefined && !shotSavesPending && !pollLifecycleStopped) void drainCollaboration()
   })
   return collaborationRefresh
 }
@@ -1456,6 +1472,17 @@ async function openShot(shot, { switching = false } = {}) {
       const latest = findShotById(shots.value, shot.id)
       if (!isCurrent() || !latest || (switching && creating.value)) return false
       target = projectShot(detail)
+      // Inactive shots skip collaboration reads. Resolve newly referenced
+      // materials on entry without replacing the current shot's unsaved choices.
+      if (switching && target.assets?.length && projectSession.enabled &&
+          target.assets.some(ref => !assets.value.some(asset => Number(asset.id) === ref.asset_id))) {
+        const pool = await loadProjectScopedAssets().catch(() => null)
+        if (!isCurrent() || creating.value || !findShotById(shots.value, shot.id)) return false
+        if (pool) {
+          const known = new Set(assets.value.map(asset => Number(asset.id)))
+          assets.value.push(...pool.items.filter(asset => !known.has(Number(asset.id))))
+        }
+      }
       if (latest.active_video_generation_id === target.active_video_generation_id
         && latest.playback_video_generation_id === target.playback_video_generation_id) {
         target.poster_local_path ||= latest.poster_local_path
@@ -1627,7 +1654,7 @@ async function saveCurrentShot(showMessage = true) {
   }).finally(() => {
     if (savingDraft) queuedDraftSaves.delete(savingDraft)
     shotSavesPending -= 1
-    if (!shotSavesPending && collaborationRefreshPending && !pollLifecycleStopped) void refreshCollaboration()
+    if (!shotSavesPending && collaborationRefreshPending !== undefined && !pollLifecycleStopped) void drainCollaboration()
   })
   if (savingDraft) queuedDraftSaves.set(savingDraft, operation)
   return operation
@@ -2254,7 +2281,7 @@ async function loadWorkspace(source) {
     if (active() && !workspaceError.value) {
       workspaceReady.value = true
       if (isProjectMode.value && storyboardTarget(route.hash)) focusLinkedShot()
-      if (collaborationRefreshPending) void refreshCollaboration()
+      if (collaborationRefreshPending !== undefined) void drainCollaboration()
     }
   }
 }
