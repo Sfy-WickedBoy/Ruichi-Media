@@ -29,6 +29,7 @@ import { collectDisplayNames, modelLabel } from '@/utils/modelDisplayNames'
 const props = defineProps({
   modelValue: { type: Object, default: () => ({}) },
   showTextModel: { type: Boolean, default: false },
+  videoCapabilities: { type: Array, default: null },
   maxDuration: { type: Number, default: 60 },
   videoModelInvalid: { type: Boolean, default: false },
   videoModelError: { type: String, default: '' },
@@ -38,8 +39,6 @@ const props = defineProps({
 })
 const emit = defineEmits(['update:modelValue'])
 const textModels = ref([]), videoModels = ref([]), modelNames = ref({})
-let modelOptionsCache = null
-let modelOptionsPromise = null
 const value = computed(() => props.modelValue || {})
 const textModelOptions = computed(() => [{ label: '自动选择', description: '使用当前默认文本模型', value: 'auto' }, ...textModels.value.map((item) => ({ label: displayModelName(item), value: item }))])
 const videoModelOptions = computed(() => videoModels.value.map((item) => ({ label: displayModelName(item.model), description: item.is_default ? '默认模型' : '', value: item.model })))
@@ -159,23 +158,25 @@ function scheduleQuote() {
 watch(() => [value.value.video_model, value.value.duration, value.value.resolution, value.value.aspect_ratio, value.value.upscale_resolution, value.value.target_fps, props.includeGenerationQuote, props.hasVideoInput, props.hasAudioInput], scheduleQuote, { immediate: true })
 onBeforeUnmount(() => clearTimeout(quoteTimer))
 function configModels(configs) { return [...new Set((configs || []).filter((item) => item.is_active !== false).flatMap((item) => Array.isArray(item.model) ? item.model : item.model ? [item.model] : []).filter(Boolean))] }
-onMounted(async () => {
-  if (!modelOptionsPromise) {
-    modelOptionsPromise = Promise.allSettled([aiAPI.list('text', { selectable: true }), omniVideoAPI.capabilities()]).then(([text, video]) => {
-      const names = text.status === 'fulfilled' ? collectDisplayNames(text.value) : {}
-      const videoList = video.status === 'fulfilled' && Array.isArray(video.value) ? video.value : []
-      for (const item of videoList) if (item?.display_name && item.display_name !== item.model) names[item.model] = item.display_name
-      return {
-        text: text.status === 'fulfilled' ? configModels(text.value) : [],
-        video: videoList,
-        names,
-      }
-    }).then((result) => { modelOptionsCache = result; return result })
+function setVideoModels(items) {
+  videoModels.value = items
+  for (const item of items) {
+    if (item.display_name) modelNames.value[item.model] = item.display_name
   }
-  const options = modelOptionsCache || await modelOptionsPromise
-  textModels.value = options.text
-  videoModels.value = options.video
-  modelNames.value = options.names || {}
+}
+watch(() => props.videoCapabilities, (items) => {
+  if (items) setVideoModels(items)
+}, { immediate: true })
+onMounted(async () => {
+  const [text, video] = await Promise.allSettled([
+    props.showTextModel ? aiAPI.list('text', { selectable: true }) : [],
+    props.videoCapabilities ?? omniVideoAPI.capabilities(),
+  ])
+  if (text.status === 'fulfilled') {
+    textModels.value = configModels(text.value)
+    Object.assign(modelNames.value, collectDisplayNames(text.value))
+  }
+  if (!props.videoCapabilities && video.status === 'fulfilled' && Array.isArray(video.value)) setVideoModels(video.value)
 })
 </script>
 

@@ -82,9 +82,11 @@
           <div class="input-section settings-section">
             <div class="section-heading"><h2 id="tool-media-settings-title">生成规格</h2></div>
             <label v-if="media === 'image'" class="field-label">模型
-              <el-select v-model="model" clearable placeholder="使用当前默认模型"><el-option v-for="item in imageModelOptions" :key="item" :label="modelLabel(imageModelNames, item)" :value="item" :title="item" /></el-select>
+              <el-select v-model="model" clearable :placeholder="defaultImageModel?.display_name || '使用当前默认模型'">
+                <el-option v-for="item in imageModelOptions" :key="item.model" :label="item.display_name" :value="item.model" />
+              </el-select>
             </label>
-            <GenerationSettings v-else v-model="videoSettings" :max-duration="15" include-generation-quote :has-video-input="quoteHasVideoInput" :has-audio-input="quoteHasAudioInput" />
+            <GenerationSettings v-else v-model="videoSettings" :video-capabilities="capabilities" :max-duration="15" include-generation-quote :has-video-input="quoteHasVideoInput" :has-audio-input="quoteHasAudioInput" />
           </div>
 
           <footer class="submit-bar">
@@ -139,8 +141,8 @@ import AccountBalanceBadge from '@/components/AccountBalanceBadge.vue'
 import ToolMediaPrompt from '@/components/toolMedia/ToolMediaPrompt.vue'
 import ToolMediaPreview from '@/components/toolMedia/ToolMediaPreview.vue'
 import ToolMediaHistory from '@/components/toolMedia/ToolMediaHistory.vue'
-import { useModelOptions } from '@/composables/useModelOptions'
-import { modelLabel } from '@/utils/modelDisplayNames'
+import { useSelectableModels } from '@/composables/useModelOptions'
+import { imageToolModels, preferredMediaModels } from '@/utils/toolMediaModels'
 import { isSeedanceOmniReferenceModel, materialRoutingPreview } from '@/utils/mediaRoutingPreview'
 import { chooseToolMediaFeatured, loadToolImages, toolMediaDisplayId, toolMediaHistoryKey } from '@/utils/toolMediaHistory'
 import { localVideoUrl } from '@/utils/shotPreview'
@@ -151,10 +153,10 @@ const router = useRouter()
 const prompt = ref(''), promptDocument = ref({ text: '', refs: [], unresolved: [] }), libraryAssets = ref([]), model = ref(''), reference = ref(''), selectedAssetId = ref(null), selectedAsset = ref(null), selectedAssetIds = ref([]), selectedAssets = ref([]), firstFrameAssetId = ref(null), lastFrameAssetId = ref(null), firstFrameAsset = ref(null), lastFrameAsset = ref(null)
 const videoSettings = ref({ video_model: '', duration: 15, resolution: '720p', aspect_ratio: '16:9', upscale_resolution: null, target_fps: null })
 const running = ref(false), importing = ref(false), historyLoading = ref(false), historyExpanded = ref(false), items = ref([]), mode = ref('text'), featured = ref(null), currentSubmissionKey = ref(''), projects = ref([]), capabilities = ref([]), dramaId = ref(null)
-const imageModelNames = ref({})
-const imageProviders = ref(new Map())
-const imageModelOptions = useModelOptions('image', imageModelNames, imageProviders)
-const isGptImage = computed(() => props.media === 'image' && imageProviders.value.get(model.value || '') === 'linkcredit')
+const imageModelOptions = props.media === 'image' ? useSelectableModels('image', imageToolModels) : ref([])
+const defaultImageModel = computed(() => imageModelOptions.value.find(item => item.is_default))
+const selectedImageModel = computed(() => imageModelOptions.value.find(item => item.model === model.value) || defaultImageModel.value)
+const isGptImage = computed(() => props.media === 'image' && selectedImageModel.value?.provider === 'linkcredit')
 const referencePicker = ref(null)
 const activeStatuses = new Set(['pending', 'processing', 'sd2_waiting', 'upscale_pending', 'upscaling', 'interpolation_pending', 'interpolating', 'persisting', 'billing_reconciliation'])
 let pollTimer = null
@@ -317,7 +319,7 @@ async function submit() {
       const refs = requestAssets().map((asset) => asset.asset_id ? assetUrl(selectedAssets.value.find((item) => Number(item.id) === Number(asset.asset_id)) || selectedAsset.value) : asset.url).filter(Boolean)
       created = await imagesAPI.create({
         source_context: 'single_image_tool', drama_id: Number(dramaId.value),
-        prompt: prompt.value.trim(), model: model.value || undefined,
+        prompt: prompt.value.trim(), model: selectedImageModel.value?.model,
         image_url: mode.value === 'image' ? refs[0] : undefined,
         reference_images: mode.value === 'multi' ? refs : undefined,
       })
@@ -377,7 +379,7 @@ watch(() => videoSettings.value.video_model, () => { if (!modeAvailable(mode.val
 onMounted(async () => {
   const [data, modelCapabilities] = await Promise.all([props.media === 'image' ? dramaAPI.list({ page_size: 100 }) : Promise.resolve([]), props.media === 'video' ? omniVideoAPI.capabilities().catch(() => []) : Promise.resolve([])])
   projects.value = data?.items || data || []
-  capabilities.value = Array.isArray(modelCapabilities) ? modelCapabilities : []
+  capabilities.value = preferredMediaModels(modelCapabilities)
   if (props.media === 'video' && !capabilities.value.some((item) => item.model === videoSettings.value.video_model)) {
     videoSettings.value = { ...videoSettings.value, video_model: getDefaultCapabilityModel(capabilities.value) }
   }
