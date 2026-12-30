@@ -11,7 +11,8 @@ const { getFfmpegPath, getFfprobePath } = require('../utils/ffmpegPath');
 
 // 视频上限对齐投流/本地化单集场景（官方单文件 ≤5GB、TOS 中转 ≤5GB）；
 // 上传已改流式落盘（multer diskStorage），内存占用与文件大小无关，放开不再有 OOM 风险。
-const LIMITS = { image: 30, video: 2048, audio: 15 };
+// 本地导入上限。各模型提交参考图时另行校验供应商限制。
+const LIMITS = { image: 100, video: 2048, audio: 15 };
 const UPLOAD_TEMP_DIRNAME = '.tmp-uploads';
 const INSPECTION_TIMEOUT_MS = 30_000;
 const THUMBNAIL_TIMEOUT_MS = 60_000;

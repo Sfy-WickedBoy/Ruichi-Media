@@ -85,6 +85,14 @@ function configuredModelLimits(settings, model) {
 }
 
 function modelLimits(settings, declared, model, config = null) {
+  const limits = baseModelLimits(settings, declared, model, config);
+  if (require('./seedanceInputValidation').rulesForModel(model)) {
+    return { ...limits, reference_image_optimization: require('./videoReferenceImages').SEEDANCE };
+  }
+  return limits;
+}
+
+function baseModelLimits(settings, declared, model, config) {
   const protocol = String(config?.api_protocol || '').trim().toLowerCase();
   const provider = String(config?.provider || '').trim().toLowerCase();
   if (happywan.applies(provider, model)) return happywan.limits;

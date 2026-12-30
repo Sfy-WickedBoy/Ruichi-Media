@@ -159,6 +159,7 @@
             <div v-if="!lastFrameAsset" class="frame-empty"><el-icon><Picture /></el-icon><span class="frame-label">尾帧</span><small>点击选择</small></div>
           </div>
         </div>
+        <small v-if="imageNotice && !reproductionMode" class="upload-limit-note image-notice" role="status">ⓘ {{ imageNotice }}</small>
         <details open class="creation-secondary-section">
           <summary><b>本镜素材</b><small>已加入 {{ chosenAssets.length }} 个</small></summary>
           <div class="creation-secondary-body">
@@ -321,6 +322,7 @@ import { storyboardTarget } from '@/utils/routePolicy'
 import { ElMessage, ElMessageBox, ElSlider } from 'element-plus'
 import { ArrowLeft, CopyDocument, Delete, Edit, Picture, Upload, VideoCamera, WarningFilled } from '@element-plus/icons-vue'
 import { omniVideoAPI } from '@/api/omniVideo'
+import { MAX_IMAGE_SIZE_MB } from '@/constants/uploadLimits'
 import { videosAPI } from '@/api/videos'
 import { dramaAPI } from '@/api/drama'
 import { parseStoryboardCharacterIds } from '@/utils/canvasEntityIds'
@@ -334,7 +336,7 @@ import GenerationSettings from '@/components/GenerationSettings.vue'
 import SeedanceDraftPanel from '@/components/SeedanceDraftPanel.vue'
 import { clearPromptDraft, currentDraftUserId, readPromptDraft, shouldRestorePromptDraft, writePromptDraft } from '@/utils/promptDraft'
 import { createShotSaveQueue, findShotById, mergeSavedShot } from '@/utils/shotSaveCoordinator'
-import { isSeedanceOmniReferenceModel, materialRoutingPreview } from '@/utils/mediaRoutingPreview'
+import { isSeedanceOmniReferenceModel, materialRoutingPreview, referenceImageNotice } from '@/utils/mediaRoutingPreview'
 import AccountBalanceBadge from '@/components/AccountBalanceBadge.vue'
 import GenerationFailureDetails from '@/components/GenerationFailureDetails.vue'
 import { beginAssetPointerDrag, shouldSuppressAssetClick } from '@/utils/assetPointerDrag'
@@ -693,6 +695,7 @@ watch(activeVideoUrl, (url) => {
 }, { immediate: true })
 const canExtractFrames = computed(() => Number(activeJob.value?.video_generation_id) > 0 && activeJob.value?.status === 'completed')
 const currentCapability = computed(() => capabilities.value.find((item) => item.model === model.value) || null)
+const imageNotice = computed(() => referenceImageNotice(chosenImageAssets.value, currentCapability.value))
 const draftPanel = ref(null)
 const draftSupported = computed(() => model.value === 'doubao-seedance-2-5-260628' && ['volcengine', 'volces', 'volc'].includes(currentCapability.value?.provider))
 const videoModelState = computed(() => {
@@ -738,7 +741,7 @@ const hasActiveShotGeneration = computed(() => historyReading.value || !!history
 const savingStoryboardCharacters = ref(false)
 const canCreate = computed(() => !reproductionMode.value && !creating.value && !savingStoryboardCharacters.value && !hasActiveShotGeneration.value && !!model.value && !!currentCapability.value && prompt.value.trim() && (creationMode.value !== 'first_last_frame' || (firstFrameCount.value === 1 && lastFrameCount.value <= 1 && currentCapability.value.supports?.first_last_frame)))
 const nativeImageLimit = computed(() => Math.min(shotLimits.value.image, Number(currentCapability.value?.supports?.image_reference?.max || 0)))
-const limitSummary = computed(() => `单文件：图片 ${uploadLimits.value?.files?.image?.max_mb || 30}MB、视频 ${uploadLimits.value?.files?.video?.max_mb || 50}MB、音频 ${uploadLimits.value?.files?.audio?.max_mb || 15}MB；单镜头最多 ${shotLimits.value.total} 个素材。`)
+const limitSummary = computed(() => `单文件：图片 ${uploadLimits.value?.files?.image?.max_mb || MAX_IMAGE_SIZE_MB}MB、视频 ${uploadLimits.value?.files?.video?.max_mb || 50}MB、音频 ${uploadLimits.value?.files?.audio?.max_mb || 15}MB；单镜头最多 ${shotLimits.value.total} 个素材。`)
 const selectionSummary = computed(() => `已加入本镜 ${chosenAssets.value.length}/${shotLimits.value.total} · 视频 ${selectionCounts.value.video}/${shotLimits.value.video} · 音频 ${selectionCounts.value.audio}/${shotLimits.value.audio}${currentCapability.value ? ` · 图片参考 ${selectionCounts.value.image}/${nativeImageLimit.value}` : ''}`)
 function failureLabel(job) {
   const detail = String(job?.error_msg || '')
@@ -2326,6 +2329,7 @@ defineExpose({ refreshProjectShots, refreshCollaboration })
 </script>
 
 <style scoped>
+.image-notice { margin-block: 8px; padding-inline: 2px; }
 .storyboard-voices {
   margin: 10px 0 2px;
   padding: 10px 0 0;

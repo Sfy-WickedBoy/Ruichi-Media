@@ -429,7 +429,7 @@ function setupRouter(cfg, db, log) {
   r.post('/characters/:id/generate-image', characters.generateImage);
   r.post('/characters/:id/generate-four-view-image', characters.generateFourViewImage);
   r.post('/characters/:id/generate-prompt', characters.generatePrompt);
-  r.post('/characters/:id/upload-image', uploadModule.multerSingle, characters.uploadImage);
+  r.post('/characters/:id/upload-image', uploadHandlers.multerSingle, characters.uploadImage);
   r.put('/characters/:id/image', characters.putImage);
   r.put('/characters/:id/image-from-library', characters.imageFromLibrary);
   r.post('/characters/:id/add-to-library', characters.addToLibrary);
@@ -471,7 +471,7 @@ function setupRouter(cfg, db, log) {
   });
 
   // ---------- upload ----------
-  r.post('/upload/image', uploadModule.multerSingle, ownershipGuard(db), require('../middleware/projectOperations')(db), uploadHandlers.uploadImage);
+  r.post('/upload/image', uploadHandlers.multerSingle, ownershipGuard(db), require('../middleware/projectOperations')(db), uploadHandlers.uploadImage);
   r.post('/media/upload', uploadHandlers.multerMediaSingle, require('../middleware/uploadTempBackstop'), ownershipGuard(db), require('../middleware/projectOperations')(db), uploadHandlers.uploadMedia);
   r.use('/media/upload-sessions', require('./uploadSessions')(db, cfg, log));
   r.get('/creative-boards', creativeBoards.list);

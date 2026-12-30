@@ -150,7 +150,7 @@ function storyboardVoiceReferences(db, dramaId, storyboardId) {
 
 function voiceIdentity({ character_id, name, revision }) { return { character_id, name, revision }; }
 
-function create(db, log, body, billingUser, savedVoices = null, savedResolutions = null) {
+function create(db, log, body, billingUser, savedVoices = null, savedResolutions = null, commit = save => save()) {
   body = { ...(body || {}) };
   if (!String(body.model || '').trim() || String(body.model).trim() === 'auto') throw new Error('请选择一个明确的视频模型');
   const prompt = String(body.prompt || '').trim();
@@ -258,144 +258,167 @@ function create(db, log, body, billingUser, savedVoices = null, savedResolutions
       voicePrompt = `\n\n【角色音色参考】\n${mappings.join('\n')}\n仅在对应角色说话时参考其音色，按原提示词的台词和出场安排生成。`;
     }
   }
-  const inputValidation = !body.__sd2_waiting_generation_id || waitingSnapshot?.input_validation
-    ? require('./seedanceInputValidation').validateSubmission(db, capability, routed, {
-      ...body, prompt: prompt + voicePrompt, creation_mode: creationMode,
-    }, { skipLegacyVoice: useStoryboardVoices || usesArkFrameRoles })
-    : null;
   const sd2 = sd2IdentityState(routed, capability);
   if (sd2.invalid.length) enforceSd2IdentityAssets(routed, capability, log);
   const waitingForSd2 = sd2.pending.length > 0;
   applySd2CertifiedAssetReferences(routed, capability);
-  let privateCopies;
-  const projectPins = [];
-  if (relayAssets.applies(config, capability.model)) {
-    const refs = routed.filter(a => a.send_to_model).map(a => ({ asset: a, kind: a.type, url: a.model_url || a.local_path || a.url }));
-    if (inputValidation?.automatic_voice_url) refs.push({ kind: 'audio', url: inputValidation.automatic_voice_url });
-    const allowProjectAssets = body.drama_id && (!body.__sd2_waiting_generation_id || waitingSnapshot?.project_asset_bindings_v1);
-    privateCopies = relayAssets.preflight(db, config, tenantId, payer.id, body.drama_id, refs, allowProjectAssets ? projectPins : null);
-  }
   const modelPrompt = bindPromptReferences(prompt, body.prompt_document, routed) + voicePrompt;
-  const now = new Date().toISOString();
-  const billing = require('./billingService');
-  const billingTarget = aiConfigs.resolveBillingTarget(db, 'video', capability.model, capability.config_id, tenantOptions);
-  let billingSettings = {}; try { billingSettings = JSON.parse(config?.settings || '{}'); } catch (_) {}
-  const upscaleResolution = body.upscale_resolution;
-  const targetFps = body.target_fps;
-  const meters = billing.activeMeters(db, payer, 'video', billingTarget.billing_key, billingTarget.provider);
-  const reserveOptions = { resolution: body.resolution || '480p', aspect_ratio: body.aspect_ratio || '16:9', model: billingTarget.provider_model, has_video_input: routed.some(asset => asset.type === 'video' && asset.send_to_model), requested_duration: body.duration };
-  const usage = buildAuthorizationUsage(meters, billingSettings, body.duration, reserveOptions);
-  if (!Object.keys(usage).length) throw new Error(`视频模型 ${billingTarget.billing_key} 未配置可用计费项，已拒绝调用`);
-  const reserveBasis = usage.output_token ? videoTokenEstimate.describeReserve({ ...reserveOptions, duration: body.duration }) : null;
-  const existingWaitingId = Number(body.__sd2_waiting_generation_id) || null;
-  const existingWaiting = existingWaitingId
-    ? db.prepare('SELECT id, task_id, status, owner_user_id FROM video_generations WHERE id = ? AND deleted_at IS NULL').get(existingWaitingId)
+  const checked = !body.__sd2_waiting_generation_id || waitingSnapshot?.input_validation
+    ? require('./seedanceInputValidation').validateSubmission(db, capability, routed, {
+      ...body, prompt: modelPrompt, creation_mode: creationMode,
+    }, { adaptImages: !body.__sd2_waiting_generation_id || !!waitingSnapshot?.input_validation?.image_policy_version, skipLegacyVoice: useStoryboardVoices || usesArkFrameRoles })
     : null;
-  if (existingWaitingId && (!existingWaiting || existingWaiting.status !== 'sd2_waiting' || Number(existingWaiting.owner_user_id) !== Number(payer.id))) {
-    throw new Error('SD2 等待任务不存在或已被处理');
+  const { prepareImages, imageInputs, ...snapshotValidation } = checked || {};
+  const inputValidation = checked ? snapshotValidation : null;
+  if (prepareImages && !waitingForSd2) {
+    return prepareImages().catch(error => {
+      error.code = 'REFERENCE_IMAGE_OPTIMIZATION_FAILED';
+      throw error;
+    }).then(copies => commit(() => {
+      // Another request may have taken this shot while Sharp was encoding.
+      if (!body.__sd2_waiting_generation_id && require('./generationSubmissionGuard').findActiveVideoForTarget(db, {
+        ownerUserId: payer.id, storyboardId: body.storyboard_id, sequenceId: body.sequence_id, shotId: body.shot_id,
+      })) throw new Error('当前镜头已有生成任务，请等待任务结束后再生成');
+      if (body.drama_id && !require('./projectAccessService').access(db, body.drama_id, payer.id)) throw new Error('无权访问项目');
+      return save(copies);
+    }));
   }
-  if (existingWaiting && waitingForSd2) {
-    const existingJobId = Number(db.prepare('SELECT id FROM omni_video_jobs WHERE video_generation_id = ? ORDER BY id DESC LIMIT 1').get(existingWaitingId)?.id) || null;
-    return { omni_job_id: existingJobId, video_generation_id: existingWaitingId, task_id: existingWaiting.task_id, status: 'sd2_waiting', resolved_model: capability.model, routing_summary: buildSummary(routed) };
-  }
-  // Older waiting snapshots did not store the client key. A stable server key
-  // lets those records resume after restart without creating duplicate billing
-  // authorizations on later recovery passes.
-  const idempotencyKey = String(body.idempotency_key || (existingWaitingId ? `omni-video:sd2-resume:${existingWaitingId}` : '')).trim();
-  if (!waitingForSd2 && !idempotencyKey) throw new Error('视频生成请求缺少幂等键，请刷新后重试');
-  const authorization = waitingForSd2 ? null : billing.createAuthorization(db, payer, {
-    idempotency_key: idempotencyKey,
-    service_type: 'video', model: billingTarget.billing_key, provider_model: billingTarget.provider_model, provider: billingTarget.provider, usage,
-    pricing_context: { has_video_input: routed.some((asset) => asset.type === 'video' && asset.send_to_model), resolution: body.resolution || '480p', has_audio: !!inputValidation?.automatic_voice_url || routed.some((asset) => asset.type === 'audio' && asset.send_to_model), ...(reserveBasis ? { reserve: reserveBasis } : {}), ...(body.draft_mode === true ? { generation_mode: 'draft' } : {}) }, reference_type: 'omni_video_job', reference_id: body.shot_id || body.sequence_id || body.board_id || null, drama_id: body.drama_id || null, source_kind: body.draft_mode === true ? 'video_draft' : body.source_context === 'creative_board' ? 'creative_board' : body.source_context === 'single_video_tool' ? 'single_video_tool' : body.storyboard_id ? 'storyboard' : 'omni_sequence_shot', source_id: body.board_id || body.storyboard_id || body.shot_id || null,
-  });
-  if (authorization?.reused && (happywan.applies(capability.provider, capability.model) || authorization.snapshot?.pricing_context?.happywan_seconds_version === 1)) {
-    const prior = db.prepare(`SELECT j.id omni_job_id, v.id video_generation_id, v.task_id, v.status, v.model resolved_model, v.drama_id
-      FROM video_generations v JOIN omni_video_jobs j ON j.video_generation_id=v.id
-      WHERE v.owner_user_id=? AND v.billing_authorization_id=?`).get(payer.id, authorization.authorization_id);
-    if (!prior || prior.resolved_model !== body.model || Number(prior.drama_id) !== Number(body.drama_id || 0)) throw new Error('此业务请求 ID 已被使用');
-    return prior;
-  }
-  let task = null;
-  let videoGenerationId = null;
-  let jobId = null;
-  if (existingWaitingId) {
-    task = taskService.getTask(db, existingWaiting.task_id) || { id: existingWaiting.task_id };
-    videoGenerationId = existingWaiting.id;
-  } else task = taskService.createTask(db, log, 'video_generation', '', body.owner_user_id || payer.id, tenantId);
-  const imageUrls = routed.filter((asset) => asset.send_to_model && asset.type === 'image').map((asset) => asset.model_url || asset.local_path || asset.url).filter(Boolean);
-  // The generic video DTO displays image_url. Shared private IDs belong only
-  // in the worker's reference list, never in the preview field.
-  const previewImage = projectPins.length && /^asset:\/\//i.test(imageUrls[0]) ? null : imageUrls[0] || null;
-  if (existingWaitingId) {
-    db.prepare(`UPDATE video_generations SET billing_authorization_id = ?, provider = ?, prompt = ?, model = ?, duration = ?, aspect_ratio = ?, resolution = ?, upscale_resolution = ?, target_fps = ?, seed = ?, camera_fixed = ?, watermark = ?, image_url = ?, first_frame_url = ?, last_frame_url = ?, reference_image_urls = ?, draft_node_id = ?, status = ?, error_msg = NULL, updated_at = ? WHERE id = ?`)
-      .run(authorization.authorization_id, billingTarget.provider, modelPrompt, capability.model, Number(body.duration) || null, body.aspect_ratio || null, body.resolution || null, upscaleResolution, targetFps, body.seed != null ? Number(body.seed) : null, body.camera_fixed ? 1 : 0, body.watermark ? 1 : 0, previewImage, first?.model_url || first?.local_path || first?.url || null, last?.model_url || last?.local_path || last?.url || null, imageUrls.length ? JSON.stringify(imageUrls) : null, body.source_context === 'creative_board' && body.draft_node_id != null ? String(body.draft_node_id).slice(0, 200) : null, 'processing', now, videoGenerationId);
-  } else {
-    const result = db.prepare(`INSERT INTO video_generations (drama_id, storyboard_id, board_id, board_request_id, owner_user_id, tenant_id, billing_authorization_id, provider, prompt, model, duration, duration_locked, aspect_ratio, resolution, upscale_resolution, target_fps, seed, camera_fixed, watermark, image_url, first_frame_url, last_frame_url, reference_image_urls, intermediate_cleanup_enabled, postprocess_recovery_version, draft_node_id, status, task_id, created_at, updated_at)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, 1, ?, ?, ?, ?, ?)`)
-      .run(Number(body.drama_id) || null, body.storyboard_id ? Number(body.storyboard_id) : null, body.board_id ? Number(body.board_id) : null, body.source_context === 'creative_board' ? idempotencyKey : null, body.owner_user_id || payer.id, tenantId, authorization?.authorization_id || null, billingTarget.provider, modelPrompt, capability.model, Number(body.duration) || null, Number(requestedDuration != null), body.aspect_ratio || null, body.resolution || null, upscaleResolution,
-        targetFps, body.seed != null ? Number(body.seed) : null, body.camera_fixed ? 1 : 0, body.watermark ? 1 : 0,
-        previewImage, first?.model_url || first?.local_path || first?.url || null, last?.model_url || last?.local_path || last?.url || null,
-        imageUrls.length ? JSON.stringify(imageUrls) : null, body.source_context === 'creative_board' && body.draft_node_id != null ? String(body.draft_node_id).slice(0, 200) : null, waitingForSd2 ? 'sd2_waiting' : 'processing', task.id, now, now);
-    videoGenerationId = Number(result.lastInsertRowid);
-  }
-  const postProcess = { keep_original_audio: !!body.keep_original_audio, audio_volume: clamp(body.audio_volume, 0, 2, 1), audio_fade_seconds: clamp(body.audio_fade_seconds, 0, 10, 0) };
-  if (happywan.applies(capability.provider, capability.model) || relayAssets.applies(config, capability.model)) db.prepare('UPDATE video_generations SET ai_config_id=? WHERE id=?').run(capability.config_id, videoGenerationId);
-  const requestSnapshot = { source_context: body.source_context || null, board_id: body.board_id || null, idempotency_key: idempotencyKey || String(body.idempotency_key || '').trim() || null, prompt: modelPrompt, original_prompt: prompt, prompt_document: body.prompt_document || null, asset_selection_policy: assetSelectionPolicy, negative_prompt: body.negative_prompt || '', creation_mode: creationMode, model: capability.model, aspect_ratio: body.aspect_ratio || null, duration: body.duration || null, resolution: body.resolution || null, upscale_resolution: upscaleResolution, target_fps: targetFps, audio_strategy: body.audio_strategy || 'reference_only', post_process: postProcess, assets: routed.map(publicAsset) };
-  if (inputValidation) requestSnapshot.input_validation = inputValidation;
-  if (projectPins.length || (waitingForSd2 && body.drama_id && relayAssets.applies(config, capability.model) && !existingWaitingId)) {
-    requestSnapshot.project_asset_bindings_v1 = projectPins;
-  }
-  if (usesArkFrameRoles) requestSnapshot.ark_frame_roles_version = 1;
-  if (useStoryboardVoices) {
-    requestSnapshot.storyboard_voices = storyboardVoices;
-    requestSnapshot.assets = requestSnapshot.assets.slice(0, routed.length - storyboardVoices.length);
-  }
-  const job = !existingWaitingId ? db.prepare(`INSERT INTO omni_video_jobs (video_generation_id, owner_user_id, prompt, negative_prompt, model_requested, model_resolved, capability_snapshot_json, request_snapshot_json, preprocess_snapshot_json, input_summary_json, audio_strategy, sequence_id, shot_id, storyboard_id, created_at, updated_at)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
-    .run(videoGenerationId, body.owner_user_id || payer.id, modelPrompt, body.negative_prompt || null, body.model || 'auto', capability.model,
-      JSON.stringify({ supports: capability.supports, limits: capability.limits, reason: capability.reason }), JSON.stringify(requestSnapshot),
-      JSON.stringify(routed.filter((asset) => asset.strategy !== 'native').map(publicAsset)), JSON.stringify(buildSummary(routed)), body.audio_strategy || 'reference_only',
-      body.sequence_id ? Number(body.sequence_id) : null, body.shot_id ? Number(body.shot_id) : null, body.storyboard_id ? Number(body.storyboard_id) : null, now, now) : null;
-  jobId = existingWaitingId
-    ? Number(db.prepare('SELECT id FROM omni_video_jobs WHERE video_generation_id = ? ORDER BY id DESC LIMIT 1').get(videoGenerationId)?.id)
-    : Number(job.lastInsertRowid);
-  if (existingWaitingId) {
-    db.prepare('UPDATE omni_video_jobs SET prompt = ?, negative_prompt = ?, model_resolved = ?, capability_snapshot_json = ?, request_snapshot_json = ?, preprocess_snapshot_json = ?, input_summary_json = ?, updated_at = ? WHERE id = ?')
-      .run(modelPrompt, body.negative_prompt || null, capability.model, JSON.stringify({ supports: capability.supports, limits: resolutionCapability.limits, reason: capability.reason }), JSON.stringify(requestSnapshot), JSON.stringify(routed.filter((asset) => asset.strategy !== 'native').map(publicAsset)), JSON.stringify(buildSummary(routed)), now, jobId);
-    db.prepare('DELETE FROM omni_video_job_assets WHERE omni_job_id = ?').run(jobId);
-  }
-  const insertAsset = db.prepare(`INSERT INTO omni_video_job_assets (omni_job_id, asset_id, ordinal, alias, media_type, role, usage, send_to_model, derived_asset_id, snapshot_json, created_at)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`);
-  for (const asset of routed) insertAsset.run(jobId, asset.id, asset.ordinal, asset.alias, asset.type, asset.role, asset.usage, asset.send_to_model ? 1 : 0, null, JSON.stringify(publicAsset(asset)), now);
-  if (body.shot_id && body.sequence_id && body.draft_mode !== true && !require('./videoDraftService').isDraft(db, videoGenerationId)) {
-    const shot = db.prepare('SELECT id FROM omni_video_sequence_shots WHERE id = ? AND sequence_id = ? AND deleted_at IS NULL').get(Number(body.shot_id), Number(body.sequence_id));
-    if (shot) db.prepare('UPDATE omni_video_sequence_shots SET omni_job_id = ?, prompt = ?, prompt_document_json = ?, assets_json = ?, settings_json = ?, updated_at = ? WHERE id = ?').run(
-      jobId, prompt, body.prompt_document ? JSON.stringify(body.prompt_document) : null, JSON.stringify(routed.map(publicAsset)), JSON.stringify({ model: body.model, creation_mode: creationMode, aspect_ratio: body.aspect_ratio || '16:9', duration: body.duration, resolution: body.resolution || null, upscale_resolution: upscaleResolution, target_fps: targetFps, audio_strategy: body.audio_strategy || 'reference_only' }), now, shot.id);
-  }
-  if (waitingForSd2) {
-    // Persist the user-facing stage as well as the generation row.  Without
-    // this, a page refresh turns an in-progress certification into a vague
-    // storyboard "draft/pending" state.
-    if (body.storyboard_id && body.draft_mode !== true && !require('./videoDraftService').isDraft(db, videoGenerationId)) {
-      try { db.prepare("UPDATE storyboards SET active_video_generation_id=?, status='sd2_waiting', error_msg=NULL, updated_at=? WHERE id=? AND deleted_at IS NULL").run(videoGenerationId, now, Number(body.storyboard_id)); } catch (_) {}
+  return commit(() => save(null));
+
+  function save(copies) {
+    let privateCopies;
+    const projectPins = [];
+    if (relayAssets.applies(config, capability.model)) {
+      const refs = routed.filter(a => a.send_to_model).map(a => ({ asset: a, kind: a.type, url: a.model_url || a.local_path || a.url }));
+      if (inputValidation?.automatic_voice_url) refs.push({ kind: 'audio', url: inputValidation.automatic_voice_url });
+      const allowProjectAssets = body.drama_id && (!body.__sd2_waiting_generation_id || waitingSnapshot?.project_asset_bindings_v1);
+      privateCopies = relayAssets.preflight(db, config, tenantId, payer.id, body.drama_id, refs, allowProjectAssets ? projectPins : null);
     }
-    taskService.updateTaskStatus(db, task.id, 'processing', 0, '真人素材认证准备中，完成后将自动开始生成');
-    return { omni_job_id: jobId, video_generation_id: videoGenerationId, task_id: task.id, status: 'sd2_waiting', resolved_model: capability.model, routing_summary: buildSummary(routed) };
+    const now = new Date().toISOString();
+    const billing = require('./billingService');
+    const billingTarget = aiConfigs.resolveBillingTarget(db, 'video', capability.model, capability.config_id, tenantOptions);
+    let billingSettings = {}; try { billingSettings = JSON.parse(config?.settings || '{}'); } catch (_) {}
+    const upscaleResolution = body.upscale_resolution;
+    const targetFps = body.target_fps;
+    const meters = billing.activeMeters(db, payer, 'video', billingTarget.billing_key, billingTarget.provider);
+    const reserveOptions = { resolution: body.resolution || '480p', aspect_ratio: body.aspect_ratio || '16:9', model: billingTarget.provider_model, has_video_input: routed.some(asset => asset.type === 'video' && asset.send_to_model), requested_duration: body.duration };
+    const usage = buildAuthorizationUsage(meters, billingSettings, body.duration, reserveOptions);
+    if (!Object.keys(usage).length) throw new Error(`视频模型 ${billingTarget.billing_key} 未配置可用计费项，已拒绝调用`);
+    const reserveBasis = usage.output_token ? videoTokenEstimate.describeReserve({ ...reserveOptions, duration: body.duration }) : null;
+    const existingWaitingId = Number(body.__sd2_waiting_generation_id) || null;
+    const existingWaiting = existingWaitingId
+      ? db.prepare('SELECT id, task_id, status, owner_user_id FROM video_generations WHERE id = ? AND deleted_at IS NULL').get(existingWaitingId)
+      : null;
+    if (existingWaitingId && (!existingWaiting || existingWaiting.status !== 'sd2_waiting' || Number(existingWaiting.owner_user_id) !== Number(payer.id))) {
+      throw new Error('SD2 等待任务不存在或已被处理');
+    }
+    if (existingWaiting && waitingForSd2) {
+      const existingJobId = Number(db.prepare('SELECT id FROM omni_video_jobs WHERE video_generation_id = ? ORDER BY id DESC LIMIT 1').get(existingWaitingId)?.id) || null;
+      return { omni_job_id: existingJobId, video_generation_id: existingWaitingId, task_id: existingWaiting.task_id, status: 'sd2_waiting', resolved_model: capability.model, routing_summary: buildSummary(routed) };
+    }
+    // Older waiting snapshots did not store the client key. A stable server key
+    // lets those records resume after restart without creating duplicate billing
+    // authorizations on later recovery passes.
+    const idempotencyKey = String(body.idempotency_key || (existingWaitingId ? `omni-video:sd2-resume:${existingWaitingId}` : '')).trim();
+    if (!waitingForSd2 && !idempotencyKey) throw new Error('视频生成请求缺少幂等键，请刷新后重试');
+    const authorization = waitingForSd2 ? null : billing.createAuthorization(db, payer, {
+      idempotency_key: idempotencyKey,
+      service_type: 'video', model: billingTarget.billing_key, provider_model: billingTarget.provider_model, provider: billingTarget.provider, usage,
+      pricing_context: { has_video_input: routed.some((asset) => asset.type === 'video' && asset.send_to_model), resolution: body.resolution || '480p', has_audio: !!inputValidation?.automatic_voice_url || routed.some((asset) => asset.type === 'audio' && asset.send_to_model), ...(reserveBasis ? { reserve: reserveBasis } : {}), ...(body.draft_mode === true ? { generation_mode: 'draft' } : {}) }, reference_type: 'omni_video_job', reference_id: body.shot_id || body.sequence_id || body.board_id || null, drama_id: body.drama_id || null, source_kind: body.draft_mode === true ? 'video_draft' : body.source_context === 'creative_board' ? 'creative_board' : body.source_context === 'single_video_tool' ? 'single_video_tool' : body.storyboard_id ? 'storyboard' : 'omni_sequence_shot', source_id: body.board_id || body.storyboard_id || body.shot_id || null,
+    });
+    if (authorization?.reused && ((inputValidation?.image_policy_version && !existingWaitingId) || happywan.applies(capability.provider, capability.model) || authorization.snapshot?.pricing_context?.happywan_seconds_version === 1)) {
+      const prior = db.prepare(`SELECT j.id omni_job_id, v.id video_generation_id, v.task_id, v.status, v.model resolved_model, v.drama_id
+        FROM video_generations v JOIN omni_video_jobs j ON j.video_generation_id=v.id
+        WHERE v.owner_user_id=? AND v.billing_authorization_id=?`).get(payer.id, authorization.authorization_id);
+      if (!prior || prior.resolved_model !== body.model || Number(prior.drama_id) !== Number(body.drama_id || 0)
+        || body.draft_mode || authorization.snapshot?.pricing_context?.generation_mode === 'draft'
+        || (body.board_id && Number(authorization.snapshot?.source_id) !== Number(body.board_id))) throw new Error('此业务请求 ID 已被使用');
+      return prior;
+    }
+    let task = null;
+    let videoGenerationId = null;
+    let jobId = null;
+    if (existingWaitingId) {
+      task = taskService.getTask(db, existingWaiting.task_id) || { id: existingWaiting.task_id };
+      videoGenerationId = existingWaiting.id;
+    } else task = taskService.createTask(db, log, 'video_generation', '', body.owner_user_id || payer.id, tenantId);
+    const imageUrls = routed.filter((asset) => asset.send_to_model && asset.type === 'image').map((asset) => asset.model_url || asset.local_path || asset.url).filter(Boolean);
+    // The generic video DTO displays image_url. Shared private IDs belong only
+    // in the worker's reference list, never in the preview field.
+    const previewImage = projectPins.length && /^asset:\/\//i.test(imageUrls[0]) ? null : imageUrls[0] || null;
+    if (existingWaitingId) {
+      db.prepare(`UPDATE video_generations SET billing_authorization_id = ?, provider = ?, prompt = ?, model = ?, duration = ?, aspect_ratio = ?, resolution = ?, upscale_resolution = ?, target_fps = ?, seed = ?, camera_fixed = ?, watermark = ?, image_url = ?, first_frame_url = ?, last_frame_url = ?, reference_image_urls = ?, draft_node_id = ?, status = ?, error_msg = NULL, updated_at = ? WHERE id = ?`)
+        .run(authorization.authorization_id, billingTarget.provider, modelPrompt, capability.model, Number(body.duration) || null, body.aspect_ratio || null, body.resolution || null, upscaleResolution, targetFps, body.seed != null ? Number(body.seed) : null, body.camera_fixed ? 1 : 0, body.watermark ? 1 : 0, previewImage, first?.model_url || first?.local_path || first?.url || null, last?.model_url || last?.local_path || last?.url || null, imageUrls.length ? JSON.stringify(imageUrls) : null, body.source_context === 'creative_board' && body.draft_node_id != null ? String(body.draft_node_id).slice(0, 200) : null, 'processing', now, videoGenerationId);
+    } else {
+      const result = db.prepare(`INSERT INTO video_generations (drama_id, storyboard_id, board_id, board_request_id, owner_user_id, tenant_id, billing_authorization_id, provider, prompt, model, duration, duration_locked, aspect_ratio, resolution, upscale_resolution, target_fps, seed, camera_fixed, watermark, image_url, first_frame_url, last_frame_url, reference_image_urls, intermediate_cleanup_enabled, postprocess_recovery_version, draft_node_id, status, task_id, created_at, updated_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, 1, ?, ?, ?, ?, ?)`)
+        .run(Number(body.drama_id) || null, body.storyboard_id ? Number(body.storyboard_id) : null, body.board_id ? Number(body.board_id) : null, body.source_context === 'creative_board' ? idempotencyKey : null, body.owner_user_id || payer.id, tenantId, authorization?.authorization_id || null, billingTarget.provider, modelPrompt, capability.model, Number(body.duration) || null, Number(requestedDuration != null), body.aspect_ratio || null, body.resolution || null, upscaleResolution,
+          targetFps, body.seed != null ? Number(body.seed) : null, body.camera_fixed ? 1 : 0, body.watermark ? 1 : 0,
+          previewImage, first?.model_url || first?.local_path || first?.url || null, last?.model_url || last?.local_path || last?.url || null,
+          imageUrls.length ? JSON.stringify(imageUrls) : null, body.source_context === 'creative_board' && body.draft_node_id != null ? String(body.draft_node_id).slice(0, 200) : null, waitingForSd2 ? 'sd2_waiting' : 'processing', task.id, now, now);
+      videoGenerationId = Number(result.lastInsertRowid);
+    }
+    const postProcess = { keep_original_audio: !!body.keep_original_audio, audio_volume: clamp(body.audio_volume, 0, 2, 1), audio_fade_seconds: clamp(body.audio_fade_seconds, 0, 10, 0) };
+    if (happywan.applies(capability.provider, capability.model) || relayAssets.applies(config, capability.model)) db.prepare('UPDATE video_generations SET ai_config_id=? WHERE id=?').run(capability.config_id, videoGenerationId);
+    const requestSnapshot = { source_context: body.source_context || null, board_id: body.board_id || null, idempotency_key: idempotencyKey || String(body.idempotency_key || '').trim() || null, prompt: modelPrompt, original_prompt: prompt, prompt_document: body.prompt_document || null, asset_selection_policy: assetSelectionPolicy, negative_prompt: body.negative_prompt || '', creation_mode: creationMode, model: capability.model, aspect_ratio: body.aspect_ratio || null, duration: body.duration || null, resolution: body.resolution || null, upscale_resolution: upscaleResolution, target_fps: targetFps, audio_strategy: body.audio_strategy || 'reference_only', post_process: postProcess, assets: routed.map(publicAsset) };
+    if (inputValidation) requestSnapshot.input_validation = inputValidation;
+    if (projectPins.length || (waitingForSd2 && body.drama_id && relayAssets.applies(config, capability.model) && !existingWaitingId)) {
+      requestSnapshot.project_asset_bindings_v1 = projectPins;
+    }
+    if (usesArkFrameRoles) requestSnapshot.ark_frame_roles_version = 1;
+    if (useStoryboardVoices) {
+      requestSnapshot.storyboard_voices = storyboardVoices;
+      requestSnapshot.assets = requestSnapshot.assets.slice(0, routed.length - storyboardVoices.length);
+    }
+    const job = !existingWaitingId ? db.prepare(`INSERT INTO omni_video_jobs (video_generation_id, owner_user_id, prompt, negative_prompt, model_requested, model_resolved, capability_snapshot_json, request_snapshot_json, preprocess_snapshot_json, input_summary_json, audio_strategy, sequence_id, shot_id, storyboard_id, created_at, updated_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+      .run(videoGenerationId, body.owner_user_id || payer.id, modelPrompt, body.negative_prompt || null, body.model || 'auto', capability.model,
+        JSON.stringify({ supports: capability.supports, limits: capability.limits, reason: capability.reason }), JSON.stringify(requestSnapshot),
+        JSON.stringify(routed.filter((asset) => asset.strategy !== 'native').map(publicAsset)), JSON.stringify(buildSummary(routed)), body.audio_strategy || 'reference_only',
+        body.sequence_id ? Number(body.sequence_id) : null, body.shot_id ? Number(body.shot_id) : null, body.storyboard_id ? Number(body.storyboard_id) : null, now, now) : null;
+    jobId = existingWaitingId
+      ? Number(db.prepare('SELECT id FROM omni_video_jobs WHERE video_generation_id = ? ORDER BY id DESC LIMIT 1').get(videoGenerationId)?.id)
+      : Number(job.lastInsertRowid);
+    if (existingWaitingId) {
+      db.prepare('UPDATE omni_video_jobs SET prompt = ?, negative_prompt = ?, model_resolved = ?, capability_snapshot_json = ?, request_snapshot_json = ?, preprocess_snapshot_json = ?, input_summary_json = ?, updated_at = ? WHERE id = ?')
+        .run(modelPrompt, body.negative_prompt || null, capability.model, JSON.stringify({ supports: capability.supports, limits: resolutionCapability.limits, reason: capability.reason }), JSON.stringify(requestSnapshot), JSON.stringify(routed.filter((asset) => asset.strategy !== 'native').map(publicAsset)), JSON.stringify(buildSummary(routed)), now, jobId);
+      db.prepare('DELETE FROM omni_video_job_assets WHERE omni_job_id = ?').run(jobId);
+    }
+    const insertAsset = db.prepare(`INSERT INTO omni_video_job_assets (omni_job_id, asset_id, ordinal, alias, media_type, role, usage, send_to_model, derived_asset_id, snapshot_json, created_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`);
+    for (const asset of routed) insertAsset.run(jobId, asset.id, asset.ordinal, asset.alias, asset.type, asset.role, asset.usage, asset.send_to_model ? 1 : 0, null, JSON.stringify(publicAsset(asset)), now);
+    if (body.shot_id && body.sequence_id && body.draft_mode !== true && !require('./videoDraftService').isDraft(db, videoGenerationId)) {
+      const shot = db.prepare('SELECT id FROM omni_video_sequence_shots WHERE id = ? AND sequence_id = ? AND deleted_at IS NULL').get(Number(body.shot_id), Number(body.sequence_id));
+      if (shot) db.prepare('UPDATE omni_video_sequence_shots SET omni_job_id = ?, prompt = ?, prompt_document_json = ?, assets_json = ?, settings_json = ?, updated_at = ? WHERE id = ?').run(
+        jobId, prompt, body.prompt_document ? JSON.stringify(body.prompt_document) : null, JSON.stringify(routed.map(publicAsset)), JSON.stringify({ model: body.model, creation_mode: creationMode, aspect_ratio: body.aspect_ratio || '16:9', duration: body.duration, resolution: body.resolution || null, upscale_resolution: upscaleResolution, target_fps: targetFps, audio_strategy: body.audio_strategy || 'reference_only' }), now, shot.id);
+    }
+    if (waitingForSd2) {
+      // Persist the user-facing stage as well as the generation row.  Without
+      // this, a page refresh turns an in-progress certification into a vague
+      // storyboard "draft/pending" state.
+      if (body.storyboard_id && body.draft_mode !== true && !require('./videoDraftService').isDraft(db, videoGenerationId)) {
+        try { db.prepare("UPDATE storyboards SET active_video_generation_id=?, status='sd2_waiting', error_msg=NULL, updated_at=? WHERE id=? AND deleted_at IS NULL").run(videoGenerationId, now, Number(body.storyboard_id)); } catch (_) {}
+      }
+      taskService.updateTaskStatus(db, task.id, 'processing', 0, '真人素材认证准备中，完成后将自动开始生成');
+      return { omni_job_id: jobId, video_generation_id: videoGenerationId, task_id: task.id, status: 'sd2_waiting', resolved_model: capability.model, routing_summary: buildSummary(routed) };
+    }
+    if (body.storyboard_id && body.draft_mode !== true && !require('./videoDraftService').isDraft(db, videoGenerationId)) {
+      try { db.prepare("UPDATE storyboards SET active_video_generation_id=?, status='processing', error_msg=NULL, updated_at=? WHERE id=? AND deleted_at IS NULL").run(videoGenerationId, now, Number(body.storyboard_id)); } catch (_) {}
+    }
+    try {
+      if (upscaleResolution) require('./videoUpscaleService').reserveForGeneration(db, videoGenerationId, upscaleResolution);
+      if (targetFps) require('./videoInterpolationService').reserveForGeneration(db, videoGenerationId, targetFps);
+      require('./richbestVideoRegistration').enqueue(db, videoGenerationId, authorization.authorization_id, privateCopies);
+    } catch (error) {
+      videoService.setVideoGenFailed(db, videoGenerationId, error.message, new Date().toISOString());
+      taskService.updateTaskError(db, task.id, error.message);
+      throw error;
+    }
+    setImmediate(() => videoService.processVideoGeneration(db, log, videoGenerationId, {
+      copies, imageInputs, imagePolicy: inputValidation?.image_policy_version,
+    }));
+    return { omni_job_id: jobId, video_generation_id: videoGenerationId, task_id: task.id, status: 'processing', resolved_model: capability.model, routing_summary: buildSummary(routed) };
   }
-  if (body.storyboard_id && body.draft_mode !== true && !require('./videoDraftService').isDraft(db, videoGenerationId)) {
-    try { db.prepare("UPDATE storyboards SET active_video_generation_id=?, status='processing', error_msg=NULL, updated_at=? WHERE id=? AND deleted_at IS NULL").run(videoGenerationId, now, Number(body.storyboard_id)); } catch (_) {}
-  }
-  try {
-    if (upscaleResolution) require('./videoUpscaleService').reserveForGeneration(db, videoGenerationId, upscaleResolution);
-    if (targetFps) require('./videoInterpolationService').reserveForGeneration(db, videoGenerationId, targetFps);
-    require('./richbestVideoRegistration').enqueue(db, videoGenerationId, authorization.authorization_id, privateCopies);
-  } catch (error) {
-    videoService.setVideoGenFailed(db, videoGenerationId, error.message, new Date().toISOString());
-    taskService.updateTaskError(db, task.id, error.message);
-    throw error;
-  }
-  setImmediate(() => videoService.processVideoGeneration(db, log, videoGenerationId));
-  return { omni_job_id: jobId, video_generation_id: videoGenerationId, task_id: task.id, status: 'processing', resolved_model: capability.model, routing_summary: buildSummary(routed) };
 }
 
 function resolveAsset(db, input, ordinal, ownerUserId) {
@@ -1199,7 +1222,7 @@ function retry(db, log, id, billingUser) {
     idempotency_key: `omni-video:retry:${job.omni_job_id}`,
   }, billingUser, snapshot.storyboard_voices ?? null);
 }
-function resumeSd2WaitingGenerations(db, log) {
+async function resumeSd2WaitingGenerations(db, log) {
   let rows = [];
   try { rows = db.prepare(`SELECT j.*, v.id video_generation_id, v.drama_id, v.storyboard_id, v.status generation_status, u.role user_role
     FROM omni_video_jobs j JOIN video_generations v ON v.id = j.video_generation_id LEFT JOIN users u ON u.id = j.owner_user_id
@@ -1220,7 +1243,7 @@ function resumeSd2WaitingGenerations(db, log) {
       continue;
     }
     try {
-      create(db, log, {
+      const resumed = create(db, log, {
         source_context: snapshot.source_context || undefined, board_id: snapshot.board_id || undefined,
         prompt: originalPromptFromSnapshot(snapshot), negative_prompt: snapshot.negative_prompt, model: snapshot.model,
         aspect_ratio: snapshot.aspect_ratio, duration: snapshot.duration, resolution: snapshot.resolution,
@@ -1232,15 +1255,19 @@ function resumeSd2WaitingGenerations(db, log) {
         owner_user_id: job.owner_user_id, idempotency_key: snapshot.idempotency_key || undefined, __sd2_waiting_generation_id: job.video_generation_id,
       }, { id: job.owner_user_id, role: job.user_role || 'user' }, snapshot.storyboard_voices ?? null,
       parse(job.capability_snapshot_json)?.limits?.resolutions ?? null);
+      if (resumed instanceof Promise) await resumed;
     } catch (error) {
+      // Another worker or a cancellation may have taken this job while encoding.
+      if (!db.prepare("SELECT 1 FROM video_generations WHERE id=? AND status='sd2_waiting' AND deleted_at IS NULL").get(job.video_generation_id)) continue;
       // Still processing is normal; only terminal certification failures should
       // surface to the user, and never create a billing authorization.  A
       // non-terminal recovery error used to be logged forever every five
       // seconds, leaving a user permanently "generating".  Bound recovery
       // time and make the next user action explicit instead.
       const ageMs = Date.now() - Date.parse(job.created_at || job.updated_at || 0);
-      if (/SD2/.test(String(error.message || '')) || Number.isNaN(ageMs) || ageMs >= MAX_WAIT_MS) {
-        const status = /SD2/.test(String(error.message || '')) ? 'failed' : 'retryable';
+      const failed = error.code === 'REFERENCE_IMAGE_OPTIMIZATION_FAILED' || /SD2/.test(String(error.message || ''));
+      if (failed || Number.isNaN(ageMs) || ageMs >= MAX_WAIT_MS) {
+        const status = failed ? 'failed' : 'retryable';
         const message = status === 'retryable'
           ? `真人素材认证准备超过 10 分钟仍未恢复：${String(error.message || '未知错误').slice(0, 350)}。原请求未提交模型，可重新生成。`
           : error.message;
@@ -1262,7 +1289,10 @@ function resumeSd2WaitingGenerations(db, log) {
   }
 }
 function startSd2WaitingGenerationRecovery(db, log) {
-  const run = () => resumeSd2WaitingGenerations(db, log);
+  let running;
+  const run = () => running ||= resumeSd2WaitingGenerations(db, log)
+    .catch(error => log.warn('SD2 waiting generation recovery failed', { error: error.message }))
+    .finally(() => { running = null; });
   setImmediate(run);
   const timer = setInterval(run, 5_000); if (typeof timer.unref === 'function') timer.unref();
   return { runNow: run, stop: () => clearInterval(timer) };

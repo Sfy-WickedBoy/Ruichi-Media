@@ -163,6 +163,8 @@ for (const flash of ['doubao-seedance-2.5-flash', 'doubao-seedance-2.6-flash']) 
   const full = capabilities.find(c => c.model === model);
   assert.deepEqual(full.limits.resolutions, ['720p', '1080p', '4k']);
   assert.equal(full.limits.duration.max, 30);
+  assert.equal(full.limits.reference_image_optimization.max_bytes, 30 * 1024 ** 2);
+  assert.equal(capabilities.find(c => c.model === flash).limits.reference_image_optimization.max_bytes, 30 * 1024 ** 2);
   assert.equal(full.supports.video_reference, true);
   assert.equal(full.supports.audio_reference, true);
   await post('/omni-video-jobs/quote', { model, duration: 24, aspect_ratio: '16:9' }, user.cookie);
@@ -311,6 +313,26 @@ for (const flash of ['doubao-seedance-2.5-flash', 'doubao-seedance-2.6-flash']) 
   // Stop before dispatch, persist the upstream processing state and reopen
   // SQLite as on restart. Recovery may look up this ID, never POST it again.
   const resumed = await localPhoto('recovery');
+  // Include one ordinary image alongside the certified reference. At 5120px
+  // an accidental fallback to the older 4096px resize policy would be visible.
+  const sharp = require('sharp');
+  const file = path.join(storage, '5k.png');
+  await sharp({ create: { width: 5120, height: 2880, channels: 3, background: 'blue' } }).png().toFile(file);
+  fs.truncateSync(file, 31 * 1024 ** 2);
+  const photo = f.db.prepare(`INSERT INTO assets
+    (name,type,owner_user_id,drama_id,url,local_path,width,height,file_size,processing_status,created_at,updated_at)
+    VALUES ('5k.png','image',?,?,'/static/5k.png','5k.png',5120,2880,?,'ready',?,?)`)
+    .run(user.id, user.drama, fs.statSync(file).size, now, now).lastInsertRowid;
+  async function checkCopy(ref) {
+    assert.ok(ref.startsWith('data:image/jpeg;base64,'));
+    const bytes = Buffer.from(ref.split(',')[1], 'base64');
+    assert.ok(bytes.length <= 24 * 1024 ** 2);
+    const { width, height } = await sharp(bytes).metadata();
+    assert.deepEqual([width, height], [5120, 2880]);
+    assert.equal(fs.statSync(file).size, 31 * 1024 ** 2);
+  }
+  const mixedRecovery = flash === 'doubao-seedance-2.6-flash';
+  if (mixedRecovery) resumed.assets.push({ asset_id: photo });
   const videoService = require('../src/services/videoService');
   let parked = false;
   const pauseDispatch = t.mock.method(videoService,'processVideoGeneration',async () => { parked=true; });
@@ -325,9 +347,10 @@ for (const flash of ['doubao-seedance-2.5-flash', 'doubao-seedance-2.6-flash']) 
   await f.restart();
   user.cookie = await login(user.username);
   videoService.resumeProcessingVideoGenerations(f.db, f.log);
-  await failed(waiting);
-  assert.equal(calls.length,8);
+  const recovered = await failed(waiting);
+  assert.equal(calls.length,8,recovered.error_msg);
   assert.equal(calls.at(-1).body.content[1].image_url.url,'asset://previous-id');
+  if (mixedRecovery) await checkCopy(calls.at(-1).body.content[2].image_url.url);
   await failed(await submit(user,{assets:source.assets},true));
   assert.equal(calls.length,9);
   assert.equal(calls.at(-1).body.content[1].image_url.url,'asset://private-on-demand');
@@ -425,4 +448,15 @@ for (const flash of ['doubao-seedance-2.5-flash', 'doubao-seedance-2.6-flash']) 
   assert.equal(f.db.prepare('SELECT seedance2_asset FROM assets WHERE id=?').get(shared.photo).seedance2_asset,approved);
   assert.equal(calls.length,10);
   assert.equal(assetRequests.length,requestsBefore);
+
+  // An ordinary local image must use an optimized inline copy without starting
+  // a certification job. The fixture rejects inline requests after recording.
+  const optimized = await submit(user, { assets: [{ asset_id: photo }] }, true);
+  const failure = await failed(optimized);
+  assert.equal(calls.length, 11, failure.error_msg);
+  const optimizedBody = calls.at(-1).body;
+  assert.equal(optimizedBody.model, model);
+  assert.equal(optimizedBody.omni_reference_task_type, 'reference');
+  await checkCopy(optimizedBody.content[1].image_url.url);
+  assert.equal(assetRequests.length, requestsBefore);
 });

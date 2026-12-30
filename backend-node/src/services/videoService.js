@@ -1323,7 +1323,38 @@ async function loadOmniReferenceVideoUrls(db, cfg, storageRoot, videoGenId, log,
   return urls;
 }
 
-async function processVideoGeneration(db, log, videoGenId) {
+// Only a pending Star Proxy registration can restart before the model submit.
+// Rebuild ephemeral image copies against the admitted originals, never a new
+// generation or authorization. Older jobs keep their previous transport.
+async function recoverRegisteredVideoImages(db, row) {
+  const job = db.prepare('SELECT id, request_snapshot_json FROM omni_video_jobs WHERE video_generation_id=? AND owner_user_id=?')
+    .get(row.id, row.owner_user_id);
+  const snapshot = job && JSON.parse(job.request_snapshot_json || '{}');
+  const version = job ? snapshot.input_validation?.image_policy_version
+    : require('./billingService').getAuthorization(db, row.billing_authorization_id)?.snapshot?.pricing_context?.image_policy_version;
+  if (version !== 1) return {};
+  const validation = require('./seedanceInputValidation');
+  const assets = job ? db.prepare('SELECT snapshot_json FROM omni_video_job_assets WHERE omni_job_id=? AND send_to_model=1 ORDER BY ordinal')
+    .all(job.id).map(item => {
+      const input = JSON.parse(item.snapshot_json);
+      if (!input.asset_id) return input;
+      const asset = require('./assetService').getByIdForOwner(db, input.asset_id, row.owner_user_id);
+      if (!asset || asset.local_path !== input.local_path) throw new Error('参考素材已更改或无权读取，请重新生成');
+      return { ...asset, ...input };
+    }) : validation.legacyAssets({ ...row, reference_image_urls: JSON.parse(row.reference_image_urls || '[]') });
+  if (snapshot?.input_validation?.automatic_voice_url) {
+    assets.push({ type: 'audio', url: snapshot.input_validation.automatic_voice_url });
+  }
+  const checked = validation.validateSubmission(db, {
+    model: row.model, limits: { reference_image_optimization: require('./videoReferenceImages').SEEDANCE },
+  }, assets, { ...row, creation_mode: snapshot?.creation_mode }, { adaptImages: true, skipLegacyVoice: !!job });
+  return {
+    imageInputs: checked.imageInputs, imagePolicy: checked.image_policy_version,
+    copies: checked.prepareImages ? await checked.prepareImages() : null,
+  };
+}
+
+async function processVideoGeneration(db, log, videoGenId, prepared = {}) {
   if (activeVideoPolls.has(videoGenId)) {
     log.info('Video generation already in progress, skip duplicate', { videoGenId });
     return;
@@ -1369,6 +1400,7 @@ async function processVideoGeneration(db, log, videoGenId) {
     if (prep) {
       if (row.task_id) taskService.updateTaskStatus(db, row.task_id, 'processing', 2, '正在为当前 Star Proxy 渠道登记私有素材');
       try {
+        if (!prepared.imagePolicy) prepared = await recoverRegisteredVideoImages(db, row);
         if (!await registration.prepare(db, row, prep, storageLocalPath)) return;
       } catch (error) {
         if (!db.prepare("SELECT 1 FROM video_generations WHERE id=? AND status='processing' AND deleted_at IS NULL").get(row.id)) return;
@@ -1386,13 +1418,13 @@ async function processVideoGeneration(db, log, videoGenId) {
         if (!Array.isArray(reference_urls)) reference_urls = null;
       } catch (_) {}
     }
-    let referenceImageInputs = null;
+    let referenceImageInputs = prepared.imageInputs || null;
     let referenceVideoUrls = [];
     // 全能工作台的音频引用与图片一样从任务快照恢复，避免依赖角色专用音色字段。
     let voiceReferenceUrl = null;
     let referenceAudioUrls;
     let inputValidationVersion;
-    let usesArkFrameRoles = false;
+    let usesArkFrameRoles = !!prepared.arkFrameRoles;
     let happywanFrames = false;
     try {
       const omni = db.prepare('SELECT id, request_snapshot_json FROM omni_video_jobs WHERE video_generation_id = ?').get(Number(videoGenId));
@@ -1401,6 +1433,9 @@ async function processVideoGeneration(db, log, videoGenId) {
         happywanFrames = happywan.applies(config.provider, row.model) && requestSnapshot.creation_mode === 'first_last_frame';
         usesArkFrameRoles = requestSnapshot.ark_frame_roles_version === 1;
         referenceImageInputs = loadOmniReferenceImageInputs(db, videoGenId, reference_urls || [], usesArkFrameRoles);
+        referenceImageInputs?.forEach((input, index) => {
+          if (!input.local_path && prepared.imageInputs?.[index]?.local_path) input.local_path = prepared.imageInputs[index].local_path;
+        });
         referenceVideoUrls = await loadOmniReferenceVideoUrls(db, cfg, storageLocalPath, videoGenId, log,
           require('./richbestVideoAssets').applies(config, row.model));
         const audio = db.prepare(`SELECT snapshot_json FROM omni_video_job_assets
@@ -1495,13 +1530,16 @@ async function processVideoGeneration(db, log, videoGenId) {
       reference_image_inputs: referenceImageInputs,
       voice_reference_url: voiceReferenceUrl,
       reference_audio_urls: referenceAudioUrls,
-      input_validation_version: inputValidationVersion,
+      input_validation_version: inputValidationVersion || prepared.imagePolicy,
+      prepared_images: prepared.copies,
+      image_policy_version: prepared.imagePolicy,
       files_base_url: filesBaseUrl,
       storage_local_path: storageLocalPath,
       video_gen_id: videoGenId,
       // 用刚解析出的（含租户绑定的）配置提交，避免与后续轮询用的配置不一致
       ai_config_id: Number(config.id) || null,
     });
+    prepared.copies?.clear();
     // The submit outcome is known from here on, so the cancel guard stands
     // down: provider_task_id is either stored or definitively absent. The
     // finally below repeats this for the throwing path.
