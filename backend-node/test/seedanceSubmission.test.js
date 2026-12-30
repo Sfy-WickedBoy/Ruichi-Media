@@ -354,6 +354,86 @@ test('authenticated submissions reject invalid assets before billing and preserv
       const transactions = db.prepare('SELECT type FROM billing_transactions WHERE authorization_id=? ORDER BY type').all(row.billing_authorization_id);
       assert.deepEqual(transactions.map(transaction => transaction.type), ['authorization', 'void']);
     }
+
+    // Submit through the authenticated HTTP routes and let the real worker
+    // send only to the local recorder. No image bytes belong in the snapshot.
+    const sharp = require('sharp');
+    const MB = 1024 ** 2;
+    const big = path.join(root, '4k.png');
+    const bigId = addAsset('4k.png', 'image', null, 30 * MB);
+    db.prepare("UPDATE assets SET local_path='4k.png',width=3840,height=2160 WHERE id=?").run(bigId);
+    fs.writeFileSync(big, 'corrupt PNG');
+    fs.truncateSync(big, 30 * MB);
+    const callsBefore = authorizationCalls;
+    const accountBefore = baseline();
+    const cases = [
+      ['/api/v1/videos', { image_url: '/static/4k.png', assets: undefined }],
+      ['/api/v1/omni-video-jobs', { assets: [{ asset_id: bigId }] }],
+    ];
+    for (const [route, fields] of cases) {
+      const result = await post(route, { ...input, ...fields, idempotency_key: 'corrupt-' + route });
+      assert.equal(result.status, 400);
+      assert.match(result.json.error.message, /自动优化失败.*未产生费用/);
+    }
+    assert.equal(authorizationCalls, callsBefore);
+    assert.deepEqual(baseline(), accountBefore);
+    assert.equal(upstream.length, allJobs.length);
+    await sharp({ create: { width: 3840, height: 2160, channels: 3, background: 'navy' } }).png().toFile(big);
+    fs.truncateSync(big, 30 * MB);
+    const digest = () => createHash('sha256').update(fs.readFileSync(big)).digest('hex');
+    const original = digest();
+    const tasks = [];
+    videoService.processVideoGeneration = (...args) => tasks.push(originalProcess(...args));
+    for (const [route, fields] of [
+      ...cases,
+      ['/api/v1/omni-video-jobs', { model: STANDARD26, resolution: '720p', assets: [{ asset_id: bigId }] }],
+      ['/api/v1/omni-video-jobs', { model: FLASH26, creation_mode: 'first_last_frame', assets: [tail, { asset_id: bigId, usage: 'first_frame' }] }],
+      ['/api/v1/videos', { first_frame_url: '/static/4k.png', last_frame_url: '/static/last.png', assets: undefined }],
+    ]) {
+      const count = upstream.length;
+      const result = await post(route, { ...input, aspect_ratio: '16:9', ...fields, idempotency_key: 'optimized-' + count });
+      assert.equal(result.status, 201, JSON.stringify(result.json));
+      await new Promise(setImmediate);
+      await tasks.at(-1);
+      assert.equal(upstream.length, count + 1);
+      const body = upstream.at(-1).body;
+      assert.equal(body.model, fields.model ?? input.model);
+      assert.ok(Buffer.byteLength(JSON.stringify(body)) <= 64 * MB);
+      const images = body.content.filter(item => item.type === 'image_url');
+      const bytes = Buffer.from(images[0].image_url.url.split(',')[1], 'base64');
+      const metadata = await sharp(bytes).metadata();
+      assert.deepEqual([metadata.format, metadata.width, metadata.height], ['jpeg', 3840, 2160]);
+      assert.ok(bytes.length <= 24 * MB);
+      if (fields.creation_mode || fields.first_frame_url) {
+        assert.deepEqual(images.map(item => item.role), ['first_frame', 'last_frame']);
+        assert.equal(Buffer.from(images[1].image_url.url.split(',')[1], 'base64').toString(), 'last.png');
+      }
+      assert.equal(digest(), original);
+      if (result.json.data.omni_job_id) {
+        const saved = db.prepare('SELECT request_snapshot_json FROM omni_video_jobs WHERE id=?').get(result.json.data.omni_job_id);
+        assert.doesNotMatch(saved.request_snapshot_json, /base64/);
+        assert.match(saved.request_snapshot_json, /4k\.png/);
+      }
+    }
+    // Both originals fit the individual limit. Their combined base64 does not.
+    for (const [id, name, size] of [[large1, 'large1.png', 26], [large2, 'large2.png', 23]]) {
+      fs.copyFileSync(big, path.join(root, name));
+      fs.truncateSync(path.join(root, name), size * MB);
+      db.prepare('UPDATE assets SET local_path=?,file_size=?,width=3840,height=2160 WHERE id=?').run(name, size * MB, id);
+    }
+    const pair = await post('/api/v1/omni-video-jobs', {
+      ...input, aspect_ratio: '16:9', assets: [{ asset_id: large1 }, { asset_id: large2 }], idempotency_key: 'combined-size',
+    });
+    assert.equal(pair.status, 201, JSON.stringify(pair.json));
+    await new Promise(setImmediate);
+    await tasks.at(-1);
+    const combined = upstream.at(-1).body;
+    assert.ok(Buffer.byteLength(JSON.stringify(combined)) <= 64 * MB);
+    const parts = combined.content.filter(part => part.type === 'image_url');
+    assert.equal(parts.length, 2);
+    assert.ok(parts[0].image_url.url.startsWith('data:image/jpeg;base64,'));
+    assert.ok(parts[1].image_url.url.startsWith('data:image/png;base64,'));
+    assert.equal(Buffer.from(parts[1].image_url.url.split(',')[1], 'base64').length, 23 * MB);
   } finally {
     if (server) await new Promise((resolve) => server.close(resolve));
     if (provider) await new Promise(resolve => provider.close(resolve));

@@ -97,7 +97,7 @@ function create(db, log, body, actor) {
   const prior = db.prepare('SELECT generation_id FROM video_draft_tasks WHERE request_key=?').get(requestKey);
   if (prior) return result(db, prior.generation_id, actor);
   const { config } = capability(db, body, actor);
-  return db.transaction(() => {
+  const commit = save => db.transaction(() => {
     const linked = db.prepare('SELECT generation_id FROM video_draft_tasks WHERE request_key=?').get(requestKey);
     if (linked) return result(db, linked.generation_id, actor);
     if (body.drama_id && !require('./projectAccessService').access(db, body.drama_id, actor.id)?.can_edit) throw new Error('没有项目编辑权限');
@@ -105,8 +105,7 @@ function create(db, log, body, actor) {
     if (body.storyboard_id && (!storyboard || Number(storyboard.drama_id || db.prepare('SELECT drama_id FROM episodes WHERE id=?').get(storyboard.episode_id)?.drama_id) !== Number(body.drama_id))) throw new Error('分镜不属于当前项目');
     const shot = body.shot_id ? db.prepare('SELECT * FROM omni_video_sequence_shots WHERE id=? AND sequence_id=? AND deleted_at IS NULL').get(Number(body.shot_id), Number(body.sequence_id)) : null;
     if (body.shot_id && !shot) throw new Error('镜头不属于当前序列');
-    const out = require('./omniVideoService').create(db, log, { ...body, draft_mode: true,
-      owner_user_id: actor.id, model: MODEL, resolution: '480p', upscale_resolution: null, target_fps: null }, actor);
+    const out = save();
     const generation = db.prepare('SELECT billing_authorization_id FROM video_generations WHERE id=?').get(out.video_generation_id);
     const context = generation.billing_authorization_id
       ? require('./billingService').getAuthorization(db, generation.billing_authorization_id)?.snapshot?.pricing_context || {}
@@ -122,6 +121,8 @@ function create(db, log, body, actor) {
       .run(shot.omni_job_id, shot.settings_json, shot.updated_at, shot.id);
     return { ...out, generation_mode: 'draft' };
   }).immediate();
+  return require('./omniVideoService').create(db, log, { ...body, draft_mode: true,
+      owner_user_id: actor.id, model: MODEL, resolution: '480p', upscale_resolution: null, target_fps: null }, actor, null, null, commit);
 }
 function source(db, id, actor) {
   const row = db.prepare('SELECT * FROM video_generations WHERE id=?').get(Number(id));

@@ -813,7 +813,7 @@ async function callVolcengineOmniVideoApi(config, log, opts) {
         if (usesArkFrameRoles) throw new Error(role === 'first_frame' ? '无法读取首帧图片' : '无法读取尾帧图片');
         continue;
       }
-      u = await normalizeSeedanceImageForModel(
+      if (!opts.image_policy_version) u = await normalizeSeedanceImageForModel(
         u,
         imageInput,
         storage_local_path,
@@ -3921,22 +3921,29 @@ async function callRichbestVideoApi(db, config, log, opts, model, ownerUserId) {
   const storageLocalPath = opts.storage_local_path;
   const genId = opts.video_gen_id;
 
+  const imageInputs = Array.isArray(opts.reference_image_inputs) ? opts.reference_image_inputs : [];
+  const resolveFrame = (value, role) => {
+    const input = imageInputs.find(item => item.usage === role) || (role === 'first_frame' ? imageInputs[0] : null);
+    return opts.image_policy_version && input?.local_path && !/^https?:/i.test(value)
+      ? resolveVolcOmniImageAsync(value, filesBaseUrl, storageLocalPath, log, genId, role, input)
+      : resolveVolcClassicImage(value, filesBaseUrl, storageLocalPath, log, genId, role);
+  };
   const rawFirst = String(opts.first_frame_url || opts.first_frame_local_path || opts.image_url || '').trim();
   const rawLast = String(opts.last_frame_url || opts.last_frame_local_path || '').trim();
   if (rawFirst) {
-    const url = resolveVolcClassicImage(rawFirst, filesBaseUrl, storageLocalPath, log, genId, 'first_frame');
+    const url = await resolveFrame(rawFirst, 'first_frame');
     if (url) references.push({ kind: 'image', role: 'first_frame', url });
   }
   if (rawLast) {
-    const url = resolveVolcClassicImage(rawLast, filesBaseUrl, storageLocalPath, log, genId, 'last_frame');
+    const url = await resolveFrame(rawLast, 'last_frame');
     if (url && url !== references[0]?.url) references.push({ kind: 'image', role: 'last_frame', url });
   }
   const refList = Array.isArray(opts.reference_urls) ? opts.reference_urls.filter(Boolean) : [];
-  const imageInputs = Array.isArray(opts.reference_image_inputs) ? opts.reference_image_inputs : [];
   for (let i = 0; i < refList.length; i++) {
-    let url = await resolveVolcOmniImageAsync(refList[i], filesBaseUrl, storageLocalPath, log, genId, i);
+    let url = await resolveVolcOmniImageAsync(refList[i], filesBaseUrl, storageLocalPath, log, genId, i,
+      opts.image_policy_version && !/^https?:/i.test(refList[i]) ? imageInputs[i] : null);
     if (!url) continue;
-    url = await normalizeSeedanceImageForModel(url, imageInputs[i], storageLocalPath, log, genId, i);
+    if (!opts.image_policy_version) url = await normalizeSeedanceImageForModel(url, imageInputs[i], storageLocalPath, log, genId, i);
     references.push({ kind: 'image', role: 'reference_image', url });
   }
   for (const value of (Array.isArray(opts.reference_video_urls) ? opts.reference_video_urls : [])) {
@@ -4065,6 +4072,18 @@ async function executeVideoApi(db, log, opts, ownerUserId) {
   if (db && opts.drama_id && VIDEO_PROTOCOLS_SUPPORT_SD2_ASSET_SCHEME.has(protocol)
       && process.env.SD2_DISABLE_ASSET_INJECT !== '1') {
     opts = applySeedance2CertifiedAssetUrlsToVideoOpts(db, log, opts);
+  }
+
+  // Apply the pre-authorized bytes after identity mapping. Certified asset://
+  // references must always win over a local copy.
+  if (opts.prepared_images?.size) {
+    const preparedUrl = value => {
+      const data = opts.prepared_images.get(value);
+      return data ? 'data:image/jpeg;base64,' + data.toString('base64') : value;
+    };
+    opts = { ...opts, image_url: preparedUrl(opts.image_url),
+      first_frame_url: preparedUrl(opts.first_frame_url), last_frame_url: preparedUrl(opts.last_frame_url),
+      reference_urls: opts.reference_urls?.map(preparedUrl) };
   }
 
   const isSeedance2 = isSeedance2FamilyModel(model) || protocol === 'volcengine_omni';
@@ -4208,6 +4227,7 @@ async function executeVideoApi(db, log, opts, ownerUserId) {
       voice_reference_url: opts.voice_reference_url,
       reference_audio_urls: opts.reference_audio_urls,
       input_validation_version: opts.input_validation_version,
+      image_policy_version: opts.image_policy_version,
     });
   }
 
@@ -4269,8 +4289,8 @@ async function executeVideoApi(db, log, opts, ownerUserId) {
   // ========== 首尾帧支持（完善版） ==========
   // 优先使用显式传入的 first_frame_url / last_frame_url（首尾帧模式核心）
   // 其次回退到 image_url（经典单图模式保持兼容）
-  const rawFirst = (first_frame_url || first_frame_local_path || image_url || '').toString().trim();
-  const rawLast = (last_frame_url || last_frame_local_path || '').toString().trim();
+  const rawFirst = (opts.first_frame_url || first_frame_local_path || opts.image_url || '').toString().trim();
+  const rawLast = (opts.last_frame_url || last_frame_local_path || '').toString().trim();
 
   // 使用新 helper 解析（自动处理 localhost → base64、asset:// 直传、公网 URL）
   const firstForApi = resolveVolcClassicImage(rawFirst, files_base_url || opts.files_base_url, storage_local_path || opts.storage_local_path, log, video_gen_id, 'first_frame');
@@ -4355,6 +4375,7 @@ async function executeVideoApi(db, log, opts, ownerUserId) {
     }
   }
 
+  if (opts.image_policy_version) require('./seedanceInputValidation').assertRequestSize(body);
   logVideoPostRequest(log, 'Video', url, body, video_gen_id, {
     model,
     task_type: body.task_type,

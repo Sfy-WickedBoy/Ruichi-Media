@@ -76,7 +76,7 @@ function describeAsset(asset, root) {
   return result;
 }
 
-function validateAssets(model, assets, mode = 'multi_reference', root = null) {
+function validateAssets(model, assets, mode = 'multi_reference', root = null, adaptImages = false) {
   const rules = rulesForModel(model);
   if (!rules) return;
   const sent = assets.filter((asset) => asset.send_to_model !== false);
@@ -100,14 +100,15 @@ function validateAssets(model, assets, mode = 'multi_reference', root = null) {
     if (!formats[asset.type].includes(info.format)) invalid(asset, `格式 ${info.format || '未知'} 不受支持，可用格式：${formats[asset.type].join('、')}`);
     const maxSize = { image: 30, video: 200, audio: 15 }[asset.type];
     if (!(info.file_size > 0) || !Number.isFinite(info.file_size)) invalid(asset, '缺少有效文件大小，请先导入素材库或重新上传');
-    if (asset.type === 'image' ? info.file_size >= maxSize * MB : info.file_size > maxSize * MB) invalid(asset, `文件大小 ${(info.file_size / MB).toFixed(2)} MB，要求${asset.type === 'image' ? '小于' : '不超过'} ${maxSize} MB`);
+    const optimizing = adaptImages && asset.type === 'image' && !String(asset.model_url || asset.url).startsWith('asset://');
+    if (!optimizing && (asset.type === 'image' ? info.file_size >= maxSize * MB : info.file_size > maxSize * MB)) invalid(asset, `文件大小 ${(info.file_size / MB).toFixed(2)} MB，要求${asset.type === 'image' ? '小于' : '不超过'} ${maxSize} MB`);
     if (asset.type !== 'image') {
       if (!Number.isFinite(info.duration) || info.duration <= 0) invalid(asset, '缺少有效时长，请先导入素材库或重新上传');
       if (info.duration < 2 || info.duration > rules.seconds) invalid(asset, `时长 ${info.duration} 秒，模型要求 2–${rules.seconds} 秒，请更换或裁剪素材`);
       totals[asset.type] += info.duration;
     }
     if (asset.type !== 'audio') {
-      if (![info.width, info.height].every((value) => Number.isInteger(value) && value >= 300 && value <= 6000)) invalid(asset, `尺寸 ${info.width || '?'}×${info.height || '?'}，宽和高均须在 300–6000 像素内`);
+      if (![info.width, info.height].every((value) => Number.isInteger(value) && value >= 300 && (optimizing || value <= 6000))) invalid(asset, `尺寸 ${info.width || '?'}×${info.height || '?'}，宽和高均须在 300–6000 像素内`);
       const ratio = info.width / info.height;
       if (ratio < 0.4 || ratio > 2.5) invalid(asset, `宽高比 ${ratio.toFixed(3)}，要求 0.4–2.5`);
     }
@@ -135,6 +136,7 @@ function resolveReference(db, asset, ownerId) {
   const url = String(asset.url || asset.local_path || '');
   let key = asset.local_path || '';
   if (!key && url.startsWith('/static/')) key = decodeURIComponent(url.slice(8));
+  if (!key && !/^(?:[a-z]+:|\/)/i.test(url)) key = url;
   if (!key && /^https?:/i.test(url)) {
     const pathname = new URL(url).pathname;
     if (pathname.startsWith('/static/')) key = decodeURIComponent(pathname.slice(8));
@@ -146,15 +148,34 @@ function resolveReference(db, asset, ownerId) {
     : { ...asset, local_path: key || asset.local_path };
 }
 
-function validateSubmission(db, capability, assets, body, { skipLegacyVoice = false } = {}) {
+function validateSubmission(db, capability, assets, body, { skipLegacyVoice = false, adaptImages = false } = {}) {
   if (!rulesForModel(capability.model)) return null;
   const cfg = require('../config').loadConfig();
   const root = path.resolve(cfg.storage?.local_path || './data/storage');
-  const sent = assets.filter((asset) => asset.send_to_model !== false).map((asset) => resolveReference(db, asset, body.owner_user_id));
+  const references = assets.filter((asset) => asset.send_to_model !== false);
+  const sent = references.map((asset) => resolveReference(db, asset, body.owner_user_id));
   const automaticVoice = skipLegacyVoice || sent.some((asset) => asset.type === 'audio') ? null
     : require('./videoClient').selectCharacterVoiceReference(db, body.drama_id, body.storyboard_id);
   if (automaticVoice) sent.push(resolveReference(db, { type: 'audio', url: automaticVoice, alias: '角色音色参考', send_to_model: true }, body.owner_user_id));
-  const inspected = validateAssets(capability.model, sent, body.creation_mode || 'multi_reference', root);
+  const policy = adaptImages && capability.limits?.reference_image_optimization;
+  const inspected = validateAssets(capability.model, sent, body.creation_mode || 'multi_reference', root, !!policy);
+  const validation = { version: VERSION, automatic_voice_url: automaticVoice || null };
+  if (policy) {
+    const imageInputs = [];
+    const entries = inspected.map((asset, index) => {
+      const original = references[index];
+      const url = String(original?.model_url || original?.url || original?.local_path || automaticVoice || '');
+      const file = asset.type === 'image' && localFile(asset, root);
+      const inline = asset.type !== 'video' && !url.startsWith('asset://')
+        && (file || !/^https?:\/\//i.test(url) || /localhost|127\.0\.0\.1|\[::1\]/i.test(url));
+      const key = file ? path.relative(root, file).replace(/\\/g, '/') : null;
+      if (key && !asset.id && !require('./mediaAuthorizationService').authorizeMediaPath(db,
+        key, body.owner_user_id, { storageRoot: root }).allowed) invalid(asset, '无权读取参考图');
+      if (asset.type === 'image') imageInputs.push({ local_path: key, usage: original.usage });
+      return { asset, filename: file, url, inline };
+    });
+    return { ...validation, image_policy_version: 1, imageInputs, prepareImages: require('./videoReferenceImages').planImages(entries, body.prompt, policy) };
+  }
   // Bound inline payloads before billing; the adapter also checks its exact final JSON.
   let bytes = Buffer.byteLength(JSON.stringify(String(body.prompt || '')), 'utf8') + 4096;
   for (const asset of inspected) {
@@ -163,7 +184,7 @@ function validateSubmission(db, capability, assets, body, { skipLegacyVoice = fa
     bytes += inline ? Math.ceil(asset.file_size / 3) * 4 + 128 : Buffer.byteLength(JSON.stringify(url), 'utf8') + 128;
   }
   if (bytes > 64 * MB) throw new Error('Seedance 请求体预计超过 64 MB，请减少参考素材或使用已同步的素材 URL');
-  return { version: VERSION, automatic_voice_url: automaticVoice || null };
+  return validation;
 }
 
 function legacyAssets(body) {
@@ -172,8 +193,11 @@ function legacyAssets(body) {
   const refs = Array.isArray(body.reference_image_urls) ? body.reference_image_urls : [];
   if ((first || last) && refs.length) throw new Error('Seedance 首尾帧模式不能混用参考图片');
   if (last && !first) throw new Error('Seedance 尾帧必须搭配首帧');
+  // The worker sends the reference list in order, including repeats. A
+  // separate image_url is the fallback when there is no reference list.
+  const urls = refs.length ? refs : [body.image_url];
   const inputs = first ? [{ url: first, usage: 'first_frame' }, ...(last ? [{ url: last, usage: 'last_frame' }] : [])]
-    : [...new Set([body.image_url, ...refs].filter(Boolean))].map((url) => ({ url, usage: 'reference' }));
+    : urls.filter(Boolean).map((url) => ({ url, usage: 'reference' }));
   return inputs.map((input, index) => ({ ...input, type: 'image', alias: `参考图 ${index + 1}`, send_to_model: true }));
 }
 

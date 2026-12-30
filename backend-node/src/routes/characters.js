@@ -136,7 +136,7 @@ function routes(db, cfg, log, uploadService) {
       }
     },
     uploadImage: (req, res) => {
-      if (!req.file || !req.file.buffer) {
+      if (!req.file?.path) {
         return response.badRequest(res, '请选择文件');
       }
       try {
@@ -149,11 +149,11 @@ function routes(db, cfg, log, uploadService) {
           .prepare('SELECT drama_id FROM characters WHERE id = ? AND deleted_at IS NULL')
           .get(Number(req.params.id));
         const projectSubdir = storageLayout.getProjectStorageSubdir(db, charRow?.drama_id);
-        const { url, local_path } = uploadService.uploadFile(
+        const { url, local_path } = uploadService.uploadFileFromPath(
           storagePath,
           baseUrl,
           log,
-          req.file.buffer,
+          req.file.path,
           req.file.originalname || 'image.png',
           req.file.mimetype,
           'characters',

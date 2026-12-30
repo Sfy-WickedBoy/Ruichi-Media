@@ -27,7 +27,7 @@ function routes(db, log) {
         response.internalError(res, err.message);
       }
     },
-    create: (req, res) => {
+    create: async (req, res) => {
       try {
         const body = req.body || {};
         if (body.draft_mode === true) return response.badRequest(res, '请通过镜头工作台样片入口提交，普通视频接口不支持样片参数');
@@ -82,14 +82,34 @@ function routes(db, log) {
         }
         try { capabilityService.validateAspectRatio(capability, aspectRatio); }
         catch (error) { return response.badRequest(res, error.message); }
+        let prompt = body.prompt || '';
+        const style = (body.style || '').toString().trim();
+        if (style) {
+          const baseLower = String(prompt || '').toLowerCase();
+          const styleLower = style.toLowerCase();
+          if (!baseLower.includes(styleLower)) {
+            prompt = prompt ? `${prompt}. Style: ${style}` : `Style: ${style}`;
+          }
+        }
         const inputValidation = require('../services/seedanceInputValidation');
+        let prepared;
         if (inputValidation.rulesForModel(modelForBilling)) {
           try {
             const assets = inputValidation.legacyAssets(body);
-            inputValidation.validateSubmission(db, capability, assets, {
-              ...body, owner_user_id: req.auth.id,
+            const arkFrameRoles = assets.some(asset => asset.usage === 'first_frame')
+              && require('../services/videoClient').resolveVideoProtocol(
+                require('../services/aiConfigService').getConfig(db, capability.config_id) || videoConfig, modelForBilling
+              ) === 'volcengine_omni';
+            const checked = inputValidation.validateSubmission(db, capability, assets, {
+              ...body, prompt, owner_user_id: req.auth.id,
               creation_mode: assets.some((asset) => asset.usage === 'first_frame') ? 'first_last_frame' : 'multi_reference',
-            });
+            }, { adaptImages: true, skipLegacyVoice: arkFrameRoles });
+            const copies = checked.prepareImages ? await checked.prepareImages() : null;
+            if (copies && body.storyboard_id && require('../services/generationSubmissionGuard').findActiveVideoForTarget(db, {
+              ownerUserId: req.auth.id, storyboardId: body.storyboard_id,
+            })) return response.badRequest(res, '当前镜头已有视频生成任务，请等待任务结束后再生成');
+            if (copies && !require('../services/projectAccessService').access(db, dramaId, req.auth.id)) return response.notFound(res, '项目不存在');
+            prepared = { copies, imagePolicy: checked.image_policy_version, imageInputs: checked.imageInputs, arkFrameRoles };
           } catch (error) { return response.badRequest(res, error.message); }
         }
         if (happywan.applies(capability.provider, modelForBilling) && (
@@ -156,26 +176,20 @@ function routes(db, log) {
         const authorization = billing.createAuthorization(db, req.auth, {
           idempotency_key: String(body.idempotency_key).trim(),
           service_type: body.service_type || 'video', model: billingTarget.billing_key, provider_model: billingTarget.provider_model, provider: billingTarget.provider,
-          usage, pricing_context: { has_video_input: hasVideoInput, resolution: body.resolution || '480p', has_audio: !!body.audio_url }, reference_type: 'video_generation', reference_id: body.drama_id || null, drama_id: body.drama_id || null, source_kind: 'video_generation', source_id: body.storyboard_id || null,
+          usage, pricing_context: { has_video_input: hasVideoInput, resolution: body.resolution || '480p', has_audio: !!body.audio_url,
+            // Private asset registration can resume after a restart without the in-memory images.
+            ...(privateCopies?.length && prepared?.imagePolicy ? { image_policy_version: prepared.imagePolicy } : {}),
+          }, reference_type: 'video_generation', reference_id: body.drama_id || null, drama_id: body.drama_id || null, source_kind: 'video_generation', source_id: body.storyboard_id || null,
         });
-        if (authorization.reused && (happywan.applies(billingTarget.provider, modelForBilling) || authorization.snapshot?.pricing_context?.happywan_seconds_version === 1)) {
+        if (authorization.reused && (prepared?.imagePolicy || happywan.applies(billingTarget.provider, modelForBilling) || authorization.snapshot?.pricing_context?.happywan_seconds_version === 1)) {
           const prior = db.prepare('SELECT id, model, drama_id FROM video_generations WHERE owner_user_id=? AND billing_authorization_id=?').get(req.auth.id, authorization.authorization_id);
-          if (prior?.model !== modelForBilling || prior.drama_id !== dramaId || authorization.snapshot.reference_type !== 'video_generation') return response.badRequest(res, '此业务请求 ID 已被使用');
+          if (prior?.model !== modelForBilling || prior.drama_id !== dramaId || authorization.snapshot?.reference_type !== 'video_generation') return response.badRequest(res, '此业务请求 ID 已被使用');
           return response.success(res, videoService.getById(db, prior.id));
         }
         const task = taskService.createTask(db, log, 'video_generation', String(body.drama_id || ''), req.auth.id, tenant?.id || null);
         const now = new Date().toISOString();
         const storyboardId = body.storyboard_id != null ? Number(body.storyboard_id) : null;
         const provider = billingTarget.provider;
-        let prompt = body.prompt || '';
-        const style = (body.style || '').toString().trim();
-        if (style) {
-          const baseLower = String(prompt || '').toLowerCase();
-          const styleLower = style.toLowerCase();
-          if (!baseLower.includes(styleLower)) {
-            prompt = prompt ? `${prompt}. Style: ${style}` : `Style: ${style}`;
-          }
-        }
         const model = modelForBilling;
         const upscaleResolution = policy.upscale_resolution;
         const targetFps = policy.target_fps;
@@ -207,7 +221,7 @@ function routes(db, log) {
           throw error;
         }
         setImmediate(() => {
-          videoService.processVideoGeneration(db, log, videoGenId);
+          videoService.processVideoGeneration(db, log, videoGenId, prepared);
         });
         const item = videoService.getById(db, videoGenId);
         response.created(res, item || { id: videoGenId, task_id: task.id, status: 'processing' });

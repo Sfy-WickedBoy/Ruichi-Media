@@ -5,7 +5,7 @@ const sequenceService = require('../services/omniSequenceService');
 module.exports = function routes(db, log, cfg) { return {
   list(req, res) { try { response.success(res, omniVideoService.list(db, { ...(req.query || {}), owner_user_id: req.auth.id })); } catch (err) { response.internalError(res, err.message); } },
   quote(req, res) { try { if (req.body?.source_context === 'creative_board') require('../services/creativeBoardService').assertBoard(db, req.body.board_id, req.auth.id); response.success(res, req.body?.draft_mode === true ? require('../services/videoDraftService').quote(db, req.body, req.auth) : omniVideoService.quote(db, req.body || {}, req.auth)); } catch (err) { response.badRequest(res, err.message); } },
-  create(req, res) { try {
+  async create(req, res) { try {
     const body = req.body || {};
     if (body.draft_mode !== undefined && typeof body.draft_mode !== 'boolean') return response.badRequest(res, 'draft_mode 必须为布尔值');
     const standaloneTool = body.source_context === 'single_video_tool';
@@ -35,7 +35,8 @@ module.exports = function routes(db, log, cfg) { return {
     if (sequence && !sequence.drama_id && Number.isInteger(dramaId) && dramaId > 0) db.prepare('UPDATE omni_video_sequences SET drama_id=?, updated_at=? WHERE id=?').run(dramaId, new Date().toISOString(), sequence.id);
     const tenant = require('../services/tenantService').tenantForUser(db, req.auth.id);
     const service = body.draft_mode === true ? require('../services/videoDraftService') : omniVideoService;
-    response.created(res, service.create(db, log, { ...body, owner_user_id: req.auth.id, tenant_id: tenant?.id || null }, req.auth));
+    const created = service.create(db, log, { ...body, owner_user_id: req.auth.id, tenant_id: tenant?.id || null }, req.auth);
+    response.created(res, created instanceof Promise ? await created : created);
   } catch (err) { response.badRequest(res, err.message); } },
   polishPrompt: async (req, res) => {
     try {
@@ -53,7 +54,7 @@ module.exports = function routes(db, log, cfg) { return {
       response.success(res, { suggestion: String(suggestion || '').trim(), original_prompt: prompt });
     } catch (err) { response.badRequest(res, err.message || '提示词润色失败'); }
   },
-  retry(req, res) { try { response.created(res, omniVideoService.retry(db, log, req.params.id, req.auth)); } catch (err) { response.badRequest(res, err.message); } },
+  async retry(req, res) { try { response.created(res, await omniVideoService.retry(db, log, req.params.id, req.auth)); } catch (err) { response.badRequest(res, err.message); } },
   async cancel(req, res) { try { response.success(res, await omniVideoService.cancelJob(db, log, req.params.id, req.auth)); } catch (err) { response.badRequest(res, err.message); } },
   hide(req, res) { try { response.success(res, omniVideoService.hide(db, req.params.id, req.auth)); } catch (err) { response.badRequest(res, err.message); } },
   retryPostprocess(req, res) { try { response.created(res, omniVideoService.retryPostprocess(db, log, req.params.id, req.auth, req.body?.stage)); } catch (err) { response.badRequest(res, err.message); } },

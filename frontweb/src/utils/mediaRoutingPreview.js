@@ -1,5 +1,24 @@
 const FALLBACK_LIMITS = Object.freeze({ total: 15, image: 9, video: 3, audio: 3 })
 
+export function referenceImageNotice(assets, capability) {
+  const policy = capability?.limits?.reference_image_optimization
+  if (!policy) return ''
+  const images = assets.filter(asset => asset?.type === 'image' && asset.send_to_model !== false
+    && asset.seedance2_asset?.status !== 'active')
+  const large = images.filter(asset => Number(asset.file_size) >= policy.max_bytes)
+  if (large.length) {
+    const subject = large.length === 1
+      ? `当前参考图为 ${(large[0].file_size / 1024 ** 2).toFixed(1)} MB`
+      : `有 ${large.length} 张参考图达到模型大小上限`
+    return `${subject}，生成时将自动优化图片大小，原图保持不变。`
+  }
+  if (images.some(asset => Math.max(asset.width, asset.height) > policy.max_side)) {
+    return '参考图尺寸超过模型限制，生成时将等比缩小，原图保持不变。'
+  }
+  const bytes = images.reduce((sum, asset) => sum + 4 * Math.ceil((Number(asset.file_size) || 0) / 3), 0)
+  return bytes >= policy.request_bytes ? '参考图合计较大，生成时将按需优化，原图保持不变。' : ''
+}
+
 export function isSeedanceOmniReferenceModel(model) {
   return /seedance[-_]?2[-_.]?(?:0|5|6)/i.test(String(model || ''))
 }

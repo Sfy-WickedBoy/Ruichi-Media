@@ -10,23 +10,16 @@ const allowedTypes = ['image/jpeg', 'image/jpg', 'image/png', 'image/gif', 'imag
 // 单张图片上限。修改时请同步：
 //   - 前端 frontweb/src/constants/uploadLimits.js (MAX_IMAGE_SIZE_MB)
 //   - nginx deploy/nginx-drama-richbest.conf (client_max_body_size，需 ≥ 此值 + multipart 开销)
-const MAX_IMAGE_SIZE_MB = 30;
-const maxSize = MAX_IMAGE_SIZE_MB * 1024 * 1024;
+const MAX_IMAGE_SIZE_MB = mediaAsset.LIMITS.image;
 // 兼容旧导出名（routes/index.js 等可能引用 MAX_IMAGE_SIZE_MB）
 const MAX_SIZE_MB = MAX_IMAGE_SIZE_MB;
 
-const memoryStorage = multer.memoryStorage();
-const upload = multer({
-  storage: memoryStorage,
-  limits: { fileSize: maxSize },
-  fileFilter: (req, file, cb) => {
-    const ct = file.mimetype || 'application/octet-stream';
-    if (!allowedTypes.includes(ct)) {
-      return cb(new Error('只支持图片格式 (jpg, png, gif, webp)'));
-    }
-    cb(null, true);
-  },
-});
+function imageFilter(_req, file, cb) {
+  if (!allowedTypes.includes(file.mimetype)) {
+    return cb(new Error('只支持图片格式 (jpg, png, gif, webp)'));
+  }
+  cb(null, true);
+}
 
 // Seedance 2.0 音色参考音频上传（支持常见音频格式）
 const allowedAudioTypes = [
@@ -41,7 +34,7 @@ const allowedAudioTypes = [
 ];
 const audioMaxSize = 10 * 1024 * 1024; // 10MB
 const audioUpload = multer({
-  storage: memoryStorage,
+  storage: multer.memoryStorage(),
   limits: { fileSize: audioMaxSize },
   fileFilter: (req, file, cb) => {
     const ct = file.mimetype || 'application/octet-stream';
@@ -54,7 +47,7 @@ const audioUpload = multer({
 // 媒体上传（视频/音频/图片混合入口）流式写入 storage/.tmp-uploads，
 // 上限与去重口径共用 mediaAssetService.LIMITS，不再各自硬编码；
 // 内存暂存版本会在 2GB 文件下打爆进程，diskStorage 后内存占用与文件大小无关。
-function createMediaUpload(cfg, maxSizeMb = mediaAsset.LIMITS.video, { inclusive = false } = {}) {
+function createMediaUpload(cfg, maxSizeMb = mediaAsset.LIMITS.video, { inclusive = false, fileFilter } = {}) {
   const tempDir = mediaAsset.uploadTempDir(mediaAsset.resolveStoragePath(cfg));
   const storage = multer.diskStorage({
     destination(_req, _file, cb) { require('node:fs').mkdirSync(tempDir, { recursive: true }); cb(null, tempDir); },
@@ -63,18 +56,18 @@ function createMediaUpload(cfg, maxSizeMb = mediaAsset.LIMITS.video, { inclusive
       cb(null, `${Date.now()}-${randomUUID()}${ext}`);
     },
   });
-  // Busboy signals truncation as soon as its byte limit is reached.
-  return multer({ storage, limits: { fileSize: maxSizeMb * 1024 * 1024 + Number(inclusive) } });
+  // Multer 2.3 已包含边界值。保留旧调用方显式请求的额外字节。
+  return multer({ storage, fileFilter, limits: { fileSize: maxSizeMb * 1024 * 1024 + Number(inclusive) } });
 }
 
 function routes(cfg, log, db) {
   const mediaUpload = createMediaUpload(cfg);
-  const singleUpload = upload.single('file');
+  const imageUpload = createMediaUpload(cfg, MAX_IMAGE_SIZE_MB, { fileFilter: imageFilter });
   return {
-    multerSingle: singleUpload,
+    multerSingle: [imageUpload.single('file'), require('../middleware/uploadTempBackstop')],
     multerMediaSingle: mediaUpload.single('file'),
     uploadImage: (req, res) => {
-      if (!req.file || !req.file.buffer) {
+      if (!req.file?.path) {
         return response.badRequest(res, '请选择文件');
       }
       try {
@@ -95,11 +88,11 @@ function routes(cfg, log, db) {
             projectSubdir = storageLayout.getProjectStorageSubdir(db, did);
           }
         }
-        const result = uploadService.uploadFile(
+        const result = uploadService.uploadFileFromPath(
           storagePath,
           baseUrl,
           log,
-          req.file.buffer,
+          req.file.path,
           req.file.originalname || 'image.png',
           req.file.mimetype,
           'uploads',
@@ -145,8 +138,6 @@ function routes(cfg, log, db) {
 module.exports = {
   routes,
   createMediaUpload,
-  upload,
-  multerSingle: upload.single('file'),
   multerAudioSingle: audioUpload.single('file'),
   MAX_IMAGE_SIZE_MB,
   // 兼容旧导出名

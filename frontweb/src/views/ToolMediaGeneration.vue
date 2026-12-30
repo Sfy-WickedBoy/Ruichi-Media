@@ -65,6 +65,7 @@
             <ToolAssetSelector v-else-if="mode === 'image'" ref="referencePicker" v-model="selectedAssetId" :drama-id="media === 'image' ? Number(dramaId) || null : null" :types="['image']" :prompt-draggable="media === 'video'" label="起始参考图" @selected="applySelectedAsset" @assets-loaded="mergeLibraryAssets" />
             <ToolAssetSelector v-else ref="referencePicker" v-model="selectedAssetIds" multiple :max-selections="assetLimit" :drama-id="media === 'image' ? Number(dramaId) || null : null" :types="media === 'image' ? ['image'] : ['image', 'video', 'audio']" :prompt-draggable="media === 'video'" :label="mode === 'text' ? '可选素材（选用后自动切换多参考）' : '参考素材'" @selection-change="applyMultiAssets" @assets-loaded="mergeLibraryAssets" />
             <div v-if="media === 'video'" class="material-routing" aria-live="polite">
+              <p v-if="imageNotice" role="status">ⓘ {{ imageNotice }}</p>
               <p class="material-routing-result">已选 {{ materialRouting.selected.total }} 项：图片 {{ materialRouting.selected.image }}、视频 {{ materialRouting.selected.video }}、音频 {{ materialRouting.selected.audio }}<span v-if="!materialRouting.withinLimits">（超出模型上限，请减少素材）</span></p>
               <p v-if="currentCapability && !currentCapability.supports?.video_reference" class="material-routing-warning">视频参考仅取画面帧，动作与节奏不会保留。</p>
             </div>
@@ -143,7 +144,7 @@ import ToolMediaPreview from '@/components/toolMedia/ToolMediaPreview.vue'
 import ToolMediaHistory from '@/components/toolMedia/ToolMediaHistory.vue'
 import { useSelectableModels } from '@/composables/useModelOptions'
 import { imageToolModels, preferredMediaModels } from '@/utils/toolMediaModels'
-import { isSeedanceOmniReferenceModel, materialRoutingPreview } from '@/utils/mediaRoutingPreview'
+import { isSeedanceOmniReferenceModel, materialRoutingPreview, referenceImageNotice } from '@/utils/mediaRoutingPreview'
 import { chooseToolMediaFeatured, loadToolImages, toolMediaDisplayId, toolMediaHistoryKey } from '@/utils/toolMediaHistory'
 import { localVideoUrl } from '@/utils/shotPreview'
 import { getDefaultCapabilityModel } from '@/utils/modelSelection'
@@ -175,6 +176,11 @@ const modes = computed(() => props.media === 'image' ? [
 ])
 const selectedMode = computed(() => modes.value.find((item) => item.value === mode.value) || modes.value[0])
 const currentCapability = computed(() => capabilities.value.find((item) => item.model === videoSettings.value.video_model) || null)
+const imageNotice = computed(() => {
+  const refs = mode.value === 'first_last' ? [firstFrameAsset.value, lastFrameAsset.value]
+    : mode.value === 'image' ? [selectedAsset.value] : selectedAssets.value
+  return referenceImageNotice(refs, currentCapability.value)
+})
 const assetLimit = computed(() => props.media === 'image' ? 9 : Number(currentCapability.value?.limits?.total_reference?.max || 15))
 const chosenAssetIds = computed(() => new Set([selectedAssetId.value, firstFrameAssetId.value, lastFrameAssetId.value, ...selectedAssetIds.value].filter((id) => Number(id) > 0).map(Number)))
 const materialRouting = computed(() => materialRoutingPreview(requestAssets(), currentCapability.value, { audioStrategy: 'reference_only' }))

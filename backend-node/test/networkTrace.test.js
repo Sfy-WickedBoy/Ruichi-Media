@@ -85,3 +85,21 @@ test('separate TLS gateway keeps the HTTP site, request IDs, streaming and uploa
   assert.match(tls, /proxy_next_upstream off;/);
   assert.throws(() => renderGateway(source.replace('server_name drama.richbest.cn;', 'server_name other.invalid;')));
 });
+
+test('100 MB import allowance stays scoped to the upload endpoints on both gateways and previews', () => {
+  const read = name => fs.readFileSync(path.join(__dirname, '../../deploy', name), 'utf8');
+  const http = read('nginx-drama-richbest.conf');
+  const preview = read('nginx-preview-vhost.conf');
+  for (const conf of [http, renderGateway(http), preview]) {
+    const rule = /location ~ (\S+) \{\s+client_max_body_size 102m;/.exec(conf);
+    assert.ok(rule);
+    const matches = new RegExp(rule[1]);
+    assert.match('/api/v1/upload/image', matches);
+    assert.match('/api/v1/characters/23/upload-image', matches);
+    assert.doesNotMatch('/api/v1/videos', matches);
+    assert.doesNotMatch('/api/v1/media/upload-sessions/42', matches);
+    assert.match(conf, /client_max_body_size 32m;/);
+    if (conf === preview) assert.match('/api/v1/media/upload', matches);
+    else assert.match(conf, /location = \/api\/v1\/media\/upload \{\s+client_max_body_size 2100m;/);
+  }
+});
