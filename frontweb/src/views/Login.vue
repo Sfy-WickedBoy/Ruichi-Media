@@ -167,7 +167,10 @@
           <p class="form-status" aria-live="polite">{{ statusMessage }}</p>
         </form>
 
-        <router-link class="forgot-password" to="/forgot-password">忘记密码？</router-link>
+        <div class="login-links">
+          <a href="/sop.html" target="_blank" rel="noopener">短剧制作手册</a>
+          <router-link to="/forgot-password">忘记密码？</router-link>
+        </div>
 
         <div class="trust-row" aria-label="产品能力">
           <span><Sparkles aria-hidden="true" /> 全流程 AI 协作</span>
@@ -291,7 +294,8 @@ async function submit() {
 </script>
 
 <style scoped>
-.forgot-password{display:block;margin-top:12px;text-align:center;color:var(--accent-red);font-size:14px}
+.login-links { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px 24px; margin-top: 12px; font-size: 14px; }
+.login-links a { color: var(--accent-red); text-underline-offset: 3px; }
 
 .login-page {
   --ink: #f7f2eb;
