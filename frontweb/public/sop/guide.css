@@ -47,7 +47,7 @@ svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width:
 .search input { width: 100%; min-width: 0; height: 43px; background: none; border: 0; outline: 0; font-size: 16px }
 .search input::placeholder { font-size: 14px; color: var(--muted) }
 #links { display: flex; flex-direction: column; overflow-y: auto; overscroll-behavior: contain; padding: 2px 6px 20px 0; scrollbar-width: thin; scrollbar-color: #c4cde0 transparent }
-#links a { flex: none; line-height: 1.45; padding: 9px 8px; color: var(--ink); font-weight: 700; font-size: 16px; border-radius: 6px; margin-top: 8px }
+#links a { flex: none; line-height: 1.45; padding: 9px 8px; color: var(--ink); font-weight: 700; font-size: 16px; border-radius: 6px; margin-top: 8px; text-wrap: balance }
 #links a[data-level="3"] { padding-left: 18px; margin-top: 0; font-size: 14px; font-weight: 600; color: var(--text) }
 #links a[data-level="4"] { padding: 7px 8px 7px 28px; margin-top: 0; font-size: 14px; font-weight: 400; color: var(--muted) }
 #links a:hover { background: var(--wash) }
@@ -62,11 +62,20 @@ main { padding-top: 32px; min-width: 0 }
   border-radius: 16px
 }
 h1 { font-size: clamp(34px, 3vw, 54px); letter-spacing: -.035em; line-height: 1.3 }
-.cover p { color: #edf2fc; margin: 10px 0 26px; font-size: clamp(16px, 1.25vw, 21px) }
-.jump { gap: 12px }
+.cover p { color: #edf2fc; margin: 10px 0 26px; font-size: clamp(16px, 1.25vw, 21px); text-wrap: balance }
+.jump { gap: 12px; flex-wrap: wrap }
 .jump a { border-radius: 8px; gap: 14px; min-height: 46px; background: white; color: var(--ink); font-weight: 600; font-size: 15px; padding: 0 19px }
 .jump a + a { border: 1px solid #ffffff80; background: #0c111c70; color: white }
 .jump a:hover { background: var(--mark); color: var(--ink) }
+.shortcuts { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px 14px }
+.shortcuts a {
+  position: relative; display: grid; padding: 14px 36px 14px 18px; border-radius: 10px;
+  background: var(--wash); border: 1px solid var(--line); text-decoration: none; line-height: 1.6
+}
+.shortcuts a:hover { border-color: var(--link); background: #eaf0ff }
+.shortcuts a::after { content: '→'; position: absolute; right: 14px; top: 11px; font-size: 20px }
+.shortcuts span { color: var(--muted); font-size: 14px; text-wrap: balance }
+#intro { margin-top: 28px }
 h2, h3, h4, dt, strong, figcaption { color: var(--ink) }
 h2, h3, h4 { line-height: 1.45; text-wrap: pretty }
 h2 { margin: 48px 0 16px; font-size: clamp(27px, 2.15vw, 36px) }
@@ -84,7 +93,7 @@ dt { font-weight: 700 }
 .note, .script { padding: 16px 22px; margin: 22px 0; background: var(--wash); border-left: 4px solid #6e87dd; border-radius: 0 9px 9px 0 }
 .note p { margin-bottom: 0 }
 .script > div, footer, figcaption { display: flex; align-items: center; justify-content: space-between; gap: 12px }
-.script button { color: var(--link); background: white; border: 1px solid #b7c6ed; border-radius: 7px; padding: 0 14px; font-size: 15px }
+.script button { flex: none; color: var(--link); background: white; border: 1px solid #b7c6ed; border-radius: 7px; padding: 0 14px; font-size: 15px }
 .script p { user-select: text; line-height: 1.65 }
 .hint { color: var(--muted); font-size: 15px }
 .frames, .phones { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 22px; margin: 22px 0 }
@@ -95,9 +104,8 @@ dt { font-weight: 700 }
 .phones { grid-template-columns: repeat(3,minmax(0,1fr)) }
 .phones figcaption { font-size: 15px; justify-content: center }
 section > figure { margin: 22px auto 32px }
-.screen { display: block; position: relative; cursor: zoom-in; color: var(--ink); border-radius: 10px; background: #101724 }
+.screen { display: block; position: relative; cursor: zoom-in; color: var(--ink); border-radius: 10px; background: #101724; container-type: inline-size }
 .screen img { display: block; width: 100%; height: auto; border-radius: inherit }
-.screen:has(img[width="990"]) { max-width: 720px; margin-inline: auto }
 .screen:has(img[width="1260"]) { max-width: 960px; margin-inline: auto }
 figcaption { margin-top: 10px; font-weight: 600; line-height: 1.5 }
 figcaption span { font-size: 14px; font-weight: 400; color: var(--muted); flex: none }
@@ -105,17 +113,35 @@ figcaption span { font-size: 14px; font-weight: 400; color: var(--muted); flex: 
 .steps.enhanced { list-style: none; padding-left: 0 }
 .steps.enhanced li { position: relative; padding-left: 43px; min-height: 40px; padding-top: 5px; margin: 3px 0 }
 .steps button { position: absolute; left: -2px; top: 0; width: 40px; padding: 0; display: grid; place-items: center }
-.steps button span, .box b {
+[data-color="1"] { --mark: #ffdc65 }
+[data-color="2"] { --mark: #5ef1dc }
+[data-color="3"] { --mark: #ffad92 }
+[data-color="4"] { --mark: #cbb8ff }
+.steps button span, .caption b {
   display: grid; place-items: center; background: var(--mark); color: #1a202d; font: 700 16px/1 Arial,sans-serif;
   width: 28px; height: 28px; border-radius: 50%
 }
 .box {
-  position: absolute; border: 2px solid var(--mark); border-radius: 5px;
-  box-shadow: 0 0 0 1px #101724aa; pointer-events: none
+  position: absolute; outline: 2px solid var(--mark); border-radius: 4px;
+  box-shadow: 0 0 0 3px #101724aa; pointer-events: none
 }
-.box b { position: absolute; top: 50%; right: calc(100% + 7px); transform: translateY(-50%); box-shadow: 0 1px 4px #0008 }
-.box.r b { left: calc(100% + 7px); right: auto }
-.box.current { border-color: white; box-shadow: 0 0 0 3px #ffc800 }
+.caption {
+  position: absolute; display: flex; align-items: center; gap: .38em; padding: .24em .53em .24em .26em;
+  border-radius: .5em; color: var(--mark); background: #0a1121; border: 1px solid var(--mark);
+  width: max-content; font-size: clamp(11px,1.65cqw,20px); line-height: 1.35; font-weight: 700;
+  box-shadow: 0 2px 6px #0008; white-space: nowrap; z-index: 1
+}
+main .caption { pointer-events: auto }
+main .caption:hover, .box.current .caption { background: #1b314a; box-shadow: 0 0 0 2px white }
+.caption b { font-size: .94em; width: 1.45em; height: 1.45em }
+.caption.compact { padding: 0; border-radius: 50% }
+.caption.compact span { display: none }
+.flow {
+  position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none;
+  stroke: var(--mark); stroke-width: 2.8; filter: drop-shadow(0 1px 1px #070d19)
+}
+.box.current { outline-width: 3px; box-shadow: 0 0 0 5px #fff }
+.unmarked :is(.box, .flow) { visibility: hidden }
 footer { border-top: 1px solid var(--line); margin-top: 42px; padding: 24px 0 50px; flex-wrap: wrap; font-size: 14px }
 dialog { border: 0; padding: 0; color: inherit }
 dialog::backdrop { background: #0b132980 }
@@ -133,7 +159,7 @@ html:has(dialog[open]) { overflow: hidden }
 .toolbar strong { color: white; margin-right: auto; font-size: 15px }
 #viewer button { min-width: 44px; background: #2b3957; border-radius: 6px; min-height: 44px }
 #focus-tools[hidden] { display: none }
-#focus-tools span { min-width: 90px; text-align: center; font-size: 15px }
+#focus-tools span { min-width: 90px; text-align: center; font-size: 15px; flex: 0 1 14em }
 #pan { display: flex; flex: 1; overflow: auto; overscroll-behavior: contain; outline-offset: -3px }
 #pan .screen { flex: none; margin: auto; cursor: grab; max-width: none; user-select: none }
 #pan .screen:active { cursor: grabbing }
@@ -148,6 +174,12 @@ html:has(dialog[open]) { overflow: hidden }
   .brand img { width: 28px; height: 30px; margin-right: 6px }
   .wrap { width: 94% }
 }
+@media (max-width: 780px) {
+  .shortcuts { grid-template-columns: repeat(2,minmax(0,1fr)); gap: 8px }
+  .shortcuts a { padding: 12px }
+  .shortcuts a::after { display: none }
+  .shortcuts span { font-size: 13px }
+}
 @media (max-width: 680px) {
   .wrap { width: calc(100% - 32px) }
   .brand span { display: none }
@@ -160,8 +192,10 @@ html:has(dialog[open]) { overflow: hidden }
   }
   h1 { font-size: clamp(24px,6.7vw,34px) }
   .cover p { margin: 6px 0 16px; font-size: 15px }
-  .jump { gap: 8px }
-  .jump a { padding: 0 14px; gap: 6px; font-size: 14px }
+  .jump { gap: 6px }
+  .jump a { padding: 0 8px; gap: 6px; font-size: 14px }
+  .jump svg { display: none }
+  .script > div { flex-wrap: wrap; gap: 6px }
   section + section, h2, h3 { margin-top: 28px }
   h4 { font-size: 19px }
   .note, .script { padding: 14px }
@@ -173,11 +207,13 @@ html:has(dialog[open]) { overflow: hidden }
   .phones img { width: 100% }
   .toolbar strong { display: none }
   .toolbar, #focus-tools { padding: 5px; gap: 5px }
+  #focus-tools span { font-size: 13px; flex: 1 }
+  #viewer button { padding: 0 6px; font-size: 14px }
   figcaption { font-size: 14px; gap: 6px }
   figcaption span { font-size: 12px }
-  main .box { border-width: 1.5px; border-radius: 3px }
-  main .box b { width: 18px; height: 18px; font-size: 12px; right: calc(100% + 4px) }
-  main .box.r b { left: calc(100% + 4px) }
+  main .box { outline-width: 1.5px; border-radius: 3px }
+  main .caption { padding: 1px 4px 1px 1px; gap: 3px }
+  .flow { stroke-width: 3.75 }
   .steps.enhanced li { padding-left: 38px; margin-bottom: 6px }
   .steps button { left: -5px }
 }
@@ -187,7 +223,7 @@ html:has(dialog[open]) { overflow: hidden }
   #viewer button { min-height: 38px }
 }
 @media print {
-  #sidebar, .mast, .jump, .hint, #copy, figcaption span { display: none }
+  #sidebar, .mast, .jump, .hint, [data-copy], figcaption span { display: none }
   .layout, main { display: block; width: 100%; padding: 0 }
   .cover { color: var(--ink); background: none; min-height: 0; padding: 0 }
   .cover p { color: var(--text) }
