@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="description" content="瑞池传媒短剧平台图文操作手册。从登录、新建短剧、保存剧本、准备素材到逐镜生成、合成和排错，跟做两镜头短片《雨巷开机》。">
+  <meta name="description" content="瑞池传媒短剧平台图文操作手册。按任务查找素材、分镜、纯画布、全能创作、AI 工具、协作与交付。含彩色图解、长提示词示例和两镜短片跟做教程。">
   <title>短剧制作 SOP 手册 · 瑞池传媒短剧平台</title>
   <link rel="icon" href="/brand/richi-logo-color.png">
   <link rel="stylesheet" href="sop/guide.css">
@@ -26,13 +26,16 @@
         <div class="nav-title"><b>操作目录</b><button data-close>关闭</button></div>
         <label class="search">
           <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/></svg>
-          <input type="search" placeholder="搜索步骤或报错" aria-label="搜索步骤或报错">
+          <input type="search" placeholder="搜索功能、提示词或报错" aria-label="搜索步骤或报错">
         </label>
         <div id="links">
-          <a href="#intro">1　平台介绍</a>
-          <a href="#effects">2　效果说明</a>
-          <a href="#lesson">3　跟做教程</a>
-          <a href="#errors">4　报错与排查</a>
+          <a href="#intro">1　常用制作功能</a>
+          <a href="#tools">2　AI 工具与画质处理</a>
+          <a href="#project-work">3　项目管理、协作与交付</a>
+          <a href="#start-here">4　新手准备</a>
+          <a href="#effects">5　成片示例与验收标准</a>
+          <a href="#lesson">6　跟做教程</a>
+          <a href="#errors">7　报错与排查</a>
         </div>
         <p id="no-match" role="status" hidden>没找到相关内容。试试“分镜”“余额”或“上传”。</p>
       </nav>
@@ -40,18 +43,370 @@
     <main>
       <div class="cover">
         <h1>短剧制作 SOP 手册</h1>
-        <p>跟做《雨巷开机》，用两个镜头完成第一集。</p>
+        <p>按任务查操作，或跟做两镜短片《雨巷开机》。</p>
         <div class="jump">
+          <a href="#intro">查常用功能</a>
           <a href="#lesson">开始跟做 <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12h18M14 5l7 7-7 7"/></svg></a>
           <a href="#errors">查找报错</a>
         </div>
       </div>
 
       <section>
-        <h2 id="intro">1 平台介绍</h2>
+        <h2 id="intro">1 常用制作功能</h2>
+        <nav class="shortcuts" aria-label="常用功能速查">
+          <a href="#library"><strong>找素材、传文件</strong><span>筛选、收藏、批量使用</span></a>
+          <a href="#episode-shot"><strong>做分集分镜</strong><span>引用参考图、改提示词</span></a>
+          <a href="#board"><strong>在画布上试镜</strong><span>连线、合并导出</span></a>
+          <a href="#omni"><strong>单独做一组镜头</strong><span>全能创作、首尾帧</span></a>
+          <a href="#enhance"><strong>提高成片清晰度</strong><span>超分、插帧、重试</span></a>
+          <a href="#image"><strong>做一张参考图</strong><span>文生图、参考生图</span></a>
+        </nav>
+        <p class="hint">示例使用虚构剧本和演示数据。积分、模型和任务结果以你的账号为准。顺着箭头看操作顺序。点彩色标注看局部，点图片空白处看整图。复制示例不会提交任务。</p>
+
+        <h3 id="library">1.1 媒体素材库 · 找到并复用素材</h3>
+        <p>从工作台「素材」进入<a href="/media-library" target="_blank" rel="noopener">媒体素材库</a>，找自己的全局素材。只给本剧用的文件，进入项目的「统一资源」或「制作资源」上传。找不到时，先检查所在的库和当前项目，再检查筛选条件。</p>
+        <figure>
+          <a class="screen" href="sop/library.webp" aria-label="放大查看在全局素材中筛选雨夜参考图，带到全能创作">
+            <img src="sop/library.webp" alt="在全局素材中筛选雨夜参考图，带到全能创作" width="2160" height="1350" loading="lazy">
+          </a>
+          <figcaption>在全局素材中筛选雨夜参考图，带到全能创作<span>点标注看细节</span></figcaption>
+          <ol class="steps">
+            <li data-box="24 1245 405 78 r" data-label="上传文件">选「上传素材」，可分批加入图片、视频和音频。等上传进度结束，只重传失败项。</li>
+            <li data-box="478 11 1083 73 r" data-label="筛选并搜索">按类型筛选，输入文件名中的“雨夜”。点星标收藏定稿，再用「只看收藏」缩小范围。</li>
+            <li data-box="478 122 329 359 b" data-label="选中参考图" data-arrow="301 172 404 383 601 467">点卡片勾选。用放大镜预览，核对名称和标签。检查底部已选数量，避免把备选稿一起带入。</li>
+            <li data-box="1642 1231 219 81 t" data-label="带去创作">点「用选中素材创作」，在全能创作里检查已加入的素材。要参加某集的合成，请从<a href="#reference">该集的分镜</a>加入。</li>
+          </ol>
+        </figure>
+        <p><strong>批量处理。</strong>先看「全选筛选结果」的范围，再看底部数量。只选视频时，可按界面条件拼接选中视频。真人素材先确认授权，再按实际内容声明并检查认证状态。要撤销勾选用「取消选择」。归档后新镜头不能再选用该素材。</p>
+
+        <h3 id="episode-shot">1.2 分集分镜 · 给一个镜头配素材和提示词</h3>
+        <p>从「项目 → 分集」打开本集的「进入制作」，切到「分镜管理」。右侧选镜头，左侧加参考图，中间写动作，最后在左下角核对发送数量。手机上对应<a href="#mobile">镜头、控制、画面</a>三个页签。</p>
+        <figure>
+          <a class="screen" href="sop/continuity.webp" aria-label="放大查看第二镜接第一镜的巷口，人物朝远处走">
+            <img src="sop/continuity.webp" alt="第二镜接第一镜的巷口，人物朝远处走" width="2160" height="1350" loading="lazy">
+          </a>
+          <figcaption>第二镜接第一镜的巷口，人物朝远处走<span>点标注看细节</span></figcaption>
+          <ol class="steps">
+            <li data-box="1706 508 367 259 b" data-label="切到第二镜" data-arrow="630 194 350 54 153 141">先选「旅人入巷」。新建时点「尾部添加」，修改已有镜头时先确认它的序号和标题。</li>
+            <li data-box="70 375 419 78 b" data-label="沿用上一镜" data-arrow="183 151 336 107 380 246">若两镜使用同一张图，可点「沿用上一镜素材」。核对本镜素材卡，移除不需要的参考，再把要用的图片插入提示词。</li>
+            <li data-box="602 678 1048 208 b" data-label="写衔接和动作" data-arrow="245 331 246 403 196 407">先交代上一镜结束时的画面，再写本镜的走位、镜头运动和最后半秒。检查文字前的图片引用。</li>
+            <li data-box="65 1064 456 57 t" data-label="看发送数量">核对「生成镜头 2」和「本次将发送 1 个素材 · 5 秒」。先看<a href="#generate">预览请求</a>，不要把第一镜的动作带入第二镜。</li>
+          </ol>
+        </figure>
+        <p>以《雨巷开机》为例。第一镜拍摄影机开机，第二镜拍旅人走远。先把「雨夜片场」<a href="#reference">插入当前镜头</a>，再粘贴对应文字。输入文件名不能代替素材引用。两镜都在参数里设为 5 秒、16:9。</p>
+        <div class="script">
+          <div><strong>第一镜 · 摄影机亮起｜特写转焦</strong><button data-copy="camera-copy" hidden>复制提示词</button></div>
+          <p id="camera-copy">5 秒，16:9 横屏，24 帧电影质感。雨夜片场，摄影机在画面左侧，背景是失焦的蓝色巷口，地面有积水。0–2 秒固定机位特写，黑色机身边缘挂着水珠，监视器保持黑屏。2–4 秒红色指示灯亮起，监视器从暗到亮，映出巷口的一道人影。4–5 秒焦点从红灯移到屏幕，停稳半秒再切。雨声持续，只有一声轻微开机声。保持机身结构和灯位不变，避免镜头抖动、可读文字、品牌标识和多余人物。</p>
+        </div>
+        <div class="script">
+          <div><strong>第二镜 · 旅人入巷｜低机位跟拍</strong><button data-copy="walk-copy" hidden>复制提示词</button></div>
+          <p id="walk-copy">5 秒，16:9 横屏。承接上一镜监视器里的蓝色巷口，雨仍在下。成年旅人穿深灰长风衣，右手提旧棕色皮包，全程背对镜头。0–1 秒全景静止，旅人在画面右下方迈出第一步。1–4 秒低机位缓慢跟拍，鞋尖踏过浅水，红色反光被水纹短暂划开。4–5 秒旅人走进偏蓝的灯下，镜头停在原地，留半秒雨声。保持包在右手，步速自然，禁止回头、换装、变焦和新增路人。不要字幕或水印。</p>
+        </div>
+        <p><strong>只改跑偏的部分。</strong>例如第二镜的包换到了左手，保留上一版，补写“右手一直握住包柄，左臂自然摆动”。复核首帧与动作是否一致，再决定是否重做。可<a href="#generate">核对参数</a>、<a href="#review">比较版本</a>或<a href="#merge">合成整集</a>。</p>
+
+        <h3 id="board">1.3 纯画布 · 用同一套设定试多个镜头</h3>
+        <p>从工作台「画布」进入<a href="/creative-boards" target="_blank" rel="noopener">我的画布</a>。先搭好雨巷灯光和服装，让不同视频节点分别试“固定远景”和“低位跟拍”。</p>
+        <figure>
+          <a class="screen" href="sop/board.webp" aria-label="放大查看把画面参考和共用设定连到同一个视频节点">
+            <img src="sop/board.webp" alt="把画面参考和共用设定连到同一个视频节点" width="2160" height="1350" loading="lazy">
+          </a>
+          <figcaption>把画面参考和共用设定连到同一个视频节点<span>点标注看细节</span></figcaption>
+          <ol class="steps">
+            <li data-box="783 1210 335 105 t" data-label="添加节点">在底部工具栏从「素材与历史」取图，或上传本地文件。再添加文本节点和视频生成节点。</li>
+            <li data-box="259 165 500 545 t" data-label="接入参考图">从图片右侧的圆点拖到视频节点左侧。按提示选择参考用途，确认连线指向目标。</li>
+            <li data-box="221 802 540 375 b" data-label="共用设定">文本节点写服装、光线和画幅，连到视频节点。未连线时只作备注，连线后检查「提示词输入」。</li>
+            <li data-box="1291 591 635 281 b" data-label="补动作再生成">点视频节点核对参数，补本镜动作。检查上游最新完成的版本和费用。要试另一版，可新建视频节点接入相同的素材。</li>
+          </ol>
+        </figure>
+        <div class="script">
+          <div><strong>视频节点 · 只写本镜差异</strong><button data-copy="board-copy" hidden>复制提示词</button></div>
+          <p id="board-copy">低机位沿湿石板缓慢跟拍。旅人背对镜头向蓝色巷口走去，右手始终提着棕色皮包。鞋尖划开红色倒影，最后半秒停稳。不要回头或换装。</p>
+        </div>
+        <p><strong>交付画布视频。</strong>选中完成的视频卡片，点「加入合并导出」，用上下箭头核对片段顺序。按需加字幕和配乐，字幕起止时间要落在总时长内。提交后查导出结果。离开画布前确认标题旁显示「已保存」。</p>
+        <p><strong>项目里的「画布模式」。</strong>从项目详情打开，先选集，按剧本、角色、场景和道具检查分镜。框选分镜可创建工作流，用「对齐节点」整理位置，点「列表模式」返回。整组重跑或批量生图、生视频前，先核对分镜和费用。</p>
+        <figure>
+          <a class="screen" href="sop/canvas.webp" aria-label="放大查看项目画布里，剧本、分集与分镜怎样对应">
+            <img src="sop/canvas.webp" alt="项目画布里，剧本、分集与分镜怎样对应" width="2160" height="1350" loading="lazy">
+          </a>
+          <figcaption>项目画布里，剧本、分集与分镜怎样对应<span>点标注看细节</span></figcaption>
+          <ol class="steps">
+            <li data-box="305 11 370 73 b" data-label="先选分集">看左上角的项目名和集名。本例在《雨巷开机》第一集《开机》里。</li>
+            <li data-box="975 678 351 254 b" data-label="对照剧本">核对剧本节点中的场次，沿连线找到同一集的分镜。双击分镜可查看详情。</li>
+            <li data-box="1347 761 321 189 r" data-label="选中分镜" data-arrow="498 284 388 170 230 66">框选要一起处理的分镜，检查左上角的已选数量。图中尚未选择，先不要整组重跑。</li>
+            <li data-box="481 92 570 78 r" data-label="保存工作流">点「创建工作流」保存这组分镜。下次从「选择工作流」找回，确认范围后再操作。</li>
+          </ol>
+        </figure>
+
+        <h3 id="omni">1.4 全能创作 · 保存一组独立试镜</h3>
+        <p>从工作台进入<a href="/free-create" target="_blank" rel="noopener">全能创作</a>。给试镜组起名，点「尾部添加」或「当前镜头后添加」。这里的计费归属只用于账单归类。选择短剧项目后，试镜仍保存在独立剧集中。</p>
+        <figure>
+          <a class="screen" href="sop/omni.webp" aria-label="放大查看全能创作中已插入参考图的五秒试镜">
+            <img src="sop/omni.webp" alt="全能创作中已插入参考图的五秒试镜" width="2160" height="1350" loading="lazy">
+          </a>
+          <figcaption>全能创作中已插入参考图的五秒试镜<span>点标注看细节</span></figcaption>
+          <ol class="steps">
+            <li data-box="1690 230 456 262 l" data-label="选第一镜">核对右侧高亮卡片。要试另一个版本，可以复制镜头后改名。拖动卡片能调整顺序。</li>
+            <li data-box="27 761 238 230 r" data-label="插入引用" data-arrow="89 280 110 194 191 181">选多参考方式，从素材库加入图片。把光标放到提示词开头，点「插入此处」，确认出现带缩略图的引用。</li>
+            <li data-box="527 408 1137 216 b" data-label="分段写动作" data-arrow="303 237 306 385 159 435">粘贴<a href="#episode-shot">第一镜长提示词</a>，写明起始画面、按秒拆开的动作和收尾。时长、画幅和模型在左侧设置。</li>
+            <li data-box="14 1185 486 149 r" data-label="核对发送量">本例已加入 1 个，底部也应发送 1 个。点「预览请求」复核。显示 0 个时<a href="#no-reference">先修复引用</a>。完成编辑后点顶部「保存整集」。</li>
+          </ol>
+        </figure>
+        <dl class="routes">
+          <dt>控制开头和结尾</dt><dd>选「首尾帧生视频」，首帧放开机前的黑屏，尾帧可放已经亮起的屏幕。两张图保持同一机位，提示词只写中间的变化。模型不支持时改用可用模式。</dd>
+          <dt>接上一镜</dt><dd>有成片时，可点「提取尾帧」。该图会进入素材库并设为当前镜头尾帧。切到下一镜再把它设为首帧，检查画幅、朝向和切点。要换景别时，可改用多参考。</dd>
+          <dt>复用整条视频</dt><dd>点「作为视频素材继续创作」，检查新加入的素材，切到目标镜头后重新引用。若界面提示仅取关键帧，需把动作节奏写进提示词。</dd>
+          <dt>配音与环境声</dt><dd>核对素材用途和音频策略。需要混入音频时，按可用选项调节原声保留、音量与淡入淡出。分镜里有角色声音设置时，先核对说话人。</dd>
+        </dl>
+
+        <h3 id="versions">1.5 找回任务、比较版本和保存成片</h3>
+        <p>从工作台「全部记录」按项目类型和标题找回原工作。进原镜的「本镜生成记录」，打开「查看生成详情」，或从播放器下点「查看本版本详情」。核对原始提示词、实际模型、参考素材和输出规格。复用描述时点「复制原始提示词」，在新镜里重新插入素材。</p>
+        <p>同一镜有多个结果时，先播放对比，再<a href="#review">设为当前成片</a>。需要整集时去<a href="#merge">视频合成</a>，完成后到<a href="#deliver">成果</a>按集复核。隐藏记录前先记下任务号，查询扣费请看<a href="#account">账单记录</a>。</p>
+      </section>
+
+      <section>
+        <h2 id="tools">2 AI 工具与画质处理</h2>
+        <p>从工作台「AI 工具」打开<a href="/ai-tools" target="_blank" rel="noopener">工具箱</a>。先看手头已有的材料，再选入口。涉及付费的操作，请以当前账号展示的可用模型、报价和确认框为准。</p>
+        <h3 id="enhance">2.1 视频超分与智能插帧</h3>
+        <p>已有本地视频，用<a href="/ai-tools/video-upscale" target="_blank" rel="noopener">视频超分</a>。还在分镜生成阶段，可以直接在「生成参数」选 AI 超分或智能插帧。超分改变分辨率，插帧提升动作流畅度。原片中人物错位或提包换手，先回到原镜修正。</p>
+        <figure>
+          <a class="screen" href="sop/upscale.webp" aria-label="放大查看原片为十秒横屏视频，目标选 1080p">
+            <img src="sop/upscale.webp" alt="原片为十秒横屏视频，目标选 1080p" width="2160" height="1650" loading="lazy">
+          </a>
+          <figcaption>原片为十秒横屏视频，目标选 1080p<span>点标注看细节</span></figcaption>
+          <ol class="steps">
+            <li data-box="140 1067 1191 76 t" data-label="核对原片">点「选择视频」导入本地原片。已有文件时用「导入新视频」。播放检查，核对文件名、宽高、帧率和时长。</li>
+            <li data-box="1399 497 405 135 r" data-label="选择清晰度">本例从 720p 升到 1080p。按交付要求和界面可选项选择 1080p、2K 或 4K。独立超分保留原画幅和帧率。</li>
+            <li data-box="1399 645 613 243 b" data-label="看报价再提交" data-arrow="732 338 776 411 714 443">确认预计积分后点「确认并开始超分」。完成后比较原片和成片的雨丝、衣料和灯边缘，检查是否有重影，再下载 MP4。</li>
+            <li data-box="1841 1204 165 84 l" data-label="查原任务">刷新「超分记录」查看状态，离开再回来也先找原记录。待确认表示还需核对，待对账请等待核验。</li>
+          </ol>
+        </figure>
+        <p>镜头内开启插帧时，核对目标帧率与预计积分，尤其检查快速移动和硬切处。原片已经完成、增强失败时，查看是否可<a href="#failed">只重试失败步骤或采用原片</a>。支持样片的模型可先试 480p，样片和升级成片分别计费。</p>
+
+        <h3 id="image">2.2 图片生成 · 定下服装与灯光</h3>
+        <p>在<a href="/ai-tools/image-generation" target="_blank" rel="noopener">图片生成</a>里先做一张定稿图。要给剧组复用时，先选目标项目。需要沿用人物外观时改选「单图参考」，需要分别给出人物、背景时选「多图参考」并写清各自用途。</p>
+        <figure>
+          <a class="screen" href="sop/image.webp" aria-label="放大查看为雨巷项目准备一张旅人背影参考图">
+            <img src="sop/image.webp" alt="为雨巷项目准备一张旅人背影参考图" width="2160" height="1350" loading="lazy">
+          </a>
+          <figcaption>为雨巷项目准备一张旅人背影参考图<span>点标注看细节</span></figcaption>
+          <ol class="steps">
+            <li data-box="103 294 1193 132 t" data-label="先选项目">核对「计费归属项目」，再确认新素材要进入哪个项目素材库。</li>
+            <li data-box="103 575 599 132 t" data-label="选文生图">本例从文字起稿。使用参考图时先选模式，再选图或上传。</li>
+            <li data-box="100 918 1193 259 r" data-label="写构图和光线" data-arrow="480 359 538 324 545 229">先确定人物占位与服装，再写光向、景别、环境和需要避免的元素。</li>
+            <li data-box="1374 294 686 305 b" data-label="核对模型">查看模型、参考数量和就绪提示。提交后在「最近生成」找回结果，放大检查皮包、手部和光线。</li>
+          </ol>
+        </figure>
+        <div class="script">
+          <div><strong>定稿图 · 服装、构图和光位</strong><button data-copy="image-copy" hidden>复制提示词</button></div>
+          <p id="image-copy">16:9 横构图，写实雨夜片场定妆照。右侧三分之一处，一位成年旅人背对镜头，深灰及膝风衣，右手提一只磨旧的棕色皮包。左前景是虚焦的黑色摄影机，机身红灯在湿石板上形成细长倒影。巷口冷蓝逆光勾出肩线，屋檐落下细雨，人物脚下只有浅水，远处保留暗部层次。平视，35mm，低饱和，细颗粒。画面只出现一位旅人，包带完整，避免正脸、招牌文字、夸张霓虹与水印。</p>
+        </div>
+        <h3 id="video">2.3 视频生成 · 只出一条独立片段</h3>
+        <p>在<a href="/ai-tools/video-generation" target="_blank" rel="noopener">视频生成</a>里直接做单条素材。已有开场图就选图生视频，首帧与结束构图都确定时选首尾帧。需要同时控制人物、动作或声音时，看模型是否支持多参考。</p>
+        <figure>
+          <a class="screen" href="sop/video.webp" aria-label="放大查看独立文生视频，使用第二镜的低机位提示词">
+            <img src="sop/video.webp" alt="独立文生视频，使用第二镜的低机位提示词" width="2160" height="1350" loading="lazy">
+          </a>
+          <figcaption>独立文生视频，使用第二镜的低机位提示词<span>点标注看细节</span></figcaption>
+          <ol class="steps">
+            <li data-box="103 300 599 130 t" data-label="选生成方式">文生视频只使用文字。换模式后，检查局部提示和可选素材，灰色选项表示当前模型不支持。</li>
+            <li data-box="103 645 1193 362 b" data-label="描述动作">填入<a href="#episode-shot">第二镜提示词</a>。需要参考时，在素材区选择，并用 @ 或拖入卡片建立实际引用。</li>
+            <li data-box="1396 305 640 680 b" data-label="匹配五秒参数">核对模型、5 秒、720p、16:9、超分和插帧。提示词写了时间，仍要在参数中选相同时长。</li>
+            <li data-box="1928 113 162 86 l" data-label="查生成记录">确认预计积分后点「生成视频」。离开页面再回来时，先查右上角「生成记录」，避免重复提交。</li>
+          </ol>
+        </figure>
+
+        <h3 id="analysis">2.4 剧本分析与流式分析</h3>
+        <p>手上有正文时，进<a href="/ai-tools/script-analysis" target="_blank" rel="noopener">剧本分析</a>。把题材、成片限制和交付要求放在「项目资料」，对白、动作和场次放在「剧本资料」。下图右侧是虚构的拆镜结果，供对照字段。</p>
+        <figure>
+          <a class="screen" href="sop/analysis.webp" aria-label="放大查看同一集的拆镜要求、剧本正文和分析结果">
+            <img src="sop/analysis.webp" alt="同一集的拆镜要求、剧本正文和分析结果" width="2160" height="1785" loading="lazy">
+          </a>
+          <figcaption>同一集的拆镜要求、剧本正文和分析结果<span>点标注看细节</span></figcaption>
+          <ol class="steps">
+            <li data-box="65 392 497 124 r" data-label="选计费项目">写清运行标题，选择本次归属项目、语言和模型。有多版剧本时，把集号、版次写进标题。</li>
+            <li data-box="65 780 497 176 r" data-label="写拆镜要求">说明期望的拆分方式、每镜时长和必须保持一致的内容。</li>
+            <li data-box="65 959 497 570 r" data-label="放正文并分析" data-arrow="211 502 303 590 408 453">粘贴<a href="#sample">练习剧本</a>，核对末尾无缺行，点「开始分析」。完成后从运行历史打开对应记录。</li>
+            <li data-box="1107 956 967 319 t" data-label="核对镜头建议">看两镜时长相加是否为 10 秒、皮包是否换手。确认后可复制、下载结果，或用「导入短剧项目」并核对实际导入的项目。</li>
+          </ol>
+        </figure>
+        <div class="script">
+          <div><strong>项目资料 · 交给分镜师的拆解要求</strong><button data-copy="brief-copy" hidden>复制要求</button></div>
+          <p id="brief-copy">写实悬疑短剧，16:9 横屏，第一集 10 秒。拆成两镜，分别列出景别、人物动作、机位、秒数、声音与衔接点。检查红蓝灯位、衣着和提包左右手，标出需要补拍的素材。保留原剧情，不加对白。</p>
+        </div>
+        <p><a href="/ai-tools/script-analysis-stream" target="_blank" rel="noopener">剧本分析（流式）</a>适合边输出边查看。可粘贴文本或用「导入 TXT」载入不超过 2 MB 的单个文件。确认正文后点「开始流式分析」。断线后，点「运行历史」旁的「刷新」查已有输出，再决定下一步。</p>
+        <figure>
+          <a class="screen" href="sop/stream.webp" aria-label="放大查看流式分析中断后，从运行历史继续查看">
+            <img src="sop/stream.webp" alt="流式分析中断后，从运行历史继续查看" width="2160" height="1785" loading="lazy">
+          </a>
+          <figcaption>流式分析中断后，从运行历史继续查看<span>点标注看细节</span></figcaption>
+          <ol class="steps">
+            <li data-box="62 788 500 648 r" data-label="填资料和剧本">把拆镜要求和正文分开填写。确认本次计费归属项目，再核对文件最后一句有没有导入。</li>
+            <li data-box="65 1542 497 84 b" data-label="开始流式分析" data-arrow="211 585 400 459 372 154">首次提交点一次即可。如果中途断线，直接查下一步的记录。</li>
+            <li data-box="632 275 408 130 b" data-label="找原记录">点运行历史右上角「刷新」，按标题和时间选回原记录，查看当前状态。</li>
+            <li data-box="1110 351 983 486 b" data-label="检查结尾">本例最后一项是衔接点。检查两镜是否齐全、左右手和灯位是否一致，再决定复制、下载或导入。</li>
+          </ol>
+        </figure>
+
+        <h3 id="writing">2.5 剧本创作 · 从创意写到分集</h3>
+        <p>只有故事梗概时，选<a href="/ai-tools/script-writing" target="_blank" rel="noopener">剧本创作</a>。先写主角和冲突，再限定集数、每集镜头数、场景和结尾。已有正文可直接去<a href="#script">保存当前集</a>。</p>
+        <figure>
+          <a class="screen" href="sop/writing.webp" aria-label="放大查看创意扩写成三集大纲，核对每一集的悬念">
+            <img src="sop/writing.webp" alt="创意扩写成三集大纲，核对每一集的悬念" width="2160" height="1785" loading="lazy">
+          </a>
+          <figcaption>创意扩写成三集大纲，核对每一集的悬念<span>点标注看细节</span></figcaption>
+          <ol class="steps">
+            <li data-box="59 278 513 246 r" data-label="标题和归属">标题填“雨巷开机 · 三集大纲”，核对归属、语言和可用模型。</li>
+            <li data-box="59 778 510 356 r" data-label="交代冲突">在「创意／故事梗概」写清人物、事件、结局与制作限制。</li>
+            <li data-box="59 1137 510 319 r" data-label="确认集数" data-arrow="216 516 370 536 407 406">题材填“写实悬疑”，集数填 3。点「生成剧本」前核对表单与梗概中的集数。</li>
+            <li data-box="1110 521 964 664 b" data-label="逐集审稿">选择历史记录，对照分集检查伏笔和人物动机，确认无误再导入。要复用到已有分集时，复制所需正文到该集并保存。</li>
+          </ol>
+        </figure>
+        <div class="script">
+          <div><strong>创意梗概 · 三集悬疑短剧</strong><button data-copy="writing-copy" hidden>复制梗概</button></div>
+          <p id="writing-copy">写一部三集写实悬疑短剧《雨巷开机》。成年旅人每晚在同一条旧巷经过一台无人看守的摄影机。第一集以开机红灯和巷口背影建立疑问。第二集让监视器提前映出旅人的下一步。第三集揭示这是一段被反复播放的告别录像。第一集 10 秒，两镜各 5 秒，无对白，靠雨声连戏。其余每集最多 3 个镜头，单一场景，每镜只写一个主要动作。逐集给出场次、景别、动作、声音、时长和结尾悬念。保持灰风衣、右手棕皮包和冷蓝巷口的位置一致。</p>
+        </div>
+
+        <h3 id="reverse">2.6 反推提示词 · 从画面提取拍法</h3>
+        <p>从<a href="/ai-tools/reverse-prompt" target="_blank" rel="noopener">反推提示词</a>选择项目和语言。选择一张已获授权的参考图或视频，点「开始反推」。视频分析取首、中、尾帧，短暂闪过的动作可能被遗漏。需要精确还原动作时，主动补写发生时间与运动方向。</p>
+        <figure>
+          <a class="screen" href="sop/reverse.webp" aria-label="放大查看从一张参考图提取可以复用的拍摄描述">
+            <img src="sop/reverse.webp" alt="从一张参考图提取可以复用的拍摄描述" width="2160" height="1650" loading="lazy">
+          </a>
+          <figcaption>从一张参考图提取可以复用的拍摄描述<span>点标注看细节</span></figcaption>
+          <ol class="steps">
+            <li data-box="65 1010 170 192 r" data-label="勾选参考图">本例从项目素材库选「雨夜片场」。确认角标已勾选。用本地文件时切到「本地上传」。</li>
+            <li data-box="65 1288 497 84 b" data-label="开始反推" data-arrow="211 492 353 411 408 272">检查项目、语言和模型后提交。在运行历史按标题找回本次结果。</li>
+            <li data-box="1107 613 988 154 b" data-label="提取可复用词">在结果里找「可复用提示词」。例如保留低机位、冷蓝侧光和地面红色反光，再补写本镜需要的动作。</li>
+          </ol>
+        </figure>
+        <p>从「成果舞台」复制结果，保留景别、色温、构图等可复用信息。把原片特有的人名、店名、标志和对白替换成自己项目的设定，再去<a href="#image">图片生成</a>核对效果。</p>
+
+        <h3 id="relay">2.7 中转图片与素材理解</h3>
+        <p>进入<a href="/ai-tools/relay-models" target="_blank" rel="noopener">中转图片与素材理解</a>，先选计费项目和已上架的模型。GPT Image 可按文字生成，Vega 图片可配参考图。做场记核对时选素材理解模型。</p>
+        <figure>
+          <a class="screen" href="sop/relay.webp" aria-label="放大查看用素材理解检查两镜的连续性">
+            <img src="sop/relay.webp" alt="用素材理解检查两镜的连续性" width="2160" height="1650" loading="lazy">
+          </a>
+          <figcaption>用素材理解检查两镜的连续性<span>点标注看细节</span></figcaption>
+          <ol class="steps">
+            <li data-box="86 351 805 270 r" data-label="选理解模型">确认模型下方显示素材理解的输入范围。不同模型可用的输入格式与大小不同。</li>
+            <li data-box="86 680 805 316 r" data-label="写检查要求">写清核对维度、依据和输出格式，再粘贴场记。按需附上已脱敏的图片、视频、音频或文件。</li>
+            <li data-box="86 1150 805 259 r" data-label="核对附件" data-arrow="337 435 553 405 520 246">核对附件、回答长度和预计冻结积分。提交后在「当前结果」刷新，或从「历史记录」复查。</li>
+          </ol>
+        </figure>
+        <div class="script">
+          <div><strong>理解要求 · 粘贴后附上两镜场记</strong><button data-copy="relay-copy" hidden>复制要求</button></div>
+          <p id="relay-copy">阅读下面两镜的文字场记，按人物、光线、持物、声音四栏检查连续性。只列出能从文本确认的差异，对无法判断的项写“待审片”，并给出只修改第二镜的建议。</p>
+        </div>
+
+        <h3 id="audio">2.8 音频生成 · 给切点留出声音</h3>
+        <p>账号和环境已开放时，进入<a href="/ai-tools/audio-generation" target="_blank" rel="noopener">音频生成</a>。描述声音来源、远近、起止秒数和不要出现的声音。写对白时补上说话人的语气、停顿和完整台词。</p>
+        <figure>
+          <a class="screen" href="sop/audio.webp" aria-label="放大查看两镜共用十秒雨声，开机与脚步分时进入">
+            <img src="sop/audio.webp" alt="两镜共用十秒雨声，开机与脚步分时进入" width="2160" height="1350" loading="lazy">
+          </a>
+          <figcaption>两镜共用十秒雨声，开机与脚步分时进入<span>点标注看细节</span></figcaption>
+          <ol class="steps">
+            <li data-box="273 284 788 286 t" data-label="写声音时间线">在「声音描述」填写节奏。可先点「填入示例」再改写，保留自己已写好的版本。</li>
+            <li data-box="275 602 167 86 r" data-label="确认后生成" data-arrow="300 233 358 245 408 201">提交前核对文字和计费提示。点击一次「生成音频」，等待生成记录更新。</li>
+            <li data-box="1131 235 775 678 b" data-label="试听并下载">在「音频试听」确认开机声和脚步是否踩准切点，下载后按需导入素材库。断线先查下面的「刷新记录」。</li>
+          </ol>
+        </figure>
+        <div class="script">
+          <div><strong>声音描述 · 开机声与远去的脚步</strong><button data-copy="audio-copy" hidden>复制声音描述</button></div>
+          <p id="audio-copy">雨夜旧巷，10 秒连续环境声。细雨落在雨棚上，远处只有轻微风声。第 2 秒近处有一声很轻的摄影机开机声。第 5 秒后加入三步由近及远的皮鞋踏水声，最后半秒只留雨声。无对白，无音乐，无雷声，避免突兀的音量变化。</p>
+        </div>
+
+        <h3 id="localize">2.9 视频本地化 · 擦字幕和翻译配音</h3>
+        <p>在<a href="/ai-tools/video-localization" target="_blank" rel="noopener">视频本地化</a>选择项目视频或上传本地视频。画面已有硬字幕时，先按需要做「擦除原字幕」。检查残影，选处理后的版本再做「翻译配音」。每个阶段分别报价和提交。</p>
+        <figure>
+          <a class="screen" href="sop/localize.webp" aria-label="放大查看给有对白的第二集制作英语版本">
+            <img src="sop/localize.webp" alt="给有对白的第二集制作英语版本" width="2160" height="1650" loading="lazy">
+          </a>
+          <figcaption>给有对白的第二集制作英语版本<span>点标注看细节</span></figcaption>
+          <ol class="steps">
+            <li data-box="124 597 729 265 r" data-label="选有声视频">核对项目、文件名、时长和音轨。示例选带对白的第二集，第一集只有环境声，可跳过配音。</li>
+            <li data-box="124 940 729 286 r" data-label="选阶段和语言">选择「翻译配音」和英语。根据页面提示检查时长、帧率和音轨是否符合要求。</li>
+            <li data-box="124 1234 729 265 r" data-label="只提交本阶段" data-arrow="321 533 542 484 539 270">核对本阶段预估再确认。到右侧「处理进度与成片」预览，检查口型、字幕与断句，结果也会保存到项目素材库。</li>
+          </ol>
+        </figure>
+      </section>
+
+      <section>
+        <h2 id="project-work">3 项目管理、协作与交付</h2>
+        <h3 id="episodes-import">3.1 新增分集、批量导入和一键制作</h3>
+        <p>在「项目详情 → 分集」点「新增一集」可添加单集。导入前先核对项目和已有集号，避免与在做的分集混淆。</p>
+        <dl class="routes">
+          <dt>已有多集 TXT</dt><dd>点「批量导入剧集」选择文件。标题形如“第1集 开机”时，章节正则可填 <code>^\s*(第\d+集[^\n]*)</code>，每集章节数填 1。点「确认导入配置」，在「预览确认」核对集数、首尾标题和分段，再导入。</dd>
+          <dt>手上只有小说</dt><dd>从「剧本管理」点「导入小说」，粘贴文本或上传 TXT，设置最多导入集数。AI 识别和改编可能计费。完成后检查人物名、对白、场次和每集结尾。</dd>
+          <dt>批量制作</dt><dd>在「一键全流程」点「展开配置」，检查分镜语言和画风。先区分「生成文本框架」与「一键成片带图片视频」。后者会发起多步生成，先用一集核对费用和效果。暂停后先看当前步骤及已有任务，避免重复开跑。</dd>
+        </dl>
+
+        <h3 id="resources">3.2 角色、场景、道具与媒体</h3>
+        <p>固定角色用“旅人 · 深灰风衣”，场景用“旧巷 · 雨夜”，道具用“旧棕色皮包”。在「制作资源」或「统一资源」按类型添加，填入名称、特征，上传授权图片或按需生成。已有定稿可从素材库导入。保存后检查缩略图和名称，再去分镜引用。</p>
+        <p>跨项目复用时，从工作台「素材」找角色、场景或道具库。普通图片、视频和音频在<a href="#library">媒体素材库</a>管理。打开素材预览可编辑标签，用逗号分隔。看「版本与来源」核对原图和派生素材，先确认引用范围再归档。</p>
+
+        <h3 id="members">3.3 共同编辑、分配负责人和交接</h3>
+        <p>负责人在「项目详情 → 成员与设置」启用共同编辑。分镜师需要编辑权限，审片人通常只需只读权限。截图中的名称均为虚构。</p>
+        <figure>
+          <a class="screen" href="sop/members.webp" aria-label="放大查看负责人为审片人选择只读权限">
+            <img src="sop/members.webp" alt="负责人为审片人选择只读权限" width="2160" height="1350" loading="lazy">
+          </a>
+          <figcaption>负责人为审片人选择只读权限<span>点标注看细节</span></figcaption>
+          <ol class="steps">
+            <li data-box="567 278 154 89 r" data-label="成员与设置" data-arrow="258 138 346 180 483 218">先核对项目名、画面比例、风格和故事梗概。项目设置修改后自动保存。</li>
+            <li data-box="1318 554 745 92 t" data-label="核对用户名和权限">输入准确用户名，选「只读成员」或「编辑成员」，再点「添加成员」。编辑成员可共同修改全部分集和制作资源，AI 生成使用发起人的额度。</li>
+            <li data-box="1301 770 764 113 b" data-label="确认成员角色">在成员列表核对权限。回到「分集」用「分配负责人」安排分工。分配负责人不会把其他编辑成员限制在某一集。</li>
+          </ol>
+        </figure>
+        <p>交接时等「正在保存」结束，标明项目名、集号、镜号和采用版本。看到「连接已断开」时保留页面，在「恢复草稿」备份未确认内容，重连后核对再保存。<a href="#draft">出现版本冲突时先比较</a>。关闭协作后仅负责人可以访问，已有成员名单保留。</p>
+
+        <h3 id="viral">3.4 投流素材 · 把多集剪成短版</h3>
+        <p>在项目详情打开「投流素材」。准备有权使用、带内嵌字幕的剧集视频。可从「制作资源 → 媒体」上传，或从已归档的成片中选取。没有内嵌字幕时，高光识别可能失效。</p>
+        <figure>
+          <a class="screen" href="sop/viral.webp" aria-label="放大查看按三集原顺序，准备两条 10 至 20 秒的投流片段">
+            <img src="sop/viral.webp" alt="按三集原顺序，准备两条 10 至 20 秒的投流片段" width="2160" height="1530" loading="lazy">
+          </a>
+          <figcaption>按三集原顺序，准备两条 10 至 20 秒的投流片段<span>点标注看细节</span></figcaption>
+          <ol class="steps">
+            <li data-box="92 554 869 286 r" data-label="按剧情排集">勾选素材，检查右侧剪辑顺序。列表首项按第一集处理，可用上下箭头调整。</li>
+            <li data-box="92 845 869 284 r" data-label="选策略和时长">连贯剧情选顺剪，突出高光选跳剪。本例目标 2 条，每条 10–20 秒，画幅跟随输入。可按需启用「精彩前置」。</li>
+            <li data-box="92 1129 869 270 r" data-label="确认冻结上限" data-arrow="357 508 653 505 597 220">核对输入时长和输出预留，确认费用再提交。到「任务与成片」看镜头评级和片段，审核后下载或「保存为素材」。实际产出可能少于目标条数。</li>
+          </ol>
+        </figure>
+
+        <h3 id="account">3.5 账户、积分和账单</h3>
+        <p>点余额进入<a href="/account" target="_blank" rel="noopener">账户中心</a>。先看「概览」的可用与冻结积分，「可用模型」查当前权限。显示企业共享额度时向企业管理员核对。显示 GPT 积分时，另看本月额度与明细。</p>
+        <p>在「账单记录」按日期查消费明细，再与生成记录和资金流水核对。充值后先刷新订单，待确认或待对账时请勿重复支付。账号资料、找回密码邮箱及密码在「账户安全」维护。</p>
+        <figure>
+          <a class="screen" href="sop/billing.webp" aria-label="放大查看核对两条试镜和一张参考图的实际积分（演示账单）">
+            <img src="sop/billing.webp" alt="核对两条试镜和一张参考图的实际积分（演示账单）" width="2160" height="1350" loading="lazy">
+          </a>
+          <figcaption>核对两条试镜和一张参考图的实际积分（演示账单）<span>点标注看细节</span></figcaption>
+          <ol class="steps">
+            <li data-box="216 329 127 76 t" data-label="打开账单" data-arrow="116 152 134 183 172 195">点「账单记录」，在右侧切到「消费明细」。要查冻结、释放及充值，切到「资金流水」。</li>
+            <li data-box="351 535 1274 68 t" data-label="选日期范围">用开始和结束日期缩小范围，再按时间、项目和模型逐行比对。查不到时，先清除筛选并确认消费账号。</li>
+            <li data-box="1804 616 311 219 b" data-label="核对实际积分">本例两次视频各 10 积分，一次图片 1 积分，合计 21 积分。实际消费看自己账单里的「已结算」记录。</li>
+          </ol>
+        </figure>
+
+        <h3 id="admin">3.6 管理员入口与异常核查</h3>
+        <p>以下是管理账号的查询入口。普通创作者遇到权限、余额或任务问题时，先按<a href="#support">反馈清单</a>整理信息。</p>
+        <dl class="routes">
+          <dt><a href="/admin" target="_blank" rel="noopener">运营工作台</a></dt><dd>先看任务状态和生产漏斗。排查账号问题时，从「用户与余额」或「客户账户」核对额度和归属。用户反馈充值未到账时，先对照「充值订单」和「资金流水」，再查「审计」。</dd>
+          <dt>项目或素材找不到</dt><dd>先查项目分组、成员权限和归档状态，再查「回收站」。素材引用异常时，先记下项目和素材编号，确认原引用和目标文件后再评估「素材重绑」的影响。</dd>
+          <dt><a href="/ai-config" target="_blank" rel="noopener">AI 配置</a></dt><dd>模型列表为空时，核对项目组的模型绑定、启用状态和「价目表」。音频或本地化入口不可用时，检查对应能力是否开放。反馈中不要附带密钥。</dd>
+          <dt><a href="/admin/ownership" target="_blank" rel="noopener">客户与项目</a></dt><dd>区分外部客户和内部团队，用项目名核对归属和成员，确认项目由哪一方承担用量。归属有疑问时，先与负责人核对。</dd>
+          <dt><a href="/admin/costs" target="_blank" rel="noopener">消耗与成本</a></dt><dd>按同一时间范围对照「模型用量」和「消耗明细」。打开「调用依据」，核对模型、用量、价格日期。查客户月报时确认月份和已保存版本，区分成本估算、冻结与实际结算。</dd>
+          <dt><a href="/admin/operations" target="_blank" rel="noopener">运营告警与报表</a></dt><dd>按告警时间回查相关任务，核对告警阈值与运营日报。遇到集中失败时，先排查共同的模型或处理阶段。</dd>
+        </dl>
+      </section>
+
+      <section>
+        <h2 id="start-here">4 新手准备</h2>
         <p>瑞池传媒短剧平台把剧本、角色、素材、分镜和成片放在同一个项目里。编剧写分集，导演安排镜头，制作人员逐镜出片。一个人也能按这个顺序完成整集。</p>
 
-        <h3 id="workspace">1.1 从哪个入口开始</h3>
+        <h3 id="workspace">4.1 从哪个入口开始</h3>
         <dl class="routes">
           <dt><a href="/" target="_blank" rel="noopener">项目</a></dt>
           <dd>做连续短剧时选这里。每个项目可以有多集，每集单独保存剧本、排列镜头、合成视频。项目详情里还能查看成果和成员权限。</dd>
@@ -65,7 +420,7 @@
           <dd>单独做剧本分析、剧本创作、图片或视频生成、反推提示词和视频超分等任务。可用功能取决于账号权限。</dd>
         </dl>
 
-        <h3 id="prepare">1.2 开工前准备</h3>
+        <h3 id="prepare">4.2 开工前准备</h3>
         <ul>
           <li><strong>账号和权限</strong>　准备平台账号。加入别人的项目时，先让负责人在「成员与设置」确认你有编辑权限。只读成员可查看内容。</li>
           <li><strong>剧本和素材</strong>　准备一段正文和有权使用的参考图。真人素材需取得授权，并按界面要求完成声明和认证。</li>
@@ -75,8 +430,8 @@
       </section>
 
       <section>
-        <h2 id="effects">2 效果说明</h2>
-        <h3 id="example">2.1 两个镜头如何接成一场戏</h3>
+        <h2 id="effects">5 成片示例与验收标准</h2>
+        <h3 id="example">5.1 两个镜头如何接成一场戏</h3>
         <p>本例用横屏 16:9，先拍摄影机，再切到它拍下的雨巷。两镜各计划 5 秒，目标是约 10 秒的开场。下面用平台自带的片场图示意景别与构图，实际生成结果会随模型、素材和提示词变化。</p>
         <div class="frames">
           <figure><div class="first-frame" role="img" aria-label="红光下的摄影机和监视器"></div>
@@ -88,7 +443,7 @@
             <p>切到全景，跟着旅人往巷子深处走。保留上一镜的红光，让切换更自然。</p>
           </figure>
         </div>
-        <h3 id="quality">2.2 每一步应得到什么</h3>
+        <h3 id="quality">5.2 每一步应得到什么</h3>
         <dl class="routes">
           <dt>剧本</dt><dd>打开第 1 集「开机」能读到两段动作。梗概说明故事，正文交代镜头里实际要发生的事。</dd>
           <dt>素材与分镜</dt><dd>项目素材中有「雨夜片场」，镜头列表按「摄影机亮起」「旅人入巷」排列。两镜画幅一致，分别写有动作和运镜要求。</dd>
@@ -98,97 +453,97 @@
       </section>
 
       <section>
-        <h2 id="lesson">3 跟做教程</h2>
+        <h2 id="lesson">6 跟做教程 · 雨巷开机</h2>
         <p>用新项目跟练，避免改到正在制作的剧集。截图来自平台实际界面，项目、余额、预估积分和视频状态均为演示数据。以你页面上的模型、费用和任务结果为准。</p>
         <div class="script">
-          <div><strong>练习剧本 · 开机</strong><button id="copy" hidden>复制剧本</button></div>
-          <p id="sample">夜，雨巷。<br><br>镜头一　特写，摄影机的监视器亮起，红色灯光掠过镜头。保持机位稳定。<br><br>镜头二　全景，旅人提着手提包沿湿漉漉的小巷走远。镜头缓慢跟进，地面映出红蓝灯光。</p>
+          <div><strong>练习剧本 · 开机</strong><button id="copy" data-copy="sample" hidden>复制剧本</button></div>
+          <p id="sample">第一集《开机》｜外景 · 旧巷 · 夜 · 小雨<br>人物：旅人，成年，深灰风衣，右手提旧棕色皮包。<br>镜头一【0–5 秒｜特写】黑色摄影机停在雨棚下。两秒后红灯亮起，监视器由黑转亮，映出蓝色巷口的背影。焦点从红灯移到屏幕。音效：开机轻响，雨声不断。<br>镜头二【5–10 秒｜全景】切到同一个巷口。旅人背对镜头，提包沿湿石板走远。镜头低位缓跟，鞋尖划开水里的红色倒影。最后半秒停在蓝灯下。无对白，雨声跨镜延续。</p>
           <a href="/images/login-cinematic-stage.png" download="雨夜片场.png">下载练习参考图「雨夜片场」</a>
         </div>
-        <p class="hint">点截图看大图，点文字旁的序号直接放大对应位置。手机上可滑动查看，目录里可以搜按钮名称或错误提示。</p>
+        <p class="hint">点截图看大图，点彩色标注或步骤旁的序号放大对应位置。手机上可滑动查看，目录里可以搜按钮名称或错误提示。</p>
 
-        <h3 id="start">3.1 登录与建项</h3>
-        <h4 id="login">3.1.1 登录平台</h4>
+        <h3 id="start">6.1 登录与建项</h3>
+        <h4 id="login">6.1.1 登录平台</h4>
         <p>打开<a href="/login" target="_blank" rel="noopener">登录页</a>。如果已经进入项目工作台，直接看下一步。</p>
         <figure>
           <a class="screen" href="sop/login.webp" aria-label="放大查看登录页的账号表单">
             <img src="sop/login.webp" alt="登录页的账号表单" width="2160" height="1350" loading="lazy">
           </a>
-          <figcaption>登录页的账号表单<span>点击看大图</span></figcaption>
+          <figcaption>登录页的账号表单<span>点标注看细节</span></figcaption>
           <ol class="steps">
-            <li data-box="1393 413 637 102 l">选「登录」。还没有账号时，按团队安排使用「注册」或联系管理员。</li>
-            <li data-box="1393 573 637 255 l">输入用户名和密码。使用临时密码时，按提示设置自己的密码后重新登录。</li>
-            <li data-box="1393 845 637 108 l">点「进入创作现场」，看到「项目工作台」即可。忘记密码时用下方的「忘记密码？」。</li>
+            <li data-box="1393 413 637 102 l" data-label="选登录">选「登录」。还没有账号时，按团队安排使用「注册」或联系管理员。</li>
+            <li data-box="1393 573 637 255 l" data-label="填账号密码">输入用户名和密码。使用临时密码时，按提示设置自己的密码后重新登录。</li>
+            <li data-box="1393 845 637 108 l" data-label="进入工作台">点「进入创作现场」，看到「项目工作台」即可。忘记密码时用下方的「忘记密码？」。</li>
           </ol>
         </figure>
 
-        <h4 id="project">3.1.2 新建短剧</h4>
+        <h4 id="project">6.1.2 新建短剧</h4>
         <figure>
           <a class="screen" href="sop/home.webp" aria-label="放大查看项目工作台与新建入口">
             <img src="sop/home.webp" alt="项目工作台与新建入口" width="2160" height="1103" loading="lazy">
           </a>
-          <figcaption>项目工作台与新建入口<span>点击看大图</span></figcaption>
+          <figcaption>项目工作台与新建入口<span>点标注看细节</span></figcaption>
           <ol class="steps">
-            <li data-box="811 17 66 66 l">在顶部选「项目」。如果要继续已有项目，点右上方「全部记录」，按标题查找。</li>
-            <li data-box="94 654 241 94 r">点「新建短剧」，打开新建项目窗口。</li>
+            <li data-box="811 17 66 66 l" data-label="进入项目" data-arrow="313 35 317 201 132 260">在顶部选「项目」。如果要继续已有项目，点右上方「全部记录」，按标题查找。</li>
+            <li data-box="94 654 241 94 b" data-label="新建短剧">点「新建短剧」，打开新建项目窗口。</li>
           </ol>
         </figure>
         <figure>
           <a class="screen" href="sop/new.webp" aria-label="放大查看项目标题、画面比例与确认按钮">
-            <img src="sop/new.webp" alt="项目标题、画面比例与确认按钮" width="990" height="930" loading="lazy">
+            <img src="sop/new.webp" alt="项目标题、画面比例与确认按钮" width="2160" height="1350" loading="lazy">
           </a>
-          <figcaption>项目标题、画面比例与确认按钮<span>点击看大图</span></figcaption>
+          <figcaption>项目标题、画面比例与确认按钮<span>点标注看细节</span></figcaption>
           <ol class="steps">
-            <li data-box="147 239 698 85 l">标题填「雨巷开机」。描述可写“雨夜，摄影机亮起，一位提着手提包的旅人走进蓝色灯光。”</li>
-            <li data-box="147 564 698 80 l">画面比例选「16:9 横屏」。如果主要投放竖屏短视频，可改选 9:16，后续镜头都保持相同比例。</li>
-            <li data-box="730 721 114 81 l">点「确定」。顶部出现项目名并进入「剧本管理」，说明项目已建立。</li>
+            <li data-box="728 291 706 319 r" data-label="写标题和梗概">标题填「雨巷开机」。描述交代人物与悬念。已有剧本时也可以直接填写简短梗概。</li>
+            <li data-box="728 655 706 85 l" data-label="定画幅" data-arrow="534 260 575 274 533 311">画面比例选「16:9 横屏」。如果主要投放竖屏短视频，可改选 9:16，后续镜头都保持相同比例。</li>
+            <li data-box="1314 813 119 93 r" data-label="确认建项">点「确定」。顶部出现项目名并进入「剧本管理」，说明项目已建立。</li>
           </ol>
         </figure>
 
-        <h3 id="prepare-episode">3.2 剧本与资源</h3>
-        <h4 id="script">3.2.1 保存第一集</h4>
+        <h3 id="prepare-episode">6.2 剧本与资源</h3>
+        <h4 id="script">6.2.1 保存第一集</h4>
         <figure>
           <a class="screen" href="sop/script.webp" aria-label="放大查看「创作剧本」里的正文编辑区">
-            <img src="sop/script.webp" alt="「创作剧本」里的正文编辑区" width="2160" height="1064" loading="lazy">
+            <img src="sop/script.webp" alt="「创作剧本」里的正文编辑区" width="2160" height="1350" loading="lazy">
           </a>
-          <figcaption>「创作剧本」里的正文编辑区<span>点击看大图</span></figcaption>
+          <figcaption>「创作剧本」里的正文编辑区<span>点标注看细节</span></figcaption>
           <ol class="steps">
-            <li data-box="919 263 1158 385 l">在「创作剧本」下，集标题填「开机」，把<a href="#lesson">练习剧本</a>粘到「剧本」大框里。左侧「故事生成」填梗概，已有正文可跳过生成。</li>
-            <li data-box="919 654 188 86 l">点「保存当前集」，等待保存成功。顶部应能选到「开机」。若有草稿冲突，先<a href="#draft">对比两个版本</a>。</li>
-            <li data-box="1833 809 258 86 l">点「进入统一资源管理」。也可以用顶部的制作阶段下拉框切换。</li>
+            <li data-box="919 258 1158 390 t" data-label="标题和正文">在「创作剧本」下，集标题填「开机」，把<a href="#lesson">练习剧本</a>粘到「剧本」大框里。左侧「故事生成」填梗概，已有正文可跳过生成。</li>
+            <li data-box="915 653 193 86 r" data-label="保存本集" data-arrow="420 275 488 335 672 319">点「保存当前集」，等待保存成功。顶部应能选到「开机」。若有草稿冲突，先<a href="#draft">对比两个版本</a>。</li>
+            <li data-box="1833 809 258 86 b" data-label="去统一资源">点「进入统一资源管理」。也可以用顶部的制作阶段下拉框切换。</li>
           </ol>
         </figure>
         <p class="note">想让 AI 辅助拆解时，「生成文本框架」会提取角色、场景、道具并生成分镜文本。「一键成片带图片视频」还会启动图片和视频生成。两者都可能消耗积分，本次跟练用手动分镜。</p>
 
-        <h4 id="assets">3.2.2 准备项目素材</h4>
+        <h4 id="assets">6.2.2 准备项目素材</h4>
         <figure>
           <a class="screen" href="sop/resources.webp" aria-label="放大查看统一资源里的项目素材">
             <img src="sop/resources.webp" alt="统一资源里的项目素材" width="2160" height="1041" loading="lazy">
           </a>
-          <figcaption>统一资源里的项目素材<span>点击看大图</span></figcaption>
+          <figcaption>统一资源里的项目素材<span>点标注看细节</span></figcaption>
           <ol class="steps">
-            <li data-box="1844 141 235 89 l">点「上传媒体素材」，选择刚下载的「雨夜片场.png」。上传完成后再切换页面。</li>
-            <li data-box="510 230 219 83 r">选「项目素材」，确认能看到雨巷缩略图。文件名不同可用卡片下的「重命名」改为「雨夜片场」。</li>
-            <li data-box="1880 897 210 86 l">点「进入分镜管理」。如果有固定角色、场景或道具，可先在对应分类手动添加，或从项目选择已有资源。</li>
+            <li data-box="1844 141 235 89 l" data-label="上传媒体">点「上传媒体素材」，选择刚下载的「雨夜片场.png」。上传完成后再切换页面。</li>
+            <li data-box="510 230 219 83 r" data-label="核对素材" data-arrow="242 117 347 312 683 345">选「项目素材」，确认能看到雨巷缩略图。文件名不同可用卡片下的「重命名」改为「雨夜片场」。</li>
+            <li data-box="1880 897 210 86 t" data-label="去分镜管理">点「进入分镜管理」。如果有固定角色、场景或道具，可先在对应分类手动添加，或从项目选择已有资源。</li>
           </ol>
         </figure>
         <p>同一人物跨镜出现时，尽量复用同一张已确认的参考图。更换服装或场景时单独命名，例如“旅人·雨衣”和“旅人·室内”，选图时更容易分清。</p>
 
-        <h3 id="shoot">3.3 分镜与视频生成</h3>
-        <h4 id="boards">3.3.1 建立两个镜头</h4>
+        <h3 id="shoot">6.3 分镜与视频生成</h3>
+        <h4 id="boards">6.3.1 建立两个镜头</h4>
         <figure>
           <a class="screen" href="sop/empty.webp" aria-label="放大查看空镜头列表的两个添加入口">
             <img src="sop/empty.webp" alt="空镜头列表的两个添加入口" width="2160" height="1350" loading="lazy">
           </a>
-          <figcaption>空镜头列表的两个添加入口<span>点击看大图</span></figcaption>
+          <figcaption>空镜头列表的两个添加入口<span>点标注看细节</span></figcaption>
           <ol class="steps">
-            <li data-box="759 712 222 86 l">点「添加第一个镜头」，用镜头卡上的铅笔图标重命名为「摄影机亮起」。</li>
-            <li data-box="1700 169 202 89 l">点「+ 尾部添加」，把第二镜命名为「旅人入巷」。检查顺序，再点第一镜。</li>
-            <li data-box="1689 1246 194 86 l">也可在空项目中设定分镜数量和每段秒数，再点「AI 生成分镜」。已经手动建好两镜就跳过，避免重新生成。</li>
+            <li data-box="759 712 222 86 b" data-label="先建第一镜" data-arrow="365 268 539 88 624 82">点「添加第一个镜头」，用镜头卡上的铅笔图标重命名为「摄影机亮起」。</li>
+            <li data-box="1700 169 202 89 b" data-label="追加第二镜">点「+ 尾部添加」，把第二镜命名为「旅人入巷」。检查顺序，再点第一镜。</li>
+            <li data-box="1689 1246 194 86 t" data-label="可选 AI 拆镜">也可在空项目中设定分镜数量和每段秒数，再点「AI 生成分镜」。已经手动建好两镜就跳过，避免重新生成。</li>
           </ol>
         </figure>
 
-        <h4 id="mobile">3.3.2 手机与电脑的操作位置</h4>
+        <h4 id="mobile">6.3.2 手机与电脑的操作位置</h4>
         <p>电脑上，右边选镜头，中间写提示词和看视频，左边放素材、调参数。手机竖屏时，在项目标题下方切换三个标签，操作前先确认当前镜头编号。</p>
         <div class="phones">
           <figure>
@@ -206,161 +561,166 @@
         </div>
         <p class="hint">手机上点图可放大。在「控制」里往下滑，能找到生成参数和本镜记录。操作区被键盘挡住时，先收起键盘。</p>
 
-        <h4 id="reference">3.3.3 给本镜加入参考图</h4>
+        <h4 id="reference">6.3.3 给本镜加入参考图</h4>
         <p>选中第一镜，在「多参考生视频」下点「从素材库加入」。手机上先切到「控制」。</p>
         <figure>
-          <a class="screen" href="sop/choose.webp" aria-label="放大查看按来源和名称找到参考图">
-            <img src="sop/choose.webp" alt="按来源和名称找到参考图" width="1260" height="795" loading="lazy">
+          <a class="screen" href="sop/choose.webp" aria-label="放大查看在本项目素材中搜索已加入的参考图">
+            <img src="sop/choose.webp" alt="在本项目素材中搜索已加入的参考图" width="2160" height="1350" loading="lazy">
           </a>
-          <figcaption>按来源和名称找到参考图<span>点击看大图</span></figcaption>
+          <figcaption>在本项目素材中搜索已加入的参考图<span>点标注看细节</span></figcaption>
           <ol class="steps">
-            <li data-box="110 204 838 79 l">来源选「本项目素材」，搜索“雨夜片场”。全局上传的图片需要切换来源。</li>
-            <li data-box="110 323 268 236 r">点一次缩略图加入本镜。看到「已加入本镜」或「已引用」就关闭窗口，重复点可能移除素材。</li>
+            <li data-box="559 340 837 81 t" data-label="选库并搜索" data-arrow="466 160 444 216 310 215">来源选「本项目素材」，搜索“雨夜片场”。全局上传的图片需要切换来源。</li>
+            <li data-box="559 462 270 238 b" data-label="加入本镜">点一次缩略图加入本镜。看到「已加入本镜」或「已引用」就关闭窗口，重复点可能移除素材。</li>
           </ol>
         </figure>
         <figure>
-          <a class="screen" href="sop/shots.webp" aria-label="放大查看把本镜素材引用到提示词">
-            <img src="sop/shots.webp" alt="把本镜素材引用到提示词" width="2160" height="1350" loading="lazy">
+          <a class="screen" href="sop/shots.webp" aria-label="放大查看把本镜素材引用到第一镜的长提示词中">
+            <img src="sop/shots.webp" alt="把本镜素材引用到第一镜的长提示词中" width="2160" height="1350" loading="lazy">
           </a>
-          <figcaption>把本镜素材引用到提示词<span>点击看大图</span></figcaption>
+          <figcaption>把本镜素材引用到第一镜的长提示词中<span>点标注看细节</span></figcaption>
           <ol class="steps">
-            <li data-box="1703 252 371 260 l">确认高亮的是「摄影机亮起」。素材与提示词跟随当前镜头，切镜后要重新核对。</li>
-            <li data-box="169 745 122 64 r">在「镜头提示词」里放好光标，点素材卡「插入此处」。电脑也可以把素材拖入编辑框。</li>
-            <li data-box="584 676 1086 111 r">看到图片引用后，写入第一镜的动作描述。第二镜同样加入参考图，换成旅人走远的动作。</li>
+            <li data-box="1706 251 367 259 l" data-label="选中第一镜">确认高亮的是「摄影机亮起」。素材与提示词跟随当前镜头，切镜后要重新核对。</li>
+            <li data-box="173 748 108 57 l" data-label="插入引用" data-arrow="110 284 159 225 218 269">在「镜头提示词」里放好光标，点素材卡「插入此处」。电脑也可以把素材拖入编辑框。</li>
+            <li data-box="599 678 1056 208 b" data-label="填动作描述">看到图片引用后，写入第一镜的动作描述。第二镜同样加入参考图，换成旅人走远的动作。<a href="#episode-shot">复制两镜的完整提示词</a>。</li>
           </ol>
         </figure>
         <p class="note">如果想指定起始画面，可改选「首尾帧生视频」。首帧必填，尾帧选填。可选模式、参考数量和文件限制以当前模型为准。</p>
 
-        <h4 id="generate">3.3.4 核对参数，先生成一镜</h4>
+        <h4 id="generate">6.3.4 核对参数，先生成一镜</h4>
         <figure>
-          <a class="screen" href="sop/params.webp" aria-label="放大查看向下滚动左栏，找到生成参数">
-            <img src="sop/params.webp" alt="向下滚动左栏，找到生成参数" width="2160" height="1350" loading="lazy">
+          <a class="screen" href="sop/params.webp" aria-label="放大查看向下滚动左栏，核对生成参数与发送数量">
+            <img src="sop/params.webp" alt="向下滚动左栏，核对生成参数与发送数量" width="2160" height="1350" loading="lazy">
           </a>
-          <figcaption>向下滚动左栏，找到生成参数<span>点击看大图</span></figcaption>
+          <figcaption>向下滚动左栏，核对生成参数与发送数量<span>点标注看细节</span></figcaption>
           <ol class="steps">
-            <li data-box="86 174 410 717 r">在「生成参数」选可用的视频模型。本例选 5 秒、720p、16:9，关闭额外超分和插帧。如果模型不支持这些值，选它支持的相近规格。</li>
-            <li data-box="91 886 399 125 r">看预计积分和底部发送素材数量。本例应发送 1 个素材。点「预览请求」检查内容，发现错误先关闭预览修改。</li>
-            <li data-box="244 1116 271 86 r">确认费用后，只点一次「生成当前镜头」。出现生成进度就等待，页面卡住先<a href="#waiting">查原任务</a>。</li>
+            <li data-box="92 205 402 697 r" data-label="设模型与时长">在「生成参数」选可用的视频模型。本例选 5 秒、720p、16:9，关闭额外超分和插帧。如果模型不支持这些值，选它支持的相近规格。</li>
+            <li data-box="86 910 408 113 r" data-label="看预计积分">这个例子预估 10 积分。改模型、时长或分辨率后重新看报价，并核对下方是否显示发送 1 个素材。</li>
+            <li data-box="70 1118 176 78 b" data-label="先预览">点「预览请求」，按下图逐项核对。有误时关掉预览，修改后再检查。</li>
+            <li data-box="254 1118 259 81 r" data-label="确认后生成">确认费用后，只点一次「生成当前镜头」。出现生成进度就等待，页面卡住先<a href="#waiting">查原任务</a>。</li>
           </ol>
         </figure>
         <figure>
-          <a class="screen" href="sop/preview.webp" aria-label="放大查看预览请求里的时长、比例和素材清单">
-            <img src="sop/preview.webp" alt="预览请求里的时长、比例和素材清单" width="2160" height="1350" loading="lazy">
+          <a class="screen" href="sop/preview.webp" aria-label="放大查看在请求预览里逐项检查实际发送的内容">
+            <img src="sop/preview.webp" alt="在请求预览里逐项检查实际发送的内容" width="2160" height="1350" loading="lazy">
           </a>
-          <figcaption>预览请求里的时长、比例和素材清单<span>点击看大图</span></figcaption>
+          <figcaption>在请求预览里逐项检查实际发送的内容<span>点标注看细节</span></figcaption>
           <ol class="steps">
-            <li data-box="662 393 778 379 l">先看预计冻结积分、提示词和模型。核对 aspect_ratio（画幅）、duration_seconds（秒数）和 resolution（分辨率）。</li>
-            <li data-box="690 809 645 260 r">在 assets 中检查图片名称及用途。清单为空或提示不会发送时，回到本镜重新加入并插入引用。关掉右上角的 × 即可返回。</li>
+            <li data-box="664 392 829 246 l" data-label="对照提示词">先看预计冻结积分。检查提示词开头是否有 @图片1，并确认最后一句没有被截断。</li>
+            <li data-box="694 678 456 135 l" data-label="看生成参数" data-arrow="430 276 513 343 433 365">按顺序核对模型、aspect_ratio（画幅）、duration_seconds（秒数）和 resolution（分辨率）。</li>
+            <li data-box="694 886 462 211 l" data-label="核对素材清单">在 assets 中检查图片名称及用途。清单为空或提示不会发送时，回到本镜重新加入并插入引用。关掉右上角的 × 即可返回。</li>
           </ol>
         </figure>
 
-        <h4 id="review">3.3.5 播放并选定版本</h4>
+        <p><strong>需要润色时</strong>，先留一份原文。预览本身不会改写提示词。另点「AI 润色建议」可能产生文本费用。先检查镜头秒数、走位和道具是否改变，满意后再点「应用建议」，重新核对素材引用和发送数量。</p>
+
+        <h4 id="review">6.3.5 播放并选定版本</h4>
         <figure>
           <a class="screen" href="sop/review.webp" aria-label="放大查看本镜生成记录与当前采用的版本">
             <img src="sop/review.webp" alt="本镜生成记录与当前采用的版本" width="2160" height="1350" loading="lazy">
           </a>
-          <figcaption>本镜生成记录与当前采用的版本<span>点击看大图</span></figcaption>
+          <figcaption>本镜生成记录与当前采用的版本<span>点标注看细节</span></figcaption>
           <ol class="steps">
-            <li data-box="582 116 1088 305 r">出现「成片完成」后播放到结尾。第一镜要看清监视器亮起，第二镜要看到旅人朝巷子深处走。</li>
-            <li data-box="58 529 465 521 r">展开「本镜生成记录」。有多个成功版本时，先点记录预览，再对需要的版本点「设为当前成片」。核对「当前采用」和版本号。</li>
-            <li data-box="1698 507 379 263 l">点第二镜，重复加图、写动作、核对参数和生成。两镜都完成后，点右下角「进入视频合成」。</li>
+            <li data-box="582 116 1088 305 t" data-label="播放到结尾">出现「成片完成」后播放到结尾。第一镜要看清监视器亮起，第二镜要看到旅人朝巷子深处走。</li>
+            <li data-box="58 529 465 521 r" data-label="选用版本">展开「本镜生成记录」。有多个成功版本时，先点记录预览，再对需要的版本点「设为当前成片」。核对「当前采用」和版本号。</li>
+            <li data-box="1698 507 379 263 b" data-label="继续第二镜">点第二镜，重复加图、写动作、核对参数和生成。两镜都完成后，点右下角「进入视频合成」。</li>
           </ol>
         </figure>
         <p>播放器下的「下载成片」对应当前镜头的视频。需要完整一集时，继续完成下一步。</p>
 
-        <h3 id="finish">3.4 合成与交付</h3>
-        <h4 id="merge">3.4.1 合成整集</h4>
+        <h3 id="finish">6.4 合成与交付</h3>
+        <h4 id="merge">6.4.1 合成整集</h4>
         <figure>
           <a class="screen" href="sop/done.webp" aria-label="放大查看镜头就绪、合成入口与整集预览">
             <img src="sop/done.webp" alt="镜头就绪、合成入口与整集预览" width="2160" height="1179" loading="lazy">
           </a>
-          <figcaption>镜头就绪、合成入口与整集预览<span>点击看大图</span></figcaption>
+          <figcaption>镜头就绪、合成入口与整集预览<span>点标注看细节</span></figcaption>
           <ol class="steps">
-            <li data-box="64 274 402 291 r">先检查字幕、对白烧录和水印。本例没有旁白和配音，保持关闭。需要字幕时先准备解说旁白，需要对白时先完成各镜配音。</li>
-            <li data-box="994 180 654 191 l">确认「镜头就绪」为 2 / 2，两个编号均就绪，再点「合成视频」。若仍有通用提示，以就绪数、逐镜可播放和按钮可用为准。</li>
-            <li data-box="994 504 989 615 l">等到「本集合成视频预览」出现，播放整集。确认顺序、时长、画幅和声音。能在浏览器播放器菜单中看到「下载」时，可用它保存整集。</li>
+            <li data-box="64 274 402 291 r" data-label="核对字幕">先检查字幕、对白烧录和水印。本例没有旁白和配音，保持关闭。需要字幕时先准备解说旁白，需要对白时先完成各镜配音。</li>
+            <li data-box="994 180 654 191 r" data-label="确认全部就绪" data-arrow="449 150 504 164 438 196">确认「镜头就绪」为 2 / 2，两个编号均就绪，再点「合成视频」。若仍有通用提示，以就绪数、逐镜可播放和按钮可用为准。</li>
+            <li data-box="994 504 989 615 l" data-label="整集复看">等到「本集合成视频预览」出现，播放整集。确认顺序、时长、画幅和声音。能在浏览器播放器菜单中看到「下载」时，可用它保存整集。</li>
           </ol>
         </figure>
         <p class="hint">「分辨率（新分镜默认）」只说明新建镜头的默认值。已有镜头的清晰度请回到对应镜头检查。缺视频时见<a href="#not-ready">镜头未就绪</a>。</p>
 
-        <h4 id="deliver">3.4.2 在项目成果里验收</h4>
+        <h4 id="deliver">6.4.2 在项目成果里验收</h4>
         <p>点顶部「项目详情」，按下面三个位置查找。刷新后再播放一次，确认团队看到的是已保存的最终版本。</p>
         <figure>
           <a class="screen" href="sop/results.webp" aria-label="放大查看项目成果按集整理图片、视频和成片">
             <img src="sop/results.webp" alt="项目成果按集整理图片、视频和成片" width="2160" height="1019" loading="lazy">
           </a>
-          <figcaption>项目成果按集整理图片、视频和成片<span>点击看大图</span></figcaption>
+          <figcaption>项目成果按集整理图片、视频和成片<span>点标注看细节</span></figcaption>
           <ol class="steps">
-            <li data-box="307 291 102 75 r">切到「成果」，查看当前项目的输出。</li>
-            <li data-box="1770 377 327 94 l">用「全部分集」下拉框选第一集「开机」，避免把其他集的结果当成成片。</li>
-            <li data-box="867 554 418 415 r">找到「本集成片」，确认标识为「成片 · 已完成」。播放核对两个镜头，将项目名、集名和采用版本一起交给审核人。</li>
+            <li data-box="307 291 102 75 r" data-label="查看成果">切到「成果」，查看当前项目的输出。</li>
+            <li data-box="1770 377 327 94 l" data-label="筛到本集" data-arrow="694 196 687 289 488 293">用「全部分集」下拉框选第一集「开机」，避免把其他集的结果当成成片。</li>
+            <li data-box="867 554 418 415 t" data-label="找本集成片">找到「本集成片」，确认标识为「成片 · 已完成」。播放核对两个镜头，将项目名、集名和采用版本一起交给审核人。</li>
           </ol>
         </figure>
 
-        <h4 id="resume">3.4.3 下次从哪里继续</h4>
+        <h4 id="resume">6.4.3 下次从哪里继续</h4>
         <p>回到「项目工作台」点「全部记录」。最近项目也可以从「继续制作」进入。</p>
         <figure>
-          <a class="screen" href="sop/resume.webp" aria-label="放大查看在全部创作中搜索项目">
-            <img src="sop/resume.webp" alt="在全部创作中搜索项目" width="2160" height="858" loading="lazy">
+          <a class="screen" href="sop/resume.webp" aria-label="放大查看在全部创作中搜索项目，区分不同类型的同名记录">
+            <img src="sop/resume.webp" alt="在全部创作中搜索项目，区分不同类型的同名记录" width="2160" height="1350" loading="lazy">
           </a>
-          <figcaption>在全部创作中搜索项目<span>点击看大图</span></figcaption>
+          <figcaption>在全部创作中搜索项目，区分不同类型的同名记录<span>点标注看细节</span></figcaption>
           <ol class="steps">
-            <li data-box="1393 186 559 86 l">输入“雨巷开机”。找不到协作项目时，改选「我参与的」或「全部」，确认当前账号正确。</li>
-            <li data-box="886 374 684 127 l">点击项目标题进入详情，别点右侧的删除图标。</li>
+            <li data-box="1393 186 554 84 t" data-label="搜项目名" data-arrow="511 86 458 87 421 139">输入“雨巷开机”。找不到协作项目时，改选「我参与的」或「全部」，确认当前账号正确。</li>
+            <li data-box="883 378 710 127 l" data-label="打开原项目">同名结果有短剧项目、全能镜头和纯画布。选「短剧项目」这一行进入详情，别点右侧的删除图标。</li>
           </ol>
         </figure>
         <figure>
           <a class="screen" href="sop/episodes.webp" aria-label="放大查看分集列表里的制作入口">
             <img src="sop/episodes.webp" alt="分集列表里的制作入口" width="2160" height="747" loading="lazy">
           </a>
-          <figcaption>分集列表里的制作入口<span>点击看大图</span></figcaption>
+          <figcaption>分集列表里的制作入口<span>点标注看细节</span></figcaption>
           <ol class="steps">
-            <li data-box="64 288 86 75 r">在「分集」中核对集号、标题和分镜数量。</li>
-            <li data-box="1891 521 155 69 l">点这一行的「进入制作」继续第一集。需要下一集时，用「新增一集」，避免覆盖当前集。</li>
+            <li data-box="64 288 86 75 r" data-label="确认集号" data-arrow="160 137 540 150 696 210">在「分集」中核对集号、标题和分镜数量。</li>
+            <li data-box="1891 521 155 69 b" data-label="继续制作">点这一行的「进入制作」继续第一集。需要下一集时，用「新增一集」，避免覆盖当前集。</li>
           </ol>
         </figure>
       </section>
 
       <section class="issues">
-        <h2 id="errors">4 报错与排查</h2>
+        <h2 id="errors">7 报错与排查</h2>
         <p>遇到提交超时或结果不明，先保留页面、任务编号和原始错误，查询已有记录。确认原任务失败且允许重试后，再决定是否重新提交。</p>
 
-        <h3 id="access">4.1 登录、权限与保存</h3>
-        <h4 id="expired">4.1.1 登录已过期（401）</h4>
+        <h3 id="access">7.1 登录、权限与保存</h3>
+        <h4 id="expired">7.1.1 登录已过期（401）</h4>
         <p>先把未保存的正文复制到本地。重新登录原账号，从「全部记录」进入原项目，确认当前集和已保存内容。若浏览器提示无法保存登录信息，检查该站点是否允许本地存储。</p>
-        <h4 id="permission">4.1.2 没有权限（403）或模型列表为空</h4>
+        <p>忘记密码时，点登录页的<a href="/forgot-password" target="_blank" rel="noopener">忘记密码？</a>，填已验证的邮箱并点「发送验证码」。输入验证码和新密码，点「重置密码」后重新登录。未绑定邮箱时联系管理员。使用临时密码首次登录时，按提示填临时密码并两次输入新密码，点「保存密码并重新登录」。</p>
+        <h4 id="permission">7.1.2 没有权限（403）或模型列表为空</h4>
         <p>先核对账号和项目。按钮灰色时，请负责人查「成员与设置」中的编辑权限。若只有模型不可用，请组管理员核对模型绑定和权限，在「生成参数」重新选择已开通的模型。</p>
-        <h4 id="draft">4.1.3 提示有其他版本或只暂存到本机</h4>
+        <h4 id="draft">7.1.3 提示有其他版本或只暂存到本机</h4>
         <p>暂时不要关页面或清缓存。展开「对比版本」，分别复制本机草稿和服务器版本。和协作者核对后，合并需要的段落，再保存当前集。重新打开确认内容完整后再清理草稿。</p>
 
-        <h3 id="input">4.2 素材与参数</h3>
-        <h4 id="upload">4.2.1 上传文件过大（413）或格式不支持</h4>
+        <h3 id="input">7.2 素材与参数</h3>
+        <h4 id="upload">7.2.1 上传文件过大（413）或格式不支持</h4>
         <p>先看上传区的单文件限制。图中示例为图片 100 MB、视频 50 MB、音频 15 MB。压缩副本或截取需要的片段再上传，保留原文件。上传成功后，模型还可能要求特定的格式、尺寸、时长或数量。</p>
-        <h4 id="no-reference">4.2.2 素材已上传，预览却显示发送 0 个</h4>
+        <h4 id="no-reference">7.2.2 素材已上传，预览却显示发送 0 个</h4>
         <p>核对当前镜头、素材来源和发送方式。多参考模式要把素材加入本镜，再用「插入此处」放入提示词，不能只输入文件名。检查「预览请求」的素材清单。首尾帧模式下先补首帧。</p>
-        <h4 id="identity">4.2.3 真人素材认证中或认证失败</h4>
+        <h4 id="identity">7.2.3 真人素材认证中或认证失败</h4>
         <p>「准备中」可能仍在处理，先等原任务更新。明确失败时，确认有使用授权，查看素材声明与认证提示，核对原图和绑定状态。无法完成认证时联系管理员，或换用符合要求的授权素材。</p>
 
-        <h3 id="tasks">4.3 生成、计费与合成</h3>
-        <h4 id="balance">4.3.1 余额不足（402）或等待结算</h4>
+        <h3 id="tasks">7.3 生成、计费与合成</h3>
+        <h4 id="balance">7.3.1 余额不足（402）或等待结算</h4>
         <p>查看账户中心的可用余额、冻结金额和相关记录。余额不足时降低时长或规格，再看新的预计积分。「等待结算」时保留原任务，先核对账单和生成记录，避免为同一镜头重复提交。</p>
-        <h4 id="waiting">4.3.2 生成中、提交结果待确认或请求超时</h4>
+        <h4 id="waiting">7.3.2 生成中、提交结果待确认或请求超时</h4>
         <p>网络恢复后打开「查询原任务」或「查询本镜记录」。看到「状态暂不可用」时用「手动刷新状态」。仍是排队、生成、超分、插帧或保存中就继续等待。遇到请求过于频繁（429）先暂停操作，服务暂不可用（502、503）时稍后再查。</p>
-        <h4 id="failed">4.3.3 生成失败、超分失败或插帧失败</h4>
+        <h4 id="failed">7.3.3 生成失败、超分失败或插帧失败</h4>
         <p>在「本镜生成记录」打开「查看生成详情」，按错误先修正素材或参数。如果原片已完成，仅后处理失败，可按界面选择「采用已生成原片」或仅重试失败的步骤。重试前再次确认是否计费。</p>
-        <h4 id="not-ready">4.3.4 合成按钮不可用或镜头未就绪</h4>
+        <h4 id="not-ready">7.3.4 合成按钮不可用或镜头未就绪</h4>
         <figure>
           <a class="screen" href="sop/missing.webp" aria-label="放大查看本例第二镜缺视频，只有第一镜就绪">
             <img src="sop/missing.webp" alt="本例第二镜缺视频，只有第一镜就绪" width="2160" height="875" loading="lazy">
           </a>
-          <figcaption>本例第二镜缺视频，只有第一镜就绪<span>点击看大图</span></figcaption>
+          <figcaption>本例第二镜缺视频，只有第一镜就绪<span>点标注看细节</span></figcaption>
           <ol class="steps">
-            <li data-box="994 180 540 94 l">看「镜头就绪」。1 / 2 表示两镜中只有一镜有可用视频，只有图片或文字的镜头无法合成。</li>
-            <li data-box="1110 277 138 100 r">找到未就绪的 02，点「返回分镜补齐视频」。先查第二镜的生成记录，确认任务状态和当前采用的版本。</li>
-            <li data-box="994 379 255 86 l">两镜都能播放后，从分镜管理再点「进入视频合成」。就绪数仍不符时，刷新分镜历史并核对集号，先不要重新生成。</li>
+            <li data-box="994 185 253 74 t" data-label="看就绪数">看「镜头就绪」。1 / 2 表示两镜中只有一镜有可用视频，只有图片或文字的镜头无法合成。</li>
+            <li data-box="1120 281 131 83 r" data-label="找缺失镜头">找到未就绪的 02，点「返回分镜补齐视频」。先查第二镜的生成记录，确认任务状态和当前采用的版本。</li>
+            <li data-box="994 390 255 75 b" data-label="返回补片">两镜都能播放后，从分镜管理再点「进入视频合成」。就绪数仍不符时，刷新分镜历史并核对集号，先不要重新生成。</li>
           </ol>
         </figure>
-        <h4 id="support">4.3.5 显示完成却无法播放</h4>
+        <h4 id="support">7.3.5 显示完成却无法播放</h4>
         <p>从「项目详情」重新打开「成果」，区分单镜视频和本集成片。如果单镜能播放而整集不能，先核对合成任务状态。换网络或浏览器复查后仍有问题，把以下信息发给管理员。</p>
         <div class="note">
           <strong>报错反馈清单</strong>
@@ -374,6 +734,7 @@
   <dialog id="viewer" aria-label="截图放大查看">
     <div class="toolbar">
       <strong id="image-title"></strong>
+      <button id="toggle-marks" aria-pressed="true">隐藏标注</button>
       <button id="minus" aria-label="缩小">−</button>
       <button id="fit">适应屏幕</button>
       <button id="plus" aria-label="放大">＋</button>
